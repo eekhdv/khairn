@@ -11,7 +11,9 @@ pub fn verify_citations(
 ) -> Result<(), NotesError> {
     for citation in citations {
         let exists = match citation.source_kind {
-            CitationSourceKind::TranscriptSegment => valid_segment_ids.contains(&citation.source_id),
+            CitationSourceKind::TranscriptSegment => {
+                valid_segment_ids.contains(&citation.source_id)
+            }
             CitationSourceKind::KnowledgeChunk => valid_chunk_ids.contains(&citation.source_id),
         };
         if !exists {

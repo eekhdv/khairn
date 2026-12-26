@@ -1,21 +1,22 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use khairn_audio::WavReplayAudioAdapter;
+use khairn_audio::{safe_recording_path, WavRecordingWriter, WavReplayAudioAdapter};
 use khairn_domain::{
-    AudioCapturePort, CaptureMode, Meeting, MeetingId, MeetingRepository, MeetingSummary,
-    SettingsRepository, SttEngine,
+    AudioCapturePort, CaptureMode, EnhancedBlock, Meeting, MeetingId, MeetingRepository,
+    MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock, SttEngine, TranscriptSegment,
 };
-use serde::Deserialize;
+use khairn_stt::{TranscriptStabilizer, VadGate};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
-use crate::events::emit_transcript_segment;
+use crate::events::{emit_audio_levels, emit_meeting_state, emit_transcript_segment};
 use crate::ipc_error::IpcError;
 
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
         .unwrap_or(0)
 }
 
@@ -34,8 +35,38 @@ pub struct MeetingIdInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeleteMeetingInput {
+    pub meeting_id: String,
+    pub delete_audio: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListMeetingsInput {
     pub limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingDetailPayload {
+    pub meeting: Meeting,
+    pub segments: Vec<TranscriptSegment>,
+    pub shorthand: Vec<ShorthandBlock>,
+    pub enhanced: Vec<EnhancedBlock>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedResponse {
+    pub deleted: bool,
+}
+
+fn parse_meeting_id(raw: &str) -> Result<MeetingId, IpcError> {
+    MeetingId::try_from_str(raw).map_err(|e| IpcError {
+        code: "VALIDATION_ERROR".to_owned(),
+        message: e.to_string(),
+        retryable: false,
+    })
 }
 
 #[tauri::command]
@@ -46,7 +77,7 @@ pub fn meeting_start(
 ) -> Result<MeetingSummary, IpcError> {
     let settings = state.db.get_settings()?;
     let title = input.title.as_deref().unwrap_or("Untitled Meeting");
-    let meeting = state.db.create_meeting(
+    let created = state.db.create_meeting(
         title,
         input.capture_mode,
         now_ms(),
@@ -54,17 +85,69 @@ pub fn meeting_start(
         None,
     )?;
 
+    let mut meeting = created;
     let mut seg_count = 0u64;
+
     if input.capture_mode == CaptureMode::Replay {
         let mut replay = WavReplayAudioAdapter::synthetic_demo();
+        let mut writer = if settings.retain_audio_by_default {
+            match safe_recording_path(&state.paths.recordings_dir, &meeting.id)
+                .and_then(|path| WavRecordingWriter::create(&path, 16_000).map(|w| (path, w)))
+            {
+                Ok((path, w)) => {
+                    let path_str = path.to_string_lossy().into_owned();
+                    if let Err(err) = state.db.set_meeting_audio_path(&meeting.id, &path_str) {
+                        tracing::warn!("unable to persist meeting audio path: {err}");
+                    } else {
+                        meeting.audio_path = Some(path_str);
+                    }
+                    Some(w)
+                }
+                Err(err) => {
+                    tracing::warn!("unable to initialize local recording writer: {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let mut stabilizer = TranscriptStabilizer::new(VadGate::default(), 600, 8_000);
         while let Ok(Some(frame)) = replay.next_frame() {
-            if let Ok(Some(seg)) = state.stt.transcribe_frame(&meeting.id, &frame) {
-                state.db.append_segment(&seg)?;
-                emit_transcript_segment(&app, meeting.id.clone(), seg);
-                seg_count += 1;
+            emit_audio_levels(&app, meeting.id.clone(), replay.levels());
+            if let Some(ref mut wav) = writer {
+                if let Err(err) = wav.write_frame(&frame) {
+                    tracing::warn!("failed writing replay frame to wav: {err}");
+                }
+            }
+            if let Ok(Some(hyp)) = state.stt.transcribe_frame(&meeting.id, &frame) {
+                for seg in stabilizer.ingest(
+                    &meeting.id,
+                    frame.speaker,
+                    frame.start_ms,
+                    &frame.samples,
+                    &hyp.text,
+                ) {
+                    if seg.is_final {
+                        state.db.append_segment(&seg)?;
+                    }
+                    emit_transcript_segment(&app, meeting.id.clone(), seg);
+                }
             }
         }
+        for committed in stabilizer.flush(&meeting.id) {
+            state.db.append_segment(&committed)?;
+            emit_transcript_segment(&app, meeting.id.clone(), committed);
+        }
+        if let Some(wav) = writer {
+            if let Err(err) = wav.finish() {
+                tracing::warn!("failed finalizing local wav recording: {err}");
+            }
+        }
+        seg_count = u64::try_from(state.db.list_segments(&meeting.id)?.len()).unwrap_or(0);
     }
+
+    emit_meeting_state(&app, meeting.id.clone(), MeetingState::Recording, 0);
 
     Ok(MeetingSummary {
         id: meeting.id,
@@ -81,17 +164,21 @@ pub fn meeting_start(
 
 #[tauri::command]
 pub fn meeting_stop(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: MeetingIdInput,
 ) -> Result<MeetingSummary, IpcError> {
-    let id = MeetingId::try_from_str(&input.meeting_id).map_err(|e| IpcError {
-        code: "VALIDATION_ERROR".to_owned(),
-        message: e.to_string(),
-        retryable: false,
-    })?;
-    let meeting = state.db.stop_meeting(&id, now_ms())?;
-    let seg_count = state.db.list_segments(&id)?.len() as u64;
-    let sh_count = state.db.list_shorthand(&id)?.len() as u64;
+    let id = parse_meeting_id(&input.meeting_id)?;
+    let ended_ms = now_ms();
+    let meeting = state.db.stop_meeting(&id, ended_ms)?;
+    let seg_count = u64::try_from(state.db.list_segments(&id)?.len()).unwrap_or(0);
+    let sh_count = u64::try_from(state.db.list_shorthand(&id)?.len()).unwrap_or(0);
+    emit_meeting_state(
+        &app,
+        meeting.id.clone(),
+        MeetingState::Stopped,
+        ended_ms.saturating_sub(meeting.started_at_ms),
+    );
     Ok(MeetingSummary {
         id: meeting.id,
         title: meeting.title,
@@ -115,14 +202,38 @@ pub fn meeting_list(
 }
 
 #[tauri::command]
+pub fn meeting_get(
+    state: State<'_, AppState>,
+    input: MeetingIdInput,
+) -> Result<MeetingDetailPayload, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    let meeting = state.db.get_meeting(&id)?;
+    let segments = state.db.list_segments(&id)?;
+    let shorthand = state.db.list_shorthand(&id)?;
+    let enhanced = state.db.list_enhanced_blocks(&id)?;
+    Ok(MeetingDetailPayload {
+        meeting,
+        segments,
+        shorthand,
+        enhanced,
+    })
+}
+
+#[tauri::command]
+pub fn meeting_delete(
+    state: State<'_, AppState>,
+    input: DeleteMeetingInput,
+) -> Result<DeletedResponse, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    state.db.delete_meeting(&id, input.delete_audio)?;
+    Ok(DeletedResponse { deleted: true })
+}
+
+#[tauri::command]
 pub fn meeting_delete_audio(
     state: State<'_, AppState>,
     input: MeetingIdInput,
 ) -> Result<Meeting, IpcError> {
-    let id = MeetingId::try_from_str(&input.meeting_id).map_err(|e| IpcError {
-        code: "VALIDATION_ERROR".to_owned(),
-        message: e.to_string(),
-        retryable: false,
-    })?;
+    let id = parse_meeting_id(&input.meeting_id)?;
     Ok(state.db.delete_meeting_audio(&id)?)
 }

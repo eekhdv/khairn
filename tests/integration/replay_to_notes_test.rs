@@ -18,7 +18,13 @@ use khairn_stt::MockSttEngine;
 fn given_replay_meeting_when_enhanced_then_layer0_shorthand_is_byte_for_byte_unchanged() {
     let db = StorageDb::open_in_memory().expect("open memory db");
     let meeting = db
-        .create_meeting("Quarterly Review", CaptureMode::Replay, 1_000, "balanced", None)
+        .create_meeting(
+            "Quarterly Review",
+            CaptureMode::Replay,
+            1_000,
+            "balanced",
+            None,
+        )
         .expect("create meeting");
 
     let mut audio = WavReplayAudioAdapter::synthetic_demo();
@@ -84,9 +90,7 @@ fn given_default_settings_when_audio_deleted_then_transcript_and_search_remain_i
         }
     }
 
-    let updated = db
-        .delete_meeting_audio(&meeting.id)
-        .expect("delete audio");
+    let updated = db.delete_meeting_audio(&meeting.id).expect("delete audio");
     assert!(!updated.audio_retained);
     assert!(!recording_path.exists());
 
@@ -132,9 +136,15 @@ fn given_markdown_doc_when_chunked_indexed_and_fused_then_citation_verifies() {
         &source_id,
         "Khairn stores embeddings in SQLite.\n\nRecordings remain on disk by default.",
     );
-    assert_eq!(db.upsert_chunks(&source_id, &chunks).expect("insert chunks"), 2);
+    assert_eq!(
+        db.upsert_chunks(&source_id, &chunks)
+            .expect("insert chunks"),
+        2
+    );
 
-    let lexical = db.search_chunks_lexical("SQLite", 5).expect("lexical search");
+    let lexical = db
+        .search_chunks_lexical("SQLite", 5)
+        .expect("lexical search");
     let fused = fuse_rrf(&lexical, &lexical, 60.0, 5);
     assert!(!fused.is_empty());
 

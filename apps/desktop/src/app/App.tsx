@@ -11,9 +11,11 @@ import {
   enhanceNotesNow,
   exportNotesMarkdown,
   getHardwareProbe,
+  getMeetingDetail,
   getSettings,
   listMeetings,
   listTranscript,
+  onAudioLevels,
   onNotesEnhanced,
   onTranscriptSegment,
   searchHistory,
@@ -28,6 +30,7 @@ import type {
   ContextCard,
   EnhancedBlock,
   HardwareProfileProbe,
+  MeetingDetailPayload,
   MeetingSearchHit,
   MeetingSummary,
   ShorthandBlock,
@@ -47,13 +50,18 @@ export function App() {
   const [activeMeeting, setActiveMeeting] = useState<MeetingSummary | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
-  const [levels] = useState<AudioLevels>({ micRms: 0, systemRms: 0, echoRisk: false });
+  const [levels, setLevels] = useState<AudioLevels>({
+    micRms: 0,
+    systemRms: 0,
+    echoRisk: false,
+  });
 
   const [shorthand, setShorthand] = useState<ShorthandBlock[]>([]);
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
   const [cards, setCards] = useState<ContextCard[]>([]);
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
   const [searchHits, setSearchHits] = useState<MeetingSearchHit[]>([]);
+  const [selectedDetail, setSelectedDetail] = useState<MeetingDetailPayload | null>(null);
 
   const [settings, setSettings] = useState<UserSettings>({
     retainAudioByDefault: true,
@@ -68,9 +76,19 @@ export function App() {
   }, [settings.theme]);
 
   useEffect(() => {
-    void getSettings().then(setSettings);
-    void getHardwareProbe().then(setProbe);
-    void listMeetings().then(setMeetings);
+    let active = true;
+    void getSettings().then((s) => {
+      if (active) setSettings(s);
+    });
+    void getHardwareProbe().then((p) => {
+      if (active) setProbe(p);
+    });
+    void listMeetings().then((list) => {
+      if (active) setMeetings(list);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -100,24 +118,57 @@ export function App() {
   }, [activeMeeting]);
 
   useEffect(() => {
+    let active = true;
     let unlistenTranscript: (() => void) | undefined;
     let unlistenNotes: (() => void) | undefined;
+    let unlistenLevels: (() => void) | undefined;
 
     void onTranscriptSegment((payload) => {
-      setSegments((prev) => [...prev, payload.segment]);
+      if (!active) return;
+      setSegments((prev) =>
+        prev.some((s) => s.id === payload.segment.id)
+          ? prev.map((s) => (s.id === payload.segment.id ? payload.segment : s))
+          : [...prev, payload.segment],
+      );
     }).then((fn) => {
-      unlistenTranscript = fn;
+      if (active) {
+        unlistenTranscript = fn;
+      } else {
+        fn();
+      }
     });
 
     void onNotesEnhanced((payload) => {
+      if (!active) return;
       setEnhanced((prev) => [...prev, payload.enhancedBlock]);
     }).then((fn) => {
-      unlistenNotes = fn;
+      if (active) {
+        unlistenNotes = fn;
+      } else {
+        fn();
+      }
+    });
+
+    void onAudioLevels((payload) => {
+      if (!active) return;
+      setLevels({
+        micRms: payload.micRms,
+        systemRms: payload.systemRms,
+        echoRisk: payload.echoRisk,
+      });
+    }).then((fn) => {
+      if (active) {
+        unlistenLevels = fn;
+      } else {
+        fn();
+      }
     });
 
     return () => {
+      active = false;
       unlistenTranscript?.();
       unlistenNotes?.();
+      unlistenLevels?.();
     };
   }, []);
 
@@ -163,9 +214,16 @@ export function App() {
     await exportNotesMarkdown(targetId);
   };
 
+  const handleSelectMeeting = async (meetingId: string) => {
+    setSelectedDetail(await getMeetingDetail(meetingId));
+  };
+
   const handleDeleteAudio = async (meetingId: string) => {
     await deleteMeetingAudio(meetingId);
     setMeetings(await listMeetings());
+    if (selectedDetail?.meeting.id === meetingId) {
+      setSelectedDetail(await getMeetingDetail(meetingId));
+    }
   };
 
   const handleUpdateSettings = async (patch: {
@@ -228,7 +286,10 @@ export function App() {
         <MeetingHistoryView
           meetings={meetings}
           searchHits={searchHits}
+          selectedDetail={selectedDetail}
           onSearch={(q) => void searchHistory(q).then(setSearchHits)}
+          onSelectMeeting={(id) => void handleSelectMeeting(id)}
+          onCloseDetail={() => setSelectedDetail(null)}
           onDeleteAudio={(id) => void handleDeleteAudio(id)}
           onExportMarkdown={(id) => void handleExportMarkdown(id)}
         />

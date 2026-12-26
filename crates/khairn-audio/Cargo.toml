@@ -9,3 +9,4 @@ workspace = true
 
 [dependencies]
 khairn-domain.workspace = true
+serde.workspace = true

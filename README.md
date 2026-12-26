@@ -11,7 +11,35 @@ A calm, minimalist, **100% on-device meeting & knowledge companion for Linux** �
 - **Local RAG & proactive Context Cards**: Index local PDFs, DOCX, Markdown, HTML bookmarks, and `.ics` files (image/slide indexing on the roadmap) into embedded SQLite (`FTS5` + `sqlite-vec` RRF) for citation-backed Context Cards and Live Q&A.
 - **Calm, minimalist workspace**: Dedicated [`meeting-history`](apps/desktop/src/features/meeting-history/README.md) archive slice, collapsible rail, `68ch` notes sanctuary, and on-demand Context Rail hidden when idle.
 
-> **Current status**: Phase 0 complete — architecture, calm HIG design system, ADRs, folder hierarchy, and multi-LLM governance baseline ready for Phase 1. See [`docs/STATUS.md`](docs/STATUS.md).
+> **Current status**: Phase 2 — PipeWire dual-channel adapter + probe, stereo WAV recorder, streaming partial→final STT stabilizer + `whisper.cpp` adapter, path-traversal hardened storage, archive review UI, and GitHub Actions CI. See [`docs/STATUS.md`](docs/STATUS.md).
+
+---
+
+## Developer Quickstart
+
+Prerequisites: **Rust stable** (`cargo`, `clippy`, `rustfmt`), **Node.js 22+**, and **`pnpm`** (via Corepack). All default checks run **100% offline** with zero mic, GPU, or model weights required.
+
+```bash
+# 1. Verify architecture, privacy & governance boundaries
+./scripts/check-boundaries.sh
+
+# 2. Frontend (strict pnpm)
+cd apps/desktop
+pnpm install --frozen-lockfile
+pnpm typecheck && pnpm test && pnpm build
+cd ../..
+
+# 3. Rust workspace (offline tests, lints, formatting)
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# 4. Headless CLI smoke tests
+cargo run -p khairn-cli -- probe
+cargo run -p khairn-cli -- probe-audio
+cargo run -p khairn-cli -- check-loopback http://127.0.0.1:11434
+cargo run -p khairn-cli -- replay-demo
+```
 
 ---
 

@@ -17,5 +17,7 @@ pub fn history_search(
     state: State<'_, AppState>,
     input: HistorySearchInput,
 ) -> Result<Vec<MeetingSearchHit>, IpcError> {
-    Ok(state.db.search_history(&input.query, input.limit.unwrap_or(20))?)
+    Ok(state
+        .db
+        .search_history(&input.query, input.limit.unwrap_or(20))?)
 }

@@ -1,9 +1,28 @@
-use khairn_domain::{EnhancedBlock, MeetingId, TranscriptSegment};
+use khairn_domain::{AudioLevels, EnhancedBlock, MeetingId, MeetingState, TranscriptSegment};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+pub const EVENT_MEETING_STATE_CHANGED: &str = "khairn://meeting/state-changed";
+pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingStatePayload {
+    pub meeting_id: MeetingId,
+    pub state: MeetingState,
+    pub elapsed_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioLevelsPayload {
+    pub meeting_id: MeetingId,
+    pub mic_rms: f32,
+    pub system_rms: f32,
+    pub echo_risk: bool,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,22 +38,58 @@ pub struct NotesEnhancedPayload {
     pub enhanced_block: EnhancedBlock,
 }
 
+pub fn emit_meeting_state(
+    app: &AppHandle,
+    meeting_id: MeetingId,
+    state: MeetingState,
+    elapsed_ms: i64,
+) {
+    if let Err(err) = app.emit(
+        EVENT_MEETING_STATE_CHANGED,
+        MeetingStatePayload {
+            meeting_id,
+            state,
+            elapsed_ms,
+        },
+    ) {
+        tracing::warn!("failed to emit meeting state event: {err}");
+    }
+}
+
+pub fn emit_audio_levels(app: &AppHandle, meeting_id: MeetingId, levels: AudioLevels) {
+    if let Err(err) = app.emit(
+        EVENT_AUDIO_LEVELS,
+        AudioLevelsPayload {
+            meeting_id,
+            mic_rms: levels.mic_rms,
+            system_rms: levels.system_rms,
+            echo_risk: levels.echo_risk,
+        },
+    ) {
+        tracing::warn!("failed to emit audio levels event: {err}");
+    }
+}
+
 pub fn emit_transcript_segment(app: &AppHandle, meeting_id: MeetingId, segment: TranscriptSegment) {
-    let _ = app.emit(
+    if let Err(err) = app.emit(
         EVENT_TRANSCRIPT_SEGMENT,
         TranscriptEventPayload {
             meeting_id,
             segment,
         },
-    );
+    ) {
+        tracing::warn!("failed to emit transcript segment event: {err}");
+    }
 }
 
 pub fn emit_notes_enhanced(app: &AppHandle, meeting_id: MeetingId, enhanced_block: EnhancedBlock) {
-    let _ = app.emit(
+    if let Err(err) = app.emit(
         EVENT_NOTES_ENHANCED,
         NotesEnhancedPayload {
             meeting_id,
             enhanced_block,
         },
-    );
+    ) {
+        tracing::warn!("failed to emit notes enhanced event: {err}");
+    }
 }

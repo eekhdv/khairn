@@ -37,6 +37,13 @@ export interface MeetingDetail {
   profileUsed: string;
 }
 
+export interface MeetingDetailPayload {
+  meeting: MeetingDetail;
+  segments: TranscriptSegment[];
+  shorthand: ShorthandBlock[];
+  enhanced: EnhancedBlock[];
+}
+
 export interface MeetingSearchHit {
   meetingId: string;
   title: string;

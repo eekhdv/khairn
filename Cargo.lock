@@ -1720,6 +1720,7 @@ name = "khairn-audio"
 version = "0.1.0"
 dependencies = [
  "khairn-domain",
+ "serde",
 ]
 
 [[package]]
@@ -1821,6 +1822,7 @@ name = "khairn-stt"
 version = "0.1.0"
 dependencies = [
  "khairn-domain",
+ "tempfile",
  "tracing",
 ]
 

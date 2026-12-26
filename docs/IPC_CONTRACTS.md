@@ -57,7 +57,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string }) -> MeetingSummary`
   - `meeting_stop(input: { meetingId: string }) -> MeetingSummary`
   - `meeting_list(input: { limit?: number, cursor?: string }) -> MeetingListPage`
-  - `meeting_get(input: { meetingId: string }) -> MeetingDetail`
+  - `meeting_get(input: { meetingId: string }) -> { meeting: MeetingDetail, segments: TranscriptSegment[], shorthand: ShorthandBlock[], enhanced: EnhancedBlock[] }`
   - `meeting_delete(input: { meetingId: string, deleteAudio: boolean }) -> { deleted: true }`
   - `meeting_delete_audio(input: { meetingId: string }) -> MeetingSummary` *(deletes saved local recording while keeping transcript & notes)*
 - Events:

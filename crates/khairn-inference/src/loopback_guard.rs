@@ -28,7 +28,9 @@ pub fn validate_loopback_endpoint(raw: &str) -> Result<String, InferenceError> {
     let after_scheme = if let Some(rest) = trimmed.strip_prefix("http://") {
         rest
     } else if trimmed.starts_with("https://") {
-        return Err(InferenceError::NonLoopbackEndpointRejected(trimmed.to_owned()));
+        return Err(InferenceError::NonLoopbackEndpointRejected(
+            trimmed.to_owned(),
+        ));
     } else {
         return Err(InferenceError::InvalidEndpoint(format!(
             "unsupported scheme in endpoint: {trimmed}"
@@ -64,7 +66,9 @@ pub fn validate_loopback_endpoint(raw: &str) -> Result<String, InferenceError> {
         .map_err(|_| InferenceError::NonLoopbackEndpointRejected(trimmed.to_owned()))?;
 
     if !parsed_ip.is_loopback() {
-        return Err(InferenceError::NonLoopbackEndpointRejected(trimmed.to_owned()));
+        return Err(InferenceError::NonLoopbackEndpointRejected(
+            trimmed.to_owned(),
+        ));
     }
 
     Ok(trimmed.to_owned())

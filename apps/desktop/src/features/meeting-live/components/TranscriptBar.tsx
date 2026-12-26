@@ -38,7 +38,15 @@ export function TranscriptBar({ segments, levels, isOpen, onToggle }: Transcript
                   <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px" }}>
                     {seg.speaker === "selfUser" ? "You" : "Remote"}
                   </span>
-                  <span style={{ color: "var(--ink-primary)" }}>{seg.text}</span>
+                  <span
+                    data-partial={seg.isFinal ? undefined : "true"}
+                    style={{
+                      color: seg.isFinal ? "var(--ink-primary)" : "var(--ink-muted)",
+                      fontStyle: seg.isFinal ? "normal" : "italic",
+                    }}
+                  >
+                    {seg.text}
+                  </span>
                 </li>
               ))}
             </ul>

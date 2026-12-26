@@ -7,6 +7,24 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::db::StorageDb;
 
+impl StorageDb {
+    /// Updates the local recording path for a meeting without exposing SQL to callers.
+    pub fn set_meeting_audio_path(
+        &self,
+        meeting_id: &MeetingId,
+        audio_path: &str,
+    ) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE meetings SET audio_path = ?1 WHERE id = ?2",
+                params![audio_path, meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("set meeting audio path: {err}")))?;
+            Ok(())
+        })
+    }
+}
+
 impl MeetingRepository for StorageDb {
     fn create_meeting(
         &self,
@@ -180,11 +198,7 @@ impl MeetingRepository for StorageDb {
     fn delete_meeting_audio(&self, meeting_id: &MeetingId) -> Result<Meeting, StorageError> {
         let existing = self.get_meeting(meeting_id)?;
         if let Some(ref path_str) = existing.audio_path {
-            let path = std::path::Path::new(path_str);
-            if path.exists() {
-                std::fs::remove_file(path)
-                    .map_err(|err| StorageError::Io(format!("remove audio file: {err}")))?;
-            }
+            remove_recording_safely(self.recordings_dir(), path_str)?;
         }
         self.with_conn(|conn| {
             conn.execute(
@@ -195,6 +209,32 @@ impl MeetingRepository for StorageDb {
             Ok(())
         })?;
         self.get_meeting(meeting_id)
+    }
+
+    fn delete_meeting(
+        &self,
+        meeting_id: &MeetingId,
+        delete_audio: bool,
+    ) -> Result<(), StorageError> {
+        let existing = self.get_meeting(meeting_id)?;
+        if delete_audio {
+            if let Some(ref path_str) = existing.audio_path {
+                remove_recording_safely(self.recordings_dir(), path_str)?;
+            }
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM transcript_segments_fts WHERE meeting_id = ?1",
+                params![meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("delete transcript fts: {err}")))?;
+            conn.execute(
+                "DELETE FROM meetings WHERE id = ?1",
+                params![meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("delete meeting: {err}")))?;
+            Ok(())
+        })
     }
 
     fn append_segment(&self, segment: &TranscriptSegment) -> Result<(), StorageError> {
@@ -224,14 +264,21 @@ impl MeetingRepository for StorageDb {
             conn.execute(
                 "INSERT INTO transcript_segments_fts (segment_id, meeting_id, text)
                  VALUES (?1, ?2, ?3)",
-                params![segment.id.as_str(), segment.meeting_id.as_str(), segment.text],
+                params![
+                    segment.id.as_str(),
+                    segment.meeting_id.as_str(),
+                    segment.text
+                ],
             )
             .map_err(|err| StorageError::Database(format!("insert segment fts: {err}")))?;
             Ok(())
         })
     }
 
-    fn list_segments(&self, meeting_id: &MeetingId) -> Result<Vec<TranscriptSegment>, StorageError> {
+    fn list_segments(
+        &self,
+        meeting_id: &MeetingId,
+    ) -> Result<Vec<TranscriptSegment>, StorageError> {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
@@ -466,4 +513,33 @@ impl MeetingRepository for StorageDb {
                 .map_err(|err| StorageError::Database(format!("map history hit: {err}")))
         })
     }
+}
+
+fn remove_recording_safely(
+    recordings_dir: Option<&std::path::Path>,
+    audio_path: &str,
+) -> Result<(), StorageError> {
+    let target = std::path::Path::new(audio_path);
+    if !target.exists() {
+        return Ok(());
+    }
+    if let Some(root) = recordings_dir {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|err| StorageError::Io(format!("canonicalize recordings dir: {err}")))?;
+        let canonical_target = target
+            .canonicalize()
+            .map_err(|err| StorageError::Io(format!("canonicalize audio path: {err}")))?;
+        if !canonical_target.starts_with(&canonical_root) {
+            return Err(StorageError::Io(
+                "refusing to delete audio path outside recordings directory".to_owned(),
+            ));
+        }
+        std::fs::remove_file(canonical_target)
+            .map_err(|err| StorageError::Io(format!("remove audio file: {err}")))?;
+    } else {
+        std::fs::remove_file(target)
+            .map_err(|err| StorageError::Io(format!("remove audio file: {err}")))?;
+    }
+    Ok(())
 }

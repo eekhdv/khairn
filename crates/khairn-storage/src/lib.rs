@@ -116,10 +116,77 @@ mod tests {
                 line_end: Some(1),
                 blake3_hash: "hash-v1".to_owned(),
             };
-            assert_eq!(db.upsert_chunks(&src.id, std::slice::from_ref(&chunk)), Ok(1));
+            assert_eq!(
+                db.upsert_chunks(&src.id, std::slice::from_ref(&chunk)),
+                Ok(1)
+            );
             assert_eq!(db.upsert_chunks(&src.id, &[chunk]), Ok(0));
             let hits = db.search_chunks_lexical("Khairn", 5);
             assert!(matches!(hits, Ok(ref list) if list.len() == 1));
+        }
+    }
+
+    #[test]
+    fn given_audio_path_outside_recordings_dir_when_deleted_then_rejects_and_keeps_external_file() {
+        let tmp = tempfile::tempdir();
+        assert!(tmp.is_ok());
+        if let Ok(dir) = tmp {
+            let recordings_dir = dir.path().join("recordings");
+            assert!(std::fs::create_dir_all(&recordings_dir).is_ok());
+            let external_secret = dir.path().join("keep-me.txt");
+            assert!(std::fs::write(&external_secret, b"do not delete").is_ok());
+
+            let db = StorageDb::open_in_memory_with_recordings_dir(&recordings_dir);
+            assert!(db.is_ok());
+            if let Ok(store) = db {
+                let meeting = store.create_meeting(
+                    "Traversal Test",
+                    CaptureMode::Replay,
+                    1_000,
+                    "balanced",
+                    external_secret.to_str(),
+                );
+                assert!(meeting.is_ok());
+                if let Ok(m) = meeting {
+                    let res = store.delete_meeting_audio(&m.id);
+                    assert!(matches!(res, Err(khairn_domain::StorageError::Io(_))));
+                    assert!(external_secret.exists());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn given_meeting_with_transcript_when_deleted_then_removes_row_and_fts_entry() {
+        let store = StorageDb::open_in_memory();
+        assert!(store.is_ok());
+        if let Ok(db) = store {
+            let created =
+                db.create_meeting("Cleanup Test", CaptureMode::Replay, 10, "balanced", None);
+            assert!(created.is_ok());
+            if let Ok(meeting) = created {
+                let seg = TranscriptSegment {
+                    id: SegmentId::new(),
+                    meeting_id: meeting.id.clone(),
+                    speaker: Speaker::SelfUser,
+                    text: "unique deletion marker token".to_owned(),
+                    start_ms: 0,
+                    end_ms: 1_000,
+                    is_final: true,
+                };
+                assert!(db.append_segment(&seg).is_ok());
+                assert!(
+                    matches!(db.search_history("deletion marker", 5), Ok(ref h) if h.len() == 1)
+                );
+                assert!(db.delete_meeting(&meeting.id, false).is_ok());
+                assert!(matches!(
+                    db.get_meeting(&meeting.id),
+                    Err(khairn_domain::StorageError::NotFound(_))
+                ));
+                assert!(
+                    matches!(db.search_history("deletion marker", 5), Ok(ref h) if h.is_empty())
+                );
+            }
         }
     }
 }

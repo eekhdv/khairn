@@ -14,7 +14,8 @@ impl AppState {
     pub fn bootstrap() -> Result<Self, String> {
         let paths = KhairnPaths::resolve().map_err(|e| e.to_string())?;
         paths.ensure_dirs().map_err(|e| e.to_string())?;
-        let db = StorageDb::open_file(&paths.db_path).map_err(|e| e.to_string())?;
+        let db = StorageDb::open_file_with_recordings_dir(&paths.db_path, &paths.recordings_dir)
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             db,
             paths,

@@ -1,5 +1,12 @@
-import { callIpc } from "./client";
-import type { CaptureMode, MeetingDetail, MeetingSummary } from "./types";
+import { callIpc, subscribeIpc } from "./client";
+import type {
+  AudioLevels,
+  CaptureMode,
+  MeetingDetail,
+  MeetingDetailPayload,
+  MeetingState,
+  MeetingSummary,
+} from "./types";
 
 const mockMeetings: MeetingSummary[] = [];
 
@@ -58,6 +65,49 @@ export async function listMeetings(limit = 50): Promise<MeetingSummary[]> {
   return callIpc<MeetingSummary[]>("meeting_list", { input: { limit } }, () => [...mockMeetings]);
 }
 
+export async function getMeetingDetail(meetingId: string): Promise<MeetingDetailPayload> {
+  return callIpc<MeetingDetailPayload>(
+    "meeting_get",
+    { input: { meetingId } },
+    () => {
+      const found = mockMeetings.find((m) => m.id === meetingId);
+      return {
+        meeting: {
+          id: meetingId,
+          title: found?.title ?? "Untitled Meeting",
+          state: found?.state ?? "stopped",
+          captureMode: found?.captureMode ?? "replay",
+          startedAtMs: found?.startedAtMs ?? Date.now(),
+          endedAtMs: found?.endedAtMs ?? null,
+          audioRetained: found?.audioRetained ?? true,
+          audioPath: null,
+          profileUsed: "balanced",
+        },
+        segments: [],
+        shorthand: [],
+        enhanced: [],
+      };
+    },
+  );
+}
+
+export async function deleteMeeting(
+  meetingId: string,
+  deleteAudio: boolean,
+): Promise<{ deleted: boolean }> {
+  return callIpc<{ deleted: boolean }>(
+    "meeting_delete",
+    { input: { meetingId, deleteAudio } },
+    () => {
+      const idx = mockMeetings.findIndex((m) => m.id === meetingId);
+      if (idx >= 0) {
+        mockMeetings.splice(idx, 1);
+      }
+      return { deleted: true };
+    },
+  );
+}
+
 export async function deleteMeetingAudio(meetingId: string): Promise<MeetingDetail> {
   return callIpc<MeetingDetail>(
     "meeting_delete_audio",
@@ -80,4 +130,16 @@ export async function deleteMeetingAudio(meetingId: string): Promise<MeetingDeta
       };
     },
   );
+}
+
+export function onAudioLevels(
+  handler: (payload: AudioLevels & { meetingId: string }) => void,
+) {
+  return subscribeIpc("khairn://meeting/audio-levels", handler);
+}
+
+export function onMeetingStateChanged(
+  handler: (payload: { meetingId: string; state: MeetingState; elapsedMs: number }) => void,
+) {
+  return subscribeIpc("khairn://meeting/state-changed", handler);
 }

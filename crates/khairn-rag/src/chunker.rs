@@ -29,7 +29,9 @@ pub fn chunk_text_content(source_id: &SourceId, text: &str) -> Vec<DocumentChunk
     }
 
     if !current_lines.is_empty() {
-        let end_line = start_line.saturating_add(current_lines.len() as u32).saturating_sub(1);
+        let end_line = start_line
+            .saturating_add(current_lines.len() as u32)
+            .saturating_sub(1);
         chunks.push(build_chunk(source_id, &current_lines, start_line, end_line));
     }
 

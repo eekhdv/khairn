@@ -68,6 +68,65 @@ impl WavReplayAudioAdapter {
             ));
         }
 
+        if channels == 2 {
+            let mut frames = Vec::new();
+            let mut sample_idx = 0u64;
+            // Split stereo PCM into contiguous non-silent SelfUser (L) / RemoteParticipants (R) runs.
+            let mut current_self = Vec::new();
+            let mut current_remote = Vec::new();
+            let mut current_start_ms = 0i64;
+            for pair in bytes[44..].as_chunks::<4>().0 {
+                let left = f32::from(i16::from_le_bytes([pair[0], pair[1]])) / f32::from(i16::MAX);
+                let right = f32::from(i16::from_le_bytes([pair[2], pair[3]])) / f32::from(i16::MAX);
+                let now_ms = i64::try_from(sample_idx * 1000 / u64::from(sample_rate)).unwrap_or(0);
+                if left.abs() > 0.0 {
+                    if !current_remote.is_empty() {
+                        frames.push(AudioFrame {
+                            speaker: Speaker::RemoteParticipants,
+                            sample_rate_hz: sample_rate,
+                            start_ms: current_start_ms,
+                            samples: std::mem::take(&mut current_remote),
+                        });
+                        current_start_ms = now_ms;
+                    } else if current_self.is_empty() {
+                        current_start_ms = now_ms;
+                    }
+                    current_self.push(left);
+                } else if right.abs() > 0.0 {
+                    if !current_self.is_empty() {
+                        frames.push(AudioFrame {
+                            speaker: Speaker::SelfUser,
+                            sample_rate_hz: sample_rate,
+                            start_ms: current_start_ms,
+                            samples: std::mem::take(&mut current_self),
+                        });
+                        current_start_ms = now_ms;
+                    } else if current_remote.is_empty() {
+                        current_start_ms = now_ms;
+                    }
+                    current_remote.push(right);
+                }
+                sample_idx = sample_idx.saturating_add(1);
+            }
+            if !current_self.is_empty() {
+                frames.push(AudioFrame {
+                    speaker: Speaker::SelfUser,
+                    sample_rate_hz: sample_rate,
+                    start_ms: current_start_ms,
+                    samples: current_self,
+                });
+            }
+            if !current_remote.is_empty() {
+                frames.push(AudioFrame {
+                    speaker: Speaker::RemoteParticipants,
+                    sample_rate_hz: sample_rate,
+                    start_ms: current_start_ms,
+                    samples: current_remote,
+                });
+            }
+            return Ok(Self::from_frames(frames));
+        }
+
         let mut samples = Vec::new();
         for chunk in bytes[44..].as_chunks::<2>().0 {
             let raw = i16::from_le_bytes(*chunk);

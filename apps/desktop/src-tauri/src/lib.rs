@@ -4,8 +4,19 @@ pub mod events;
 pub mod ipc_error;
 
 use app_state::AppState;
+use tracing_subscriber::EnvFilter;
+
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .try_init();
+}
 
 pub fn run() {
+    init_tracing();
+
     let state = match AppState::bootstrap() {
         Ok(s) => s,
         Err(err) => {
@@ -20,6 +31,8 @@ pub fn run() {
             commands::meeting::meeting_start,
             commands::meeting::meeting_stop,
             commands::meeting::meeting_list,
+            commands::meeting::meeting_get,
+            commands::meeting::meeting_delete,
             commands::meeting::meeting_delete_audio,
             commands::history::history_search,
             commands::transcript::transcript_list,

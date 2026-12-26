@@ -1,5 +1,5 @@
-use serde::Serialize;
 use khairn_domain::{InferenceError, NotesError, StorageError};
+use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

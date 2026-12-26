@@ -1,6 +1,7 @@
 export type {
   AudioLevels,
   MeetingDetail,
+  MeetingDetailPayload,
   MeetingSearchHit,
   MeetingSummary,
   TranscriptSegment,
