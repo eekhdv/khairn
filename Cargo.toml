@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/khairn-domain",
+    "crates/khairn-audio",
+    "crates/khairn-stt",
+    "crates/khairn-inference",
+    "crates/khairn-rag",
+    "crates/khairn-notes",
+    "crates/khairn-storage",
+    "apps/cli",
+    "apps/desktop/src-tauri",
+    "tests/integration",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[workspace.dependencies]
+khairn-domain = { path = "crates/khairn-domain" }
+khairn-audio = { path = "crates/khairn-audio" }
+khairn-stt = { path = "crates/khairn-stt" }
+khairn-inference = { path = "crates/khairn-inference" }
+khairn-rag = { path = "crates/khairn-rag" }
+khairn-notes = { path = "crates/khairn-notes" }
+khairn-storage = { path = "crates/khairn-storage" }
+
+anyhow = "1.0"
+blake3 = "1.5"
+clap = { version = "4.5", features = ["derive"] }
+directories = "5.0"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tempfile = "3.14"
+thiserror = "2.0"
+tokio = { version = "1.42", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }

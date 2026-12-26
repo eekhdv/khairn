@@ -1,0 +1,23 @@
+[package]
+name = "khairn-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "khairn"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+khairn-audio.workspace = true
+khairn-domain.workspace = true
+khairn-inference.workspace = true
+khairn-notes.workspace = true
+khairn-storage.workspace = true
+khairn-stt.workspace = true
+serde_json.workspace = true

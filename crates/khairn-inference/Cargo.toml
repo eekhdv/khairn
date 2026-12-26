@@ -1,0 +1,15 @@
+[package]
+name = "khairn-inference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blake3.workspace = true
+khairn-domain.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true

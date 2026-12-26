@@ -1,0 +1,83 @@
+import { callIpc } from "./client";
+import type { CaptureMode, MeetingDetail, MeetingSummary } from "./types";
+
+const mockMeetings: MeetingSummary[] = [];
+
+export async function startMeeting(input: {
+  title?: string;
+  captureMode: CaptureMode;
+}): Promise<MeetingSummary> {
+  return callIpc<MeetingSummary>(
+    "meeting_start",
+    { input },
+    () => {
+      const created: MeetingSummary = {
+        id: `local-${Date.now()}`,
+        title: input.title?.trim() || "Untitled Meeting",
+        state: "recording",
+        captureMode: input.captureMode,
+        startedAtMs: Date.now(),
+        endedAtMs: null,
+        audioRetained: true,
+        segmentCount: 0,
+        shorthandCount: 0,
+      };
+      mockMeetings.unshift(created);
+      return created;
+    },
+  );
+}
+
+export async function stopMeeting(meetingId: string): Promise<MeetingSummary> {
+  return callIpc<MeetingSummary>(
+    "meeting_stop",
+    { input: { meetingId } },
+    () => {
+      const found = mockMeetings.find((m) => m.id === meetingId);
+      if (!found) {
+        return {
+          id: meetingId,
+          title: "Untitled Meeting",
+          state: "stopped",
+          captureMode: "replay",
+          startedAtMs: Date.now(),
+          endedAtMs: Date.now(),
+          audioRetained: true,
+          segmentCount: 0,
+          shorthandCount: 0,
+        };
+      }
+      found.state = "stopped";
+      found.endedAtMs = Date.now();
+      return { ...found };
+    },
+  );
+}
+
+export async function listMeetings(limit = 50): Promise<MeetingSummary[]> {
+  return callIpc<MeetingSummary[]>("meeting_list", { input: { limit } }, () => [...mockMeetings]);
+}
+
+export async function deleteMeetingAudio(meetingId: string): Promise<MeetingDetail> {
+  return callIpc<MeetingDetail>(
+    "meeting_delete_audio",
+    { input: { meetingId } },
+    () => {
+      const found = mockMeetings.find((m) => m.id === meetingId);
+      if (found) {
+        found.audioRetained = false;
+      }
+      return {
+        id: meetingId,
+        title: found?.title ?? "Untitled Meeting",
+        state: found?.state ?? "stopped",
+        captureMode: found?.captureMode ?? "replay",
+        startedAtMs: found?.startedAtMs ?? Date.now(),
+        endedAtMs: found?.endedAtMs ?? null,
+        audioRetained: false,
+        audioPath: null,
+        profileUsed: "balanced",
+      };
+    },
+  );
+}

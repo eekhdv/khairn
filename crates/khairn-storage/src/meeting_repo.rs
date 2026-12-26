@@ -1,0 +1,469 @@
+use khairn_domain::{
+    CaptureMode, DiffOp, EnhancedBlock, EnhancedBlockId, Meeting, MeetingId, MeetingRepository,
+    MeetingSearchHit, MeetingState, MeetingSummary, SegmentId, ShorthandBlock, ShorthandBlockId,
+    Speaker, StorageError, TranscriptSegment,
+};
+use rusqlite::{params, OptionalExtension};
+
+use crate::db::StorageDb;
+
+impl MeetingRepository for StorageDb {
+    fn create_meeting(
+        &self,
+        title: &str,
+        capture_mode: CaptureMode,
+        started_at_ms: i64,
+        profile_used: &str,
+        audio_path: Option<&str>,
+    ) -> Result<Meeting, StorageError> {
+        let id = MeetingId::new();
+        let clean_title = if title.trim().is_empty() {
+            "Untitled Meeting".to_owned()
+        } else {
+            title.trim().to_owned()
+        };
+
+        let retain_audio = self.with_conn(|conn| {
+            let retain: i64 = conn
+                .query_row(
+                    "SELECT retain_audio_by_default FROM app_settings WHERE id = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            let stored_audio_path = if retain != 0 { audio_path } else { None };
+
+            conn.execute(
+                "INSERT INTO meetings
+                 (id, title, state, capture_mode, started_at_ms, ended_at_ms, audio_retained, audio_path, profile_used)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8)",
+                params![
+                    id.as_str(),
+                    clean_title,
+                    MeetingState::Recording.as_str(),
+                    capture_mode.as_str(),
+                    started_at_ms,
+                    retain,
+                    stored_audio_path,
+                    profile_used,
+                ],
+            )
+            .map_err(|err| StorageError::Database(format!("insert meeting: {err}")))?;
+
+            conn.execute(
+                "INSERT INTO note_documents (meeting_id, updated_at_ms) VALUES (?1, ?2)",
+                params![id.as_str(), started_at_ms],
+            )
+            .map_err(|err| StorageError::Database(format!("insert note doc: {err}")))?;
+
+            Ok((retain != 0, stored_audio_path.map(ToOwned::to_owned)))
+        })?;
+
+        Ok(Meeting {
+            id,
+            title: clean_title,
+            state: MeetingState::Recording,
+            capture_mode,
+            started_at_ms,
+            ended_at_ms: None,
+            audio_retained: retain_audio.0,
+            audio_path: retain_audio.1,
+            profile_used: profile_used.to_owned(),
+        })
+    }
+
+    fn stop_meeting(
+        &self,
+        meeting_id: &MeetingId,
+        ended_at_ms: i64,
+    ) -> Result<Meeting, StorageError> {
+        self.with_conn(|conn| {
+            let affected = conn
+                .execute(
+                    "UPDATE meetings SET state = ?1, ended_at_ms = ?2 WHERE id = ?3",
+                    params![
+                        MeetingState::Stopped.as_str(),
+                        ended_at_ms,
+                        meeting_id.as_str()
+                    ],
+                )
+                .map_err(|err| StorageError::Database(format!("stop meeting: {err}")))?;
+            if affected == 0 {
+                return Err(StorageError::NotFound(meeting_id.to_string()));
+            }
+            Ok(())
+        })?;
+        self.get_meeting(meeting_id)
+    }
+
+    fn get_meeting(&self, meeting_id: &MeetingId) -> Result<Meeting, StorageError> {
+        self.with_conn(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT id, title, state, capture_mode, started_at_ms, ended_at_ms,
+                            audio_retained, audio_path, profile_used
+                     FROM meetings WHERE id = ?1",
+                    params![meeting_id.as_str()],
+                    |row| {
+                        let id_raw: String = row.get(0)?;
+                        let title: String = row.get(1)?;
+                        let state_raw: String = row.get(2)?;
+                        let mode_raw: String = row.get(3)?;
+                        let started_at_ms: i64 = row.get(4)?;
+                        let ended_at_ms: Option<i64> = row.get(5)?;
+                        let audio_retained: i64 = row.get(6)?;
+                        let audio_path: Option<String> = row.get(7)?;
+                        let profile_used: String = row.get(8)?;
+                        Ok(Meeting {
+                            id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
+                            title,
+                            state: MeetingState::from_db(&state_raw),
+                            capture_mode: CaptureMode::from_db(&mode_raw),
+                            started_at_ms,
+                            ended_at_ms,
+                            audio_retained: audio_retained != 0,
+                            audio_path,
+                            profile_used,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|err| StorageError::Database(format!("get meeting: {err}")))?;
+            row.ok_or_else(|| StorageError::NotFound(meeting_id.to_string()))
+        })
+    }
+
+    fn list_meetings(&self, limit: usize) -> Result<Vec<MeetingSummary>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.title, m.state, m.capture_mode, m.started_at_ms, m.ended_at_ms,
+                            m.audio_retained,
+                            (SELECT COUNT(*) FROM transcript_segments t WHERE t.meeting_id = m.id),
+                            (SELECT COUNT(*) FROM shorthand_blocks s WHERE s.meeting_id = m.id)
+                     FROM meetings m
+                     ORDER BY m.started_at_ms DESC
+                     LIMIT ?1",
+                )
+                .map_err(|err| StorageError::Database(format!("prepare list meetings: {err}")))?;
+
+            let rows = stmt
+                .query_map(params![limit as i64], |row| {
+                    let id_raw: String = row.get(0)?;
+                    let title: String = row.get(1)?;
+                    let state_raw: String = row.get(2)?;
+                    let mode_raw: String = row.get(3)?;
+                    let started_at_ms: i64 = row.get(4)?;
+                    let ended_at_ms: Option<i64> = row.get(5)?;
+                    let audio_retained: i64 = row.get(6)?;
+                    let seg_count: i64 = row.get(7)?;
+                    let sh_count: i64 = row.get(8)?;
+                    Ok(MeetingSummary {
+                        id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
+                        title,
+                        state: MeetingState::from_db(&state_raw),
+                        capture_mode: CaptureMode::from_db(&mode_raw),
+                        started_at_ms,
+                        ended_at_ms,
+                        audio_retained: audio_retained != 0,
+                        segment_count: seg_count.max(0) as u64,
+                        shorthand_count: sh_count.max(0) as u64,
+                    })
+                })
+                .map_err(|err| StorageError::Database(format!("query list meetings: {err}")))?;
+
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map meeting summary: {err}")))
+        })
+    }
+
+    fn delete_meeting_audio(&self, meeting_id: &MeetingId) -> Result<Meeting, StorageError> {
+        let existing = self.get_meeting(meeting_id)?;
+        if let Some(ref path_str) = existing.audio_path {
+            let path = std::path::Path::new(path_str);
+            if path.exists() {
+                std::fs::remove_file(path)
+                    .map_err(|err| StorageError::Io(format!("remove audio file: {err}")))?;
+            }
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE meetings SET audio_retained = 0, audio_path = NULL WHERE id = ?1",
+                params![meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("clear meeting audio flags: {err}")))?;
+            Ok(())
+        })?;
+        self.get_meeting(meeting_id)
+    }
+
+    fn append_segment(&self, segment: &TranscriptSegment) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO transcript_segments
+                 (id, meeting_id, speaker, text, start_ms, end_ms, is_final)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    segment.id.as_str(),
+                    segment.meeting_id.as_str(),
+                    segment.speaker.as_str(),
+                    segment.text,
+                    segment.start_ms,
+                    segment.end_ms,
+                    i64::from(segment.is_final),
+                ],
+            )
+            .map_err(|err| StorageError::Database(format!("insert segment: {err}")))?;
+
+            conn.execute(
+                "DELETE FROM transcript_segments_fts WHERE segment_id = ?1",
+                params![segment.id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("refresh segment fts: {err}")))?;
+
+            conn.execute(
+                "INSERT INTO transcript_segments_fts (segment_id, meeting_id, text)
+                 VALUES (?1, ?2, ?3)",
+                params![segment.id.as_str(), segment.meeting_id.as_str(), segment.text],
+            )
+            .map_err(|err| StorageError::Database(format!("insert segment fts: {err}")))?;
+            Ok(())
+        })
+    }
+
+    fn list_segments(&self, meeting_id: &MeetingId) -> Result<Vec<TranscriptSegment>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, meeting_id, speaker, text, start_ms, end_ms, is_final
+                     FROM transcript_segments
+                     WHERE meeting_id = ?1
+                     ORDER BY start_ms ASC",
+                )
+                .map_err(|err| StorageError::Database(format!("prepare list segments: {err}")))?;
+
+            let rows = stmt
+                .query_map(params![meeting_id.as_str()], |row| {
+                    let id_raw: String = row.get(0)?;
+                    let mid_raw: String = row.get(1)?;
+                    let speaker_raw: String = row.get(2)?;
+                    let text: String = row.get(3)?;
+                    let start_ms: i64 = row.get(4)?;
+                    let end_ms: i64 = row.get(5)?;
+                    let is_final: i64 = row.get(6)?;
+                    Ok(TranscriptSegment {
+                        id: SegmentId::try_from_str(&id_raw).unwrap_or_default(),
+                        meeting_id: MeetingId::try_from_str(&mid_raw).unwrap_or_default(),
+                        speaker: Speaker::from_db(&speaker_raw),
+                        text,
+                        start_ms,
+                        end_ms,
+                        is_final: is_final != 0,
+                    })
+                })
+                .map_err(|err| StorageError::Database(format!("query list segments: {err}")))?;
+
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map segment: {err}")))
+        })
+    }
+
+    fn upsert_shorthand(&self, block: &ShorthandBlock) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO shorthand_blocks
+                 (id, meeting_id, order_index, text, created_at_ms, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                   order_index = excluded.order_index,
+                   text = excluded.text,
+                   updated_at_ms = excluded.updated_at_ms",
+                params![
+                    block.id.as_str(),
+                    block.meeting_id.as_str(),
+                    block.order_index,
+                    block.text,
+                    block.created_at_ms,
+                    block.updated_at_ms,
+                ],
+            )
+            .map_err(|err| StorageError::Database(format!("upsert shorthand: {err}")))?;
+            Ok(())
+        })
+    }
+
+    fn delete_shorthand(
+        &self,
+        meeting_id: &MeetingId,
+        block_id: &ShorthandBlockId,
+    ) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM shorthand_blocks WHERE meeting_id = ?1 AND id = ?2",
+                params![meeting_id.as_str(), block_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("delete shorthand: {err}")))?;
+            Ok(())
+        })
+    }
+
+    fn list_shorthand(&self, meeting_id: &MeetingId) -> Result<Vec<ShorthandBlock>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, meeting_id, order_index, text, created_at_ms, updated_at_ms
+                     FROM shorthand_blocks
+                     WHERE meeting_id = ?1
+                     ORDER BY order_index ASC",
+                )
+                .map_err(|err| StorageError::Database(format!("prepare list shorthand: {err}")))?;
+
+            let rows = stmt
+                .query_map(params![meeting_id.as_str()], |row| {
+                    let id_raw: String = row.get(0)?;
+                    let mid_raw: String = row.get(1)?;
+                    Ok(ShorthandBlock {
+                        id: ShorthandBlockId::try_from_str(&id_raw).unwrap_or_default(),
+                        meeting_id: MeetingId::try_from_str(&mid_raw).unwrap_or_default(),
+                        order_index: row.get(2)?,
+                        text: row.get(3)?,
+                        created_at_ms: row.get(4)?,
+                        updated_at_ms: row.get(5)?,
+                    })
+                })
+                .map_err(|err| StorageError::Database(format!("query list shorthand: {err}")))?;
+
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map shorthand: {err}")))
+        })
+    }
+
+    fn save_enhanced_block(&self, block: &EnhancedBlock) -> Result<(), StorageError> {
+        let diff_ops_json = serde_json::to_string(&block.diff_ops)
+            .map_err(|err| StorageError::Database(format!("serialize diff_ops: {err}")))?;
+        let seg_ids_json = serde_json::to_string(&block.source_segment_ids)
+            .map_err(|err| StorageError::Database(format!("serialize segment ids: {err}")))?;
+
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO enhanced_blocks
+                 (id, shorthand_block_id, meeting_id, revision, content, diff_ops_json,
+                  source_segment_ids_json, model_id, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    block.id.as_str(),
+                    block.shorthand_block_id.as_str(),
+                    block.meeting_id.as_str(),
+                    i64::from(block.revision),
+                    block.content,
+                    diff_ops_json,
+                    seg_ids_json,
+                    block.model_id,
+                    block.created_at_ms,
+                ],
+            )
+            .map_err(|err| StorageError::Database(format!("save enhanced block: {err}")))?;
+            Ok(())
+        })
+    }
+
+    fn list_enhanced_blocks(
+        &self,
+        meeting_id: &MeetingId,
+    ) -> Result<Vec<EnhancedBlock>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, shorthand_block_id, meeting_id, revision, content,
+                            diff_ops_json, source_segment_ids_json, model_id, created_at_ms
+                     FROM enhanced_blocks
+                     WHERE meeting_id = ?1
+                     ORDER BY created_at_ms ASC",
+                )
+                .map_err(|err| StorageError::Database(format!("prepare list enhanced: {err}")))?;
+
+            let rows = stmt
+                .query_map(params![meeting_id.as_str()], |row| {
+                    let id_raw: String = row.get(0)?;
+                    let sh_raw: String = row.get(1)?;
+                    let mid_raw: String = row.get(2)?;
+                    let rev: i64 = row.get(3)?;
+                    let content: String = row.get(4)?;
+                    let diff_json: String = row.get(5)?;
+                    let seg_json: String = row.get(6)?;
+                    let model_id: String = row.get(7)?;
+                    let created_at_ms: i64 = row.get(8)?;
+
+                    let diff_ops: Vec<DiffOp> =
+                        serde_json::from_str(&diff_json).unwrap_or_default();
+                    let source_segment_ids: Vec<SegmentId> =
+                        serde_json::from_str(&seg_json).unwrap_or_default();
+
+                    Ok(EnhancedBlock {
+                        id: EnhancedBlockId::try_from_str(&id_raw).unwrap_or_default(),
+                        shorthand_block_id: ShorthandBlockId::try_from_str(&sh_raw)
+                            .unwrap_or_default(),
+                        meeting_id: MeetingId::try_from_str(&mid_raw).unwrap_or_default(),
+                        revision: rev.max(0) as u32,
+                        content,
+                        diff_ops,
+                        source_segment_ids,
+                        model_id,
+                        created_at_ms,
+                    })
+                })
+                .map_err(|err| StorageError::Database(format!("query list enhanced: {err}")))?;
+
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map enhanced block: {err}")))
+        })
+    }
+
+    fn search_history(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<MeetingSearchHit>, StorageError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let safe_query = trimmed
+            .split_whitespace()
+            .map(|token| format!("\"{}\"", token.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.title, f.text, m.started_at_ms
+                     FROM transcript_segments_fts f
+                     INNER JOIN meetings m ON m.id = f.meeting_id
+                     WHERE transcript_segments_fts MATCH ?1
+                     ORDER BY rank
+                     LIMIT ?2",
+                )
+                .map_err(|err| StorageError::Database(format!("prepare history search: {err}")))?;
+
+            let rows = stmt
+                .query_map(params![safe_query, limit as i64], |row| {
+                    let mid_raw: String = row.get(0)?;
+                    let title: String = row.get(1)?;
+                    let snippet: String = row.get(2)?;
+                    let matched_at_ms: i64 = row.get(3)?;
+                    Ok(MeetingSearchHit {
+                        meeting_id: MeetingId::try_from_str(&mid_raw).unwrap_or_default(),
+                        title,
+                        snippet,
+                        matched_at_ms,
+                        source: "transcript".to_owned(),
+                    })
+                })
+                .map_err(|err| StorageError::Database(format!("run history search: {err}")))?;
+
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map history hit: {err}")))
+        })
+    }
+}

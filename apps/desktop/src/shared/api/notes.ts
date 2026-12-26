@@ -1,0 +1,49 @@
+import { callIpc, subscribeIpc } from "./client";
+import type { DiffOp, EnhancedBlock, ShorthandBlock } from "./types";
+
+export async function upsertShorthandBlock(input: {
+  meetingId: string;
+  blockId?: string;
+  text: string;
+  orderIndex: number;
+}): Promise<ShorthandBlock> {
+  return callIpc<ShorthandBlock>(
+    "notes_upsert_shorthand",
+    { input },
+    () => ({
+      id: input.blockId ?? `sh-${Date.now()}-${input.orderIndex}`,
+      meetingId: input.meetingId,
+      orderIndex: input.orderIndex,
+      text: input.text,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    }),
+  );
+}
+
+export async function enhanceNotesNow(
+  meetingId: string,
+  blockId?: string,
+): Promise<{ queuedJobId: string }> {
+  return callIpc<{ queuedJobId: string }>(
+    "notes_enhance_now",
+    { input: { meetingId, blockId } },
+    () => ({ queuedJobId: `job-${Date.now()}` }),
+  );
+}
+
+export async function exportNotesMarkdown(
+  meetingId: string,
+): Promise<{ markdown: string; suggestedFilename: string }> {
+  return callIpc(
+    "notes_export_markdown",
+    { input: { meetingId } },
+    () => ({ markdown: "", suggestedFilename: "khairn-notes.md" }),
+  );
+}
+
+export function onNotesEnhanced(
+  handler: (payload: { meetingId: string; enhancedBlock: EnhancedBlock; diffOps: DiffOp[] }) => void,
+) {
+  return subscribeIpc("khairn://notes/enhanced", handler);
+}

@@ -1,0 +1,11 @@
+[package]
+name = "khairn-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+khairn-domain.workspace = true

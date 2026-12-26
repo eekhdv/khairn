@@ -1,0 +1,129 @@
+export type CaptureMode = "dual" | "micOnly" | "replay";
+export type MeetingState = "recording" | "stopped";
+export type Speaker = "selfUser" | "remoteParticipants";
+export type HardwareProfile = "lite" | "balanced" | "pro";
+export type ThemePreference = "system" | "light" | "dark";
+export type DiffOpKind = "equal" | "insert";
+export type CitationSourceKind = "transcriptSegment" | "knowledgeChunk";
+
+export interface IpcError {
+  code: string;
+  message: string;
+  retryable: boolean;
+  details?: Record<string, unknown>;
+}
+
+export interface MeetingSummary {
+  id: string;
+  title: string;
+  state: MeetingState;
+  captureMode: CaptureMode;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  audioRetained: boolean;
+  segmentCount: number;
+  shorthandCount: number;
+}
+
+export interface MeetingDetail {
+  id: string;
+  title: string;
+  state: MeetingState;
+  captureMode: CaptureMode;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  audioRetained: boolean;
+  audioPath: string | null;
+  profileUsed: string;
+}
+
+export interface MeetingSearchHit {
+  meetingId: string;
+  title: string;
+  snippet: string;
+  matchedAtMs: number;
+  source: string;
+}
+
+export interface AudioLevels {
+  micRms: number;
+  systemRms: number;
+  echoRisk: boolean;
+}
+
+export interface TranscriptSegment {
+  id: string;
+  meetingId: string;
+  speaker: Speaker;
+  text: string;
+  startMs: number;
+  endMs: number;
+  isFinal: boolean;
+}
+
+export interface ShorthandBlock {
+  id: string;
+  meetingId: string;
+  orderIndex: number;
+  text: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface DiffOp {
+  kind: DiffOpKind;
+  text: string;
+}
+
+export interface EnhancedBlock {
+  id: string;
+  shorthandBlockId: string;
+  meetingId: string;
+  revision: number;
+  content: string;
+  diffOps: DiffOp[];
+  sourceSegmentIds: string[];
+  modelId: string;
+  createdAtMs: number;
+}
+
+export interface Citation {
+  id: string;
+  sourceKind: CitationSourceKind;
+  sourceId: string;
+  span: string;
+  quoteExcerpt: string;
+}
+
+export interface ContextCard {
+  id: string;
+  meetingId: string;
+  title: string;
+  summary: string;
+  citations: Citation[];
+  pinned: boolean;
+  dismissed: boolean;
+  createdAtMs: number;
+}
+
+export interface KnowledgeSource {
+  id: string;
+  path: string;
+  label: string;
+  status: "pending" | "indexed" | "error";
+  errorMessage?: string;
+}
+
+export interface UserSettings {
+  retainAudioByDefault: boolean;
+  theme: ThemePreference;
+  activeProfile: HardwareProfile;
+  loopbackEndpoint: string | null;
+}
+
+export interface HardwareProfileProbe {
+  os: string;
+  arch: string;
+  logicalCpus: number;
+  recommendedProfile: HardwareProfile;
+}

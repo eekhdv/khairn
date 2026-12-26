@@ -1,0 +1,26 @@
+use khairn_inference::{InferenceScheduler, MockLlmEngine};
+use khairn_storage::{KhairnPaths, StorageDb};
+use khairn_stt::MockSttEngine;
+
+pub struct AppState {
+    pub db: StorageDb,
+    pub paths: KhairnPaths,
+    pub scheduler: InferenceScheduler,
+    pub stt: MockSttEngine,
+    pub llm: MockLlmEngine,
+}
+
+impl AppState {
+    pub fn bootstrap() -> Result<Self, String> {
+        let paths = KhairnPaths::resolve().map_err(|e| e.to_string())?;
+        paths.ensure_dirs().map_err(|e| e.to_string())?;
+        let db = StorageDb::open_file(&paths.db_path).map_err(|e| e.to_string())?;
+        Ok(Self {
+            db,
+            paths,
+            scheduler: InferenceScheduler::new(),
+            stt: MockSttEngine::new(),
+            llm: MockLlmEngine::new(),
+        })
+    }
+}

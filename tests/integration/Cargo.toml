@@ -1,0 +1,23 @@
+[package]
+name = "khairn-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[test]]
+name = "replay_to_notes_test"
+path = "replay_to_notes_test.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+khairn-audio.workspace = true
+khairn-domain.workspace = true
+khairn-inference.workspace = true
+khairn-notes.workspace = true
+khairn-rag.workspace = true
+khairn-storage.workspace = true
+khairn-stt.workspace = true
+tempfile.workspace = true

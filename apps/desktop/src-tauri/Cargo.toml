@@ -1,0 +1,28 @@
+[package]
+name = "khairn-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "khairn_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+khairn-audio.workspace = true
+khairn-domain.workspace = true
+khairn-inference.workspace = true
+khairn-notes.workspace = true
+khairn-storage.workspace = true
+khairn-stt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tracing.workspace = true
+tracing-subscriber.workspace = true

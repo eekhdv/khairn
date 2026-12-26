@@ -1,0 +1,76 @@
+/* Khairn Design System Tokens — docs/DESIGN_SYSTEM.md */
+
+:root {
+  /* Warm Stone / Alabaster Light Theme */
+  --bg-canvas: #faf9f7;
+  --bg-sidebar: #f3f1ed;
+  --bg-elevated: #ffffff;
+  --ink-primary: #1c1b18;
+  --ink-secondary: #5b5852;
+  --ink-muted: #8a857c;
+  --border-hairline: rgba(28, 27, 24, 0.08);
+  --accent-cairn: #4e6e63;
+  --accent-cairn-soft: rgba(78, 110, 99, 0.12);
+  --diff-added-wash: rgba(78, 110, 99, 0.12);
+  --signal-recording: #c2413b;
+  --signal-warning: #a16207;
+  --shadow-elevated: 0 8px 24px rgba(28, 27, 24, 0.07);
+
+  /* Typography */
+  --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --ease-cairn: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-micro: 160ms;
+  --duration-panel: 240ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --bg-canvas: #121211;
+    --bg-sidebar: #181816;
+    --bg-elevated: #1f1e1c;
+    --ink-primary: #f2f0ec;
+    --ink-secondary: #b5b1a8;
+    --ink-muted: #7a766e;
+    --border-hairline: rgba(242, 240, 236, 0.09);
+    --accent-cairn: #7fa395;
+    --accent-cairn-soft: rgba(127, 163, 149, 0.16);
+    --diff-added-wash: rgba(127, 163, 149, 0.16);
+    --signal-recording: #e06c65;
+    --signal-warning: #d99b38;
+    --shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.32);
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg-canvas: #121211;
+  --bg-sidebar: #181816;
+  --bg-elevated: #1f1e1c;
+  --ink-primary: #f2f0ec;
+  --ink-secondary: #b5b1a8;
+  --ink-muted: #7a766e;
+  --border-hairline: rgba(242, 240, 236, 0.09);
+  --accent-cairn: #7fa395;
+  --accent-cairn-soft: rgba(127, 163, 149, 0.16);
+  --diff-added-wash: rgba(127, 163, 149, 0.16);
+  --signal-recording: #e06c65;
+  --signal-warning: #d99b38;
+  --shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.32);
+}
