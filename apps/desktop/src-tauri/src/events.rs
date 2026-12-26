@@ -1,4 +1,7 @@
-use khairn_domain::{AudioLevels, EnhancedBlock, MeetingId, MeetingState, TranscriptSegment};
+use khairn_domain::{
+    AudioLevels, DiffOp, EnhancedBlock, MeetingId, MeetingState, TranscriptSegment,
+};
+use khairn_inference::RuntimeStatus;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -6,6 +9,7 @@ pub const EVENT_MEETING_STATE_CHANGED: &str = "khairn://meeting/state-changed";
 pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
+pub const EVENT_MODELS_STATUS: &str = "khairn://models/status";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +40,7 @@ pub struct TranscriptEventPayload {
 pub struct NotesEnhancedPayload {
     pub meeting_id: MeetingId,
     pub enhanced_block: EnhancedBlock,
+    pub diff_ops: Vec<DiffOp>,
 }
 
 pub fn emit_meeting_state(
@@ -83,13 +88,21 @@ pub fn emit_transcript_segment(app: &AppHandle, meeting_id: MeetingId, segment: 
 }
 
 pub fn emit_notes_enhanced(app: &AppHandle, meeting_id: MeetingId, enhanced_block: EnhancedBlock) {
+    let diff_ops = enhanced_block.diff_ops.clone();
     if let Err(err) = app.emit(
         EVENT_NOTES_ENHANCED,
         NotesEnhancedPayload {
             meeting_id,
             enhanced_block,
+            diff_ops,
         },
     ) {
         tracing::warn!("failed to emit notes enhanced event: {err}");
+    }
+}
+
+pub fn emit_models_status(app: &AppHandle, status: RuntimeStatus) {
+    if let Err(err) = app.emit(EVENT_MODELS_STATUS, status) {
+        tracing::warn!("failed to emit models status event: {err}");
     }
 }

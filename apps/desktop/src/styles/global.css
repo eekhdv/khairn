@@ -121,11 +121,20 @@ select:focus-visible {
   border-top: 1px solid var(--border-hairline);
 }
 
+@keyframes khairn-diff-settle {
+  0% {
+    background: var(--diff-added-wash);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
 .khairn-diff-insert {
-  background: var(--diff-added-wash);
+  background: transparent;
   border-radius: 3px;
   padding: 0 2px;
-  transition: background var(--duration-panel) var(--ease-cairn);
+  animation: khairn-diff-settle 1.8s var(--ease-cairn) forwards;
 }
 
 .khairn-rec-dot {

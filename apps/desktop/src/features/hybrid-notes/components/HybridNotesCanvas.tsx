@@ -6,7 +6,9 @@ import { DiffSpan } from "@/shared/ui/DiffSpan";
 interface HybridNotesCanvasProps {
   shorthand: ShorthandBlock[];
   enhanced: EnhancedBlock[];
+  isEnhancing?: boolean;
   onAddShorthand: (text: string) => void;
+  onDeleteShorthand?: (blockId: string) => void;
   onEnhanceNow: () => void;
   onExportMarkdown: () => void;
 }
@@ -14,7 +16,9 @@ interface HybridNotesCanvasProps {
 export function HybridNotesCanvas({
   shorthand,
   enhanced,
+  isEnhancing = false,
   onAddShorthand,
+  onDeleteShorthand,
   onEnhanceNow,
   onExportMarkdown,
 }: HybridNotesCanvasProps) {
@@ -45,7 +49,12 @@ export function HybridNotesCanvas({
           marginBottom: "var(--space-6)",
         }}
       >
-        <span style={{ color: "var(--ink-muted)", fontSize: 13 }}>Notes</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
+          <span style={{ color: "var(--ink-muted)", fontSize: 13 }}>Notes</span>
+          {isEnhancing && (
+            <span style={{ color: "var(--accent-cairn)", fontSize: 12 }}>Enhancing…</span>
+          )}
+        </div>
         <div style={{ display: "flex", gap: "var(--space-2)" }}>
           <Button variant="quiet" onClick={onEnhanceNow}>
             Enhance
@@ -61,15 +70,28 @@ export function HybridNotesCanvas({
           const exp = latestByAnchor.get(block.id);
           return (
             <li key={block.id}>
-              <div
-                data-testid="layer0-shorthand"
-                style={{ color: "var(--ink-primary)", fontWeight: 500 }}
-              >
-                {block.text}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "var(--space-3)" }}>
+                <div
+                  data-testid="layer0-shorthand"
+                  style={{ color: "var(--ink-primary)", fontWeight: 500 }}
+                >
+                  {block.text}
+                </div>
+                {onDeleteShorthand && (
+                  <Button
+                    variant="quiet"
+                    aria-label="Remove bullet"
+                    style={{ fontSize: 12, padding: "2px 6px", color: "var(--ink-muted)" }}
+                    onClick={() => onDeleteShorthand(block.id)}
+                  >
+                    ×
+                  </Button>
+                )}
               </div>
               {exp && (
                 <div
                   data-testid="layer1-enhanced"
+                  data-revision={exp.revision}
                   style={{
                     color: "var(--ink-secondary)",
                     fontSize: 14,

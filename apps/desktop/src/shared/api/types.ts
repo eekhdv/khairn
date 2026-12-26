@@ -134,3 +134,21 @@ export interface HardwareProfileProbe {
   logicalCpus: number;
   recommendedProfile: HardwareProfile;
 }
+
+export interface SchedulerSnapshot {
+  p0: number;
+  p1: number;
+  p2: number;
+  p3: number;
+  total: number;
+}
+
+export interface RuntimeStatus {
+  activeProfile: HardwareProfile;
+  activeBackend: string;
+  sttReady: boolean;
+  llmReady: boolean;
+  embedderReady: boolean;
+  schedulerDepth: number;
+  scheduler: SchedulerSnapshot;
+}

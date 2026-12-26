@@ -3,7 +3,7 @@
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
 **Last Updated**: 2026-12-26
-**Current Phase**: **Phase 2 — Complete** (Ready for Phase 3: Loopback `Ollama` -> `llama.cpp` + 4-tier scheduler + live hybrid note enhancement)
+**Current Phase**: **Phase 3 — Complete** (Ready for Phase 4: Local RAG `sqlite-vec` + `inotify` + Proactive Context Cards + Live Q&A)
 
 ---
 
@@ -14,7 +14,7 @@
 | **Phase 0** | Deep concept analysis, `khairn` identity, Calm HIG design system, `ARCHITECTURE.md`, ADRs `0001`–`0006`, folder hierarchy (incl. `meeting-history`), multi-LLM governance | **Complete** | Clean baseline Git commit; zero stale `foresight-*` refs |
 | **Phase 1** | Bootstrap Cargo workspace (`khairn-domain`, `audio`, `stt`, `inference`, `rag`, `notes`, `storage`, `cli`, `desktop`, `integration-tests`) + Tauri v2 shell + React/`pnpm` Calm HIG scaffold + `Mock*Engine` & `WavReplayAudioAdapter` + saved-by-default audio setting | **Complete** | `cargo build/clippy/test --workspace --offline` (33/33 passed), `khairn replay-demo`, `pnpm typecheck/test/build` (8/8 passed) |
 | **Phase 2** | Linux `PipeWire` dual-channel adapter + topology probe, stereo WAV recording writer, streaming `Partial`→`Final` `TranscriptStabilizer` + `whisper.cpp` adapter, path-traversal hardened storage + `delete_meeting`, Tauri tracing & events, `meeting-history` archive review UI, boundary script, GitHub Actions CI, Developer Quickstart README | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (44/44 passed, 0 warnings), `pnpm typecheck/test/build` (12/12 passed), `docs/releases/phase-2.tdd.md` |
-| **Phase 3** | Loopback **`Ollama`** adapter (dev loop) -> **`llama.cpp`** (GGUF Vulkan/CUDA/ROCm/CPU) -> 4-tier scheduler + hybrid shorthand note enhancement + inline diff wash | Not started | End-to-end replay -> enhanced notes with zero Layer 0 mutation |
+| **Phase 3** | Socket-level loopback **`Ollama`** adapter (`TcpStream`/`UnixStream`, 4 MiB cap) + **`llama.cpp`** argv adapter + `RuntimeRouter`/`RuntimeStatus` + versioned prompt + word-aligned `DiffOp` + revisioned `synthesize_meeting_notes` with `P1` cooperative cancellation + calm settling diff wash + `SettingsView` profile selector + CLI `--endpoint`/`--model` | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (57/57 passed, 0 warnings, real loopback TCP test), `pnpm typecheck/test/build` (13/13 passed), `docs/releases/phase-3.tdd.md` |
 | **Phase 4** | Local RAG (`inotify`, PDF/DOCX/MD/TXT/HTML/`.ics`, `FTS5` + `sqlite-vec` RRF, `embedding_index_meta`) + proactive Context Cards + Live Q&A citations | Not started | Grounded citations verified against golden test corpus |
 | **Phase 5** | **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`), Linux packaging (`.deb`, `AppImage`, Flatpak), Secret Service, **image & slide multimodal indexing**, hardware profile auto-detection | Not started | Clean install & multimodal test on Fedora/Ubuntu |
 | **Post-v1 Roadmap** | PipeWire active-call auto-detection prompt, multi-speaker remote diarization ("Remote A/B"), optional EDS/CalDAV calendar sync | Planned | Separate ADRs before implementation |
@@ -36,8 +36,8 @@
 
 ## 3. Active Environment Notes
 
-- **Development host**: Phase 0–2 built and verified on **macOS (arm64)** using `rustup` stable (`rustc 1.101.0`, `/opt/homebrew/opt/rustup/bin`) and `node v22.23.4` / `pnpm 10.34.5`. Live Linux PipeWire (`pw-record` / `parec`), WebKitGTK, and `whisper.cpp` execution will be smoke-tested on a Linux machine/VM or via `.github/workflows/ci.yml`.
-- **Follow-up quality tooling**: Consider adding `eslint-plugin-react-hooks` and coverage packages (`@vitest/coverage-v8`, `cargo-llvm-cov`) in Phase 3.
+- **Development host**: Phase 0–3 built and verified on **macOS (arm64)** using `rustup` stable (`rustc 1.101.0`, `/opt/homebrew/opt/rustup/bin`) and `node v22.23.4` / `pnpm 10.34.5`. Live Linux PipeWire, WebKitGTK, `whisper.cpp`, `llama.cpp`, and `ollama serve` smoke tests run on a user machine with local models installed.
+- **Follow-up quality tooling**: Consider adding `eslint-plugin-react-hooks` and coverage packages (`@vitest/coverage-v8`, `cargo-llvm-cov`) in Phase 4.
 
 ---
 

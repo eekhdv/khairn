@@ -113,11 +113,12 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 ### Domain: `models` (Local AI Runtime & Hardware Profiles)
 - Commands:
   - `models_get_hardware_probe() -> HardwareProfileProbe`
+  - `models_get_status() -> RuntimeStatus`
   - `models_list() -> InstalledModel[]`
-  - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> RuntimeConfig`
-  - `models_set_loopback_endpoint(input: { url: string | null }) -> RuntimeConfig` *(validates loopback only)*
+  - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> UserSettings`
+  - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
 - Events:
-  - `khairn://models/status` — `{ activeProfile, sttReady, llmReady, embedderReady, schedulerDepth }`
+  - `khairn://models/status` — `{ activeProfile, activeBackend, sttReady, llmReady, embedderReady, schedulerDepth, scheduler }`
 
 ### Domain: `settings`
 - Commands:

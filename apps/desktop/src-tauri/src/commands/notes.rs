@@ -1,20 +1,22 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use khairn_domain::{
-    InferencePriority, MeetingId, MeetingRepository, ShorthandBlock, ShorthandBlockId,
+    InferencePriority, MeetingId, MeetingRepository, SettingsRepository, ShorthandBlock,
+    ShorthandBlockId,
 };
-use khairn_notes::{export_meeting_markdown, synthesize_enhanced_block};
+use khairn_inference::{default_ollama_model, resolve_llm_engine, RuntimeStatus};
+use khairn_notes::{export_meeting_markdown, synthesize_meeting_notes};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
-use crate::events::emit_notes_enhanced;
+use crate::events::{emit_models_status, emit_notes_enhanced};
 use crate::ipc_error::IpcError;
 
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
         .unwrap_or(0)
 }
 
@@ -29,14 +31,28 @@ pub struct UpsertShorthandInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeleteShorthandInput {
+    pub meeting_id: String,
+    pub block_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EnhanceInput {
     pub meeting_id: String,
+    pub block_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnhanceResponse {
     pub queued_job_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedShorthandResponse {
+    pub deleted: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +94,25 @@ pub fn notes_upsert_shorthand(
 }
 
 #[tauri::command]
+pub fn notes_delete_shorthand(
+    state: State<'_, AppState>,
+    input: DeleteShorthandInput,
+) -> Result<DeletedShorthandResponse, IpcError> {
+    let meeting_id = MeetingId::try_from_str(&input.meeting_id).map_err(|e| IpcError {
+        code: "VALIDATION_ERROR".to_owned(),
+        message: e.to_string(),
+        retryable: false,
+    })?;
+    let block_id = ShorthandBlockId::try_from_str(&input.block_id).map_err(|e| IpcError {
+        code: "VALIDATION_ERROR".to_owned(),
+        message: e.to_string(),
+        retryable: false,
+    })?;
+    state.db.delete_shorthand(&meeting_id, &block_id)?;
+    Ok(DeletedShorthandResponse { deleted: true })
+}
+
+#[tauri::command]
 pub fn notes_enhance_now(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -88,15 +123,50 @@ pub fn notes_enhance_now(
         message: e.to_string(),
         retryable: false,
     })?;
+    let settings = state.db.get_settings()?;
+    let llm = resolve_llm_engine(&settings)?;
     let job = state.scheduler.enqueue(InferencePriority::P1Interactive);
-    let segments = state.db.list_segments(&meeting_id)?;
-    let shorthand = state.db.list_shorthand(&meeting_id)?;
 
-    for block in &shorthand {
-        if job.is_cancelled() {
-            break;
-        }
-        let enhanced = synthesize_enhanced_block(block, &segments, &state.llm, 1, now_ms())?;
+    let active_backend = if settings.loopback_endpoint.is_some() {
+        format!("ollama:{}", default_ollama_model(settings.active_profile))
+    } else {
+        "mock-local".to_owned()
+    };
+    let snap = state.scheduler.snapshot();
+    emit_models_status(
+        &app,
+        RuntimeStatus {
+            active_profile: settings.active_profile,
+            active_backend,
+            stt_ready: true,
+            llm_ready: true,
+            embedder_ready: true,
+            scheduler_depth: snap.total,
+            scheduler: snap,
+        },
+    );
+
+    let segments = state.db.list_segments(&meeting_id)?;
+    let all_shorthand = state.db.list_shorthand(&meeting_id)?;
+    let existing = state.db.list_enhanced_blocks(&meeting_id)?;
+    let targets: Vec<ShorthandBlock> = match input.block_id {
+        Some(ref id_raw) => all_shorthand
+            .into_iter()
+            .filter(|b| b.id.as_str() == id_raw)
+            .collect(),
+        None => all_shorthand,
+    };
+
+    let created = synthesize_meeting_notes(
+        &targets,
+        &segments,
+        &existing,
+        llm.as_ref(),
+        || job.is_cancelled(),
+        now_ms(),
+    )?;
+
+    for enhanced in created {
         state.db.save_enhanced_block(&enhanced)?;
         emit_notes_enhanced(&app, meeting_id.clone(), enhanced);
     }

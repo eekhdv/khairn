@@ -1,0 +1,85 @@
+use khairn_domain::{HardwareProfile, InferenceError, LlmEngine, UserSettings};
+use serde::{Deserialize, Serialize};
+
+use crate::mock_adapter::MockLlmEngine;
+use crate::ollama_loopback_adapter::OllamaLoopbackAdapter;
+use crate::scheduler::SchedulerSnapshot;
+
+/// Live runtime status reported over `khairn://models/status` (docs/IPC_CONTRACTS.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeStatus {
+    pub active_profile: HardwareProfile,
+    pub active_backend: String,
+    pub stt_ready: bool,
+    pub llm_ready: bool,
+    pub embedder_ready: bool,
+    pub scheduler_depth: usize,
+    pub scheduler: SchedulerSnapshot,
+}
+
+/// Maps a hardware profile to the default local Gemma 4 model tag for Ollama.
+pub fn default_ollama_model(profile: HardwareProfile) -> &'static str {
+    match profile {
+        HardwareProfile::Lite => "gemma4:e2b",
+        HardwareProfile::Balanced => "gemma4:e4b",
+        HardwareProfile::Pro => "gemma4:12b",
+    }
+}
+
+/// Resolves the active `LlmEngine` from user settings (`OllamaLoopbackAdapter` when
+/// a strictly-loopback endpoint is configured, otherwise `MockLlmEngine`).
+pub fn resolve_llm_engine(settings: &UserSettings) -> Result<Box<dyn LlmEngine>, InferenceError> {
+    match settings.loopback_endpoint.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            let model = default_ollama_model(settings.active_profile);
+            let adapter = OllamaLoopbackAdapter::new(raw, model, "embeddinggemma", 384)?;
+            Ok(Box::new(adapter))
+        }
+        _ => Ok(Box::new(MockLlmEngine::new())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use khairn_domain::ThemePreference;
+
+    use super::*;
+
+    #[test]
+    fn given_no_endpoint_when_resolved_then_returns_mock_engine() {
+        let settings = UserSettings::default();
+        let engine = resolve_llm_engine(&settings);
+        assert!(engine.is_ok());
+        if let Ok(e) = engine {
+            assert_eq!(e.model_id(), "mock-gemma-4-local");
+        }
+    }
+
+    #[test]
+    fn given_loopback_endpoint_when_resolved_then_selects_profile_matched_ollama_model() {
+        let settings = UserSettings {
+            retain_audio_by_default: true,
+            theme: ThemePreference::System,
+            active_profile: HardwareProfile::Pro,
+            loopback_endpoint: Some("http://127.0.0.1:11434".to_owned()),
+        };
+        let engine = resolve_llm_engine(&settings);
+        assert!(engine.is_ok());
+        if let Ok(e) = engine {
+            assert_eq!(e.model_id(), "gemma4:12b");
+        }
+    }
+
+    #[test]
+    fn given_cloud_endpoint_in_settings_when_resolved_then_rejects() {
+        let settings = UserSettings {
+            loopback_endpoint: Some("https://api.openai.com".to_owned()),
+            ..UserSettings::default()
+        };
+        assert!(matches!(
+            resolve_llm_engine(&settings),
+            Err(InferenceError::NonLoopbackEndpointRejected(_))
+        ));
+    }
+}

@@ -21,6 +21,17 @@ export async function upsertShorthandBlock(input: {
   );
 }
 
+export async function deleteShorthandBlock(
+  meetingId: string,
+  blockId: string,
+): Promise<{ deleted: boolean }> {
+  return callIpc<{ deleted: boolean }>(
+    "notes_delete_shorthand",
+    { input: { meetingId, blockId } },
+    () => ({ deleted: true }),
+  );
+}
+
 export async function enhanceNotesNow(
   meetingId: string,
   blockId?: string,

@@ -1,5 +1,11 @@
-import { callIpc } from "./client";
-import type { HardwareProfileProbe, ThemePreference, UserSettings } from "./types";
+import { callIpc, subscribeIpc } from "./client";
+import type {
+  HardwareProfile,
+  HardwareProfileProbe,
+  RuntimeStatus,
+  ThemePreference,
+  UserSettings,
+} from "./types";
 
 let fallbackSettings: UserSettings = {
   retainAudioByDefault: true,
@@ -7,6 +13,21 @@ let fallbackSettings: UserSettings = {
   activeProfile: "balanced",
   loopbackEndpoint: null,
 };
+
+function buildFallbackStatus(): RuntimeStatus {
+  const activeBackend = fallbackSettings.loopbackEndpoint
+    ? `ollama:${fallbackSettings.activeProfile}`
+    : "mock-local";
+  return {
+    activeProfile: fallbackSettings.activeProfile,
+    activeBackend,
+    sttReady: true,
+    llmReady: true,
+    embedderReady: true,
+    schedulerDepth: 0,
+    scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
+  };
+}
 
 export async function getSettings(): Promise<UserSettings> {
   return callIpc<UserSettings>("settings_get", undefined, () => ({ ...fallbackSettings }));
@@ -39,6 +60,21 @@ export async function getHardwareProbe(): Promise<HardwareProfileProbe> {
   );
 }
 
+export async function getModelsStatus(): Promise<RuntimeStatus> {
+  return callIpc<RuntimeStatus>("models_get_status", undefined, buildFallbackStatus);
+}
+
+export async function selectHardwareProfile(profile: HardwareProfile): Promise<UserSettings> {
+  return callIpc<UserSettings>(
+    "models_select_profile",
+    { input: { profile } },
+    () => {
+      fallbackSettings = { ...fallbackSettings, activeProfile: profile };
+      return { ...fallbackSettings };
+    },
+  );
+}
+
 export async function setLoopbackEndpoint(url: string | null): Promise<UserSettings> {
   return callIpc<UserSettings>(
     "models_set_loopback_endpoint",
@@ -48,4 +84,8 @@ export async function setLoopbackEndpoint(url: string | null): Promise<UserSetti
       return { ...fallbackSettings };
     },
   );
+}
+
+export function onModelsStatus(handler: (status: RuntimeStatus) => void) {
+  return subscribeIpc("khairn://models/status", handler);
 }

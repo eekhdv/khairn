@@ -37,11 +37,14 @@ pub fn run() {
             commands::history::history_search,
             commands::transcript::transcript_list,
             commands::notes::notes_upsert_shorthand,
+            commands::notes::notes_delete_shorthand,
             commands::notes::notes_enhance_now,
             commands::notes::notes_export_markdown,
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::models::models_get_hardware_probe,
+            commands::models::models_get_status,
+            commands::models::models_select_profile,
             commands::models::models_set_loopback_endpoint,
         ])
         .run(tauri::generate_context!());

@@ -1,17 +1,18 @@
 use anyhow::Result;
 use khairn_audio::WavReplayAudioAdapter;
 use khairn_domain::{
-    AudioCapturePort, CaptureMode, MeetingRepository, ShorthandBlock, ShorthandBlockId, SttEngine,
+    AudioCapturePort, CaptureMode, LlmEngine, MeetingRepository, ShorthandBlock, ShorthandBlockId,
+    SttEngine,
 };
-use khairn_inference::MockLlmEngine;
-use khairn_notes::{export_meeting_markdown, synthesize_enhanced_block};
+use khairn_inference::{MockLlmEngine, OllamaLoopbackAdapter};
+use khairn_notes::{export_meeting_markdown, synthesize_meeting_notes};
 use khairn_storage::StorageDb;
 use khairn_stt::MockSttEngine;
 
-pub fn run() -> Result<()> {
+pub fn run(endpoint: Option<&str>, model: Option<&str>) -> Result<()> {
     let db = StorageDb::open_in_memory()?;
     let meeting = db.create_meeting(
-        "Khairn Phase 1 Replay Demo",
+        "Khairn Replay Demo",
         CaptureMode::Replay,
         1_766_770_800_000,
         "balanced",
@@ -20,7 +21,13 @@ pub fn run() -> Result<()> {
 
     let mut audio = WavReplayAudioAdapter::synthetic_demo();
     let stt = MockSttEngine::new();
-    let llm = MockLlmEngine::new();
+    let llm: Box<dyn LlmEngine> = match endpoint {
+        Some(url) => {
+            let tag = model.unwrap_or("gemma4:e4b");
+            Box::new(OllamaLoopbackAdapter::new(url, tag, "embeddinggemma", 384)?)
+        }
+        None => Box::new(MockLlmEngine::new()),
+    };
 
     while let Some(frame) = audio.next_frame()? {
         if let Some(segment) = stt.transcribe_frame(&meeting.id, &frame)? {
@@ -39,11 +46,20 @@ pub fn run() -> Result<()> {
     db.upsert_shorthand(&shorthand)?;
 
     let segments = db.list_segments(&meeting.id)?;
-    let enhanced = synthesize_enhanced_block(&shorthand, &segments, &llm, 1, 1_766_770_810_000)?;
-    db.save_enhanced_block(&enhanced)?;
+    let enhanced_blocks = synthesize_meeting_notes(
+        std::slice::from_ref(&shorthand),
+        &segments,
+        &[],
+        llm.as_ref(),
+        || false,
+        1_766_770_810_000,
+    )?;
+    for block in &enhanced_blocks {
+        db.save_enhanced_block(block)?;
+    }
 
     let stopped = db.stop_meeting(&meeting.id, 1_766_770_815_000)?;
-    let md = export_meeting_markdown(&stopped, &[shorthand], &[enhanced], &[]);
+    let md = export_meeting_markdown(&stopped, &[shorthand], &enhanced_blocks, &[]);
     println!("{md}");
     Ok(())
 }

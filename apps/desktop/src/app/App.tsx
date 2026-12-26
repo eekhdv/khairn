@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ContextCardPanel } from "@/features/context-cards";
 import { HybridNotesCanvas } from "@/features/hybrid-notes";
 import { KnowledgeBaseView } from "@/features/knowledge-base";
@@ -8,17 +8,21 @@ import { MeetingHeaderControls, TranscriptBar } from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
   deleteMeetingAudio,
+  deleteShorthandBlock,
   enhanceNotesNow,
   exportNotesMarkdown,
   getHardwareProbe,
   getMeetingDetail,
+  getModelsStatus,
   getSettings,
   listMeetings,
   listTranscript,
   onAudioLevels,
+  onModelsStatus,
   onNotesEnhanced,
   onTranscriptSegment,
   searchHistory,
+  selectHardwareProfile,
   setLoopbackEndpoint,
   startMeeting,
   stopMeeting,
@@ -29,10 +33,12 @@ import type {
   AudioLevels,
   ContextCard,
   EnhancedBlock,
+  HardwareProfile,
   HardwareProfileProbe,
   MeetingDetailPayload,
   MeetingSearchHit,
   MeetingSummary,
+  RuntimeStatus,
   ShorthandBlock,
   ThemePreference,
   TranscriptSegment,
@@ -58,6 +64,7 @@ export function App() {
 
   const [shorthand, setShorthand] = useState<ShorthandBlock[]>([]);
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
+  const [isEnhancing, setIsEnhancing] = useState(false);
   const [cards, setCards] = useState<ContextCard[]>([]);
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
   const [searchHits, setSearchHits] = useState<MeetingSearchHit[]>([]);
@@ -70,6 +77,8 @@ export function App() {
     loopbackEndpoint: null,
   });
   const [probe, setProbe] = useState<HardwareProfileProbe | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const enhanceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
@@ -83,11 +92,17 @@ export function App() {
     void getHardwareProbe().then((p) => {
       if (active) setProbe(p);
     });
+    void getModelsStatus().then((st) => {
+      if (active) setRuntimeStatus(st);
+    });
     void listMeetings().then((list) => {
       if (active) setMeetings(list);
     });
     return () => {
       active = false;
+      if (enhanceTimerRef.current !== null) {
+        window.clearTimeout(enhanceTimerRef.current);
+      }
     };
   }, []);
 
@@ -122,6 +137,7 @@ export function App() {
     let unlistenTranscript: (() => void) | undefined;
     let unlistenNotes: (() => void) | undefined;
     let unlistenLevels: (() => void) | undefined;
+    let unlistenModels: (() => void) | undefined;
 
     void onTranscriptSegment((payload) => {
       if (!active) return;
@@ -131,22 +147,17 @@ export function App() {
           : [...prev, payload.segment],
       );
     }).then((fn) => {
-      if (active) {
-        unlistenTranscript = fn;
-      } else {
-        fn();
-      }
+      if (active) unlistenTranscript = fn;
+      else fn();
     });
 
     void onNotesEnhanced((payload) => {
       if (!active) return;
       setEnhanced((prev) => [...prev, payload.enhancedBlock]);
+      setIsEnhancing(false);
     }).then((fn) => {
-      if (active) {
-        unlistenNotes = fn;
-      } else {
-        fn();
-      }
+      if (active) unlistenNotes = fn;
+      else fn();
     });
 
     void onAudioLevels((payload) => {
@@ -157,11 +168,16 @@ export function App() {
         echoRisk: payload.echoRisk,
       });
     }).then((fn) => {
-      if (active) {
-        unlistenLevels = fn;
-      } else {
-        fn();
-      }
+      if (active) unlistenLevels = fn;
+      else fn();
+    });
+
+    void onModelsStatus((status) => {
+      if (!active) return;
+      setRuntimeStatus(status);
+    }).then((fn) => {
+      if (active) unlistenModels = fn;
+      else fn();
     });
 
     return () => {
@@ -169,6 +185,7 @@ export function App() {
       unlistenTranscript?.();
       unlistenNotes?.();
       unlistenLevels?.();
+      unlistenModels?.();
     };
   }, []);
 
@@ -187,6 +204,17 @@ export function App() {
     setMeetings(await listMeetings());
   };
 
+  const scheduleAutoEnhance = (meetingId: string) => {
+    if (enhanceTimerRef.current !== null) {
+      window.clearTimeout(enhanceTimerRef.current);
+    }
+    enhanceTimerRef.current = window.setTimeout(() => {
+      enhanceTimerRef.current = null;
+      setIsEnhancing(true);
+      void enhanceNotesNow(meetingId).finally(() => setIsEnhancing(false));
+    }, 1800);
+  };
+
   const handleAddShorthand = async (text: string) => {
     const meetingId = activeMeeting?.id ?? (await startMeeting({ title, captureMode: "replay" })).id;
     if (!activeMeeting) {
@@ -201,11 +229,23 @@ export function App() {
       orderIndex: shorthand.length,
     });
     setShorthand((prev) => [...prev, block]);
+    scheduleAutoEnhance(meetingId);
+  };
+
+  const handleDeleteShorthand = async (blockId: string) => {
+    if (!activeMeeting) return;
+    await deleteShorthandBlock(activeMeeting.id, blockId);
+    setShorthand((prev) => prev.filter((b) => b.id !== blockId));
   };
 
   const handleEnhanceNow = async () => {
     if (!activeMeeting) return;
-    await enhanceNotesNow(activeMeeting.id);
+    setIsEnhancing(true);
+    try {
+      await enhanceNotesNow(activeMeeting.id);
+    } finally {
+      setIsEnhancing(false);
+    }
   };
 
   const handleExportMarkdown = async (meetingId?: string) => {
@@ -231,6 +271,16 @@ export function App() {
     theme?: ThemePreference;
   }) => {
     setSettings(await updateSettings(patch));
+  };
+
+  const handleSelectProfile = async (profile: HardwareProfile) => {
+    setSettings(await selectHardwareProfile(profile));
+    setRuntimeStatus(await getModelsStatus());
+  };
+
+  const handleSaveEndpoint = async (url: string | null) => {
+    setSettings(await setLoopbackEndpoint(url));
+    setRuntimeStatus(await getModelsStatus());
   };
 
   const visibleCards = cards.filter((c) => !c.dismissed && c.citations.length > 0);
@@ -277,7 +327,9 @@ export function App() {
         <HybridNotesCanvas
           shorthand={shorthand}
           enhanced={enhanced}
+          isEnhancing={isEnhancing}
           onAddShorthand={(text) => void handleAddShorthand(text)}
+          onDeleteShorthand={(id) => void handleDeleteShorthand(id)}
           onEnhanceNow={() => void handleEnhanceNow()}
           onExportMarkdown={() => void handleExportMarkdown()}
         />
@@ -299,8 +351,10 @@ export function App() {
         <SettingsView
           settings={settings}
           probe={probe}
+          runtimeStatus={runtimeStatus}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
-          onSaveEndpoint={(url) => void setLoopbackEndpoint(url).then(setSettings)}
+          onSelectProfile={(p) => void handleSelectProfile(p)}
+          onSaveEndpoint={(url) => void handleSaveEndpoint(url)}
         />
       )}
     </WorkspaceLayout>

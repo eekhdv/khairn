@@ -1,9 +1,12 @@
-use khairn_domain::{HardwareProfileProbe, SettingsRepository, UserSettings};
-use khairn_inference::{probe_hardware, validate_loopback_endpoint};
+use khairn_domain::{HardwareProfile, HardwareProfileProbe, SettingsRepository, UserSettings};
+use khairn_inference::{
+    default_ollama_model, probe_hardware, validate_loopback_endpoint, RuntimeStatus,
+};
 use serde::Deserialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
+use crate::events::emit_models_status;
 use crate::ipc_error::IpcError;
 
 #[derive(Debug, Deserialize)]
@@ -12,13 +15,57 @@ pub struct LoopbackEndpointInput {
     pub url: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectProfileInput {
+    pub profile: HardwareProfile,
+}
+
+fn build_status(state: &AppState, settings: &UserSettings) -> RuntimeStatus {
+    let active_backend = if settings.loopback_endpoint.is_some() {
+        format!("ollama:{}", default_ollama_model(settings.active_profile))
+    } else {
+        "mock-local".to_owned()
+    };
+    let snap = state.scheduler.snapshot();
+    RuntimeStatus {
+        active_profile: settings.active_profile,
+        active_backend,
+        stt_ready: true,
+        llm_ready: true,
+        embedder_ready: true,
+        scheduler_depth: snap.total,
+        scheduler: snap,
+    }
+}
+
 #[tauri::command]
 pub fn models_get_hardware_probe() -> HardwareProfileProbe {
     probe_hardware()
 }
 
 #[tauri::command]
+pub fn models_get_status(state: State<'_, AppState>) -> Result<RuntimeStatus, IpcError> {
+    let settings = state.db.get_settings()?;
+    Ok(build_status(&state, &settings))
+}
+
+#[tauri::command]
+pub fn models_select_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: SelectProfileInput,
+) -> Result<UserSettings, IpcError> {
+    let mut current = state.db.get_settings()?;
+    current.active_profile = input.profile;
+    let updated = state.db.update_settings(&current)?;
+    emit_models_status(&app, build_status(&state, &updated));
+    Ok(updated)
+}
+
+#[tauri::command]
 pub fn models_set_loopback_endpoint(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: LoopbackEndpointInput,
 ) -> Result<UserSettings, IpcError> {
@@ -28,5 +75,7 @@ pub fn models_set_loopback_endpoint(
     };
     let mut current = state.db.get_settings()?;
     current.loopback_endpoint = validated;
-    Ok(state.db.update_settings(&current)?)
+    let updated = state.db.update_settings(&current)?;
+    emit_models_status(&app, build_status(&state, &updated));
+    Ok(updated)
 }

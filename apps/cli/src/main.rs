@@ -22,7 +22,14 @@ enum Commands {
     /// Validate an inference server URL against Khairn's loopback-only policy.
     CheckLoopback { url: String },
     /// Run a deterministic end-to-end offline replay -> STT -> notes -> Markdown demo.
-    ReplayDemo,
+    ReplayDemo {
+        /// Optional strictly-loopback Ollama endpoint (e.g. http://127.0.0.1:11434).
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Optional model tag when using --endpoint (default: gemma4:e4b).
+        #[arg(long)]
+        model: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -31,6 +38,8 @@ fn main() -> Result<()> {
         Commands::Probe => commands::probe::run(),
         Commands::ProbeAudio => commands::probe_audio::run(),
         Commands::CheckLoopback { url } => commands::check_loopback::run(&url),
-        Commands::ReplayDemo => commands::replay_demo::run(),
+        Commands::ReplayDemo { endpoint, model } => {
+            commands::replay_demo::run(endpoint.as_deref(), model.as_deref())
+        }
     }
 }

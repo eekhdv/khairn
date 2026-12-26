@@ -1,23 +1,37 @@
-import { useState } from "react";
-import type { HardwareProfileProbe, ThemePreference, UserSettings } from "@/shared/api/types";
+import { useEffect, useState } from "react";
+import type {
+  HardwareProfile,
+  HardwareProfileProbe,
+  RuntimeStatus,
+  ThemePreference,
+  UserSettings,
+} from "@/shared/api/types";
 import { isLoopbackEndpoint } from "@/shared/lib/validate-loopback-url";
 import { Button } from "@/shared/ui/Button";
 
 interface SettingsViewProps {
   settings: UserSettings;
   probe: HardwareProfileProbe | null;
+  runtimeStatus?: RuntimeStatus | null;
   onUpdateSettings: (patch: { retainAudioByDefault?: boolean; theme?: ThemePreference }) => void;
+  onSelectProfile?: (profile: HardwareProfile) => void;
   onSaveEndpoint: (url: string | null) => void;
 }
 
 export function SettingsView({
   settings,
   probe,
+  runtimeStatus = null,
   onUpdateSettings,
+  onSelectProfile,
   onSaveEndpoint,
 }: SettingsViewProps) {
   const [endpointDraft, setEndpointDraft] = useState(settings.loopbackEndpoint ?? "");
   const [endpointError, setEndpointError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEndpointDraft(settings.loopbackEndpoint ?? "");
+  }, [settings.loopbackEndpoint]);
 
   const handleSaveEndpoint = () => {
     const trimmed = endpointDraft.trim();
@@ -73,6 +87,26 @@ export function SettingsView({
           </select>
         </div>
 
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <div style={{ fontWeight: 500 }}>Hardware profile</div>
+            <div style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
+              Select local model size and GPU offloading budget.
+            </div>
+          </div>
+          <select
+            className="khairn-input"
+            style={{ width: 140 }}
+            aria-label="Hardware profile"
+            value={settings.activeProfile}
+            onChange={(e) => onSelectProfile?.(e.target.value as HardwareProfile)}
+          >
+            <option value="lite">Lite</option>
+            <option value="balanced">Balanced</option>
+            <option value="pro">Pro</option>
+          </select>
+        </div>
+
         <div style={{ display: "grid", gap: "var(--space-2)" }}>
           <div style={{ fontWeight: 500 }}>Local model endpoint (loopback only)</div>
           <div style={{ display: "flex", gap: "var(--space-2)" }}>
@@ -88,6 +122,11 @@ export function SettingsView({
           {endpointError && (
             <div role="alert" style={{ fontSize: 12, color: "var(--signal-recording)" }}>
               {endpointError}
+            </div>
+          )}
+          {runtimeStatus && (
+            <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+              Active runtime: {runtimeStatus.activeBackend}
             </div>
           )}
         </div>

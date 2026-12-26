@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use khairn_domain::InferencePriority;
+use khairn_domain::{InferenceError, InferencePriority};
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone)]
@@ -8,6 +9,17 @@ struct ActiveJob {
     id: u64,
     priority: InferencePriority,
     token: CancellationToken,
+}
+
+/// Snapshot of active inference jobs per priority tier (`P0`–`P3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerSnapshot {
+    pub p0: usize,
+    pub p1: usize,
+    pub p2: usize,
+    pub p3: usize,
+    pub total: usize,
 }
 
 /// Handle returned to callers running an inference job under the 4-tier priority scheduler.
@@ -32,6 +44,14 @@ impl ScheduledJob {
         self.token.is_cancelled()
     }
 
+    pub fn check_cancelled(&self) -> Result<(), InferenceError> {
+        if self.token.is_cancelled() {
+            Err(InferenceError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn cancellation_token(&self) -> CancellationToken {
         self.token.clone()
     }
@@ -52,10 +72,6 @@ struct SchedulerState {
 }
 
 /// 4-tier pre-emptive scheduler (`P0` > `P1` > `P2` > `P3`) enforcing ADR-0005.
-///
-/// - `P0Realtime` jobs are never cancelled.
-/// - `P1Interactive` pre-empts active `P2Notes` and `P3Ambient` jobs.
-/// - `P2Notes` pre-empts active `P3Ambient` jobs.
 #[derive(Debug, Clone, Default)]
 pub struct InferenceScheduler {
     inner: Arc<Mutex<SchedulerState>>,
@@ -111,6 +127,23 @@ impl InferenceScheduler {
             .map(|state| state.active.len())
             .unwrap_or(0)
     }
+
+    pub fn snapshot(&self) -> SchedulerSnapshot {
+        let Ok(state) = self.inner.lock() else {
+            return SchedulerSnapshot::default();
+        };
+        let mut snap = SchedulerSnapshot::default();
+        for job in &state.active {
+            match job.priority {
+                InferencePriority::P0Realtime => snap.p0 += 1,
+                InferencePriority::P1Interactive => snap.p1 += 1,
+                InferencePriority::P2Notes => snap.p2 += 1,
+                InferencePriority::P3Ambient => snap.p3 += 1,
+            }
+        }
+        snap.total = state.active.len();
+        snap
+    }
 }
 
 #[cfg(test)]
@@ -130,7 +163,18 @@ mod tests {
         assert!(!p1.is_cancelled());
         assert!(p2.is_cancelled());
         assert!(p3.is_cancelled());
+        assert_eq!(p2.check_cancelled(), Err(InferenceError::Cancelled));
         assert_eq!(scheduler.active_count(), 4);
+        assert_eq!(
+            scheduler.snapshot(),
+            SchedulerSnapshot {
+                p0: 1,
+                p1: 1,
+                p2: 1,
+                p3: 1,
+                total: 4
+            }
+        );
 
         drop(p2);
         drop(p3);

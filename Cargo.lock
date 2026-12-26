@@ -1771,6 +1771,8 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "khairn-domain",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-util",
  "tracing",

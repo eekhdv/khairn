@@ -3,8 +3,9 @@ use khairn_domain::{DiffOp, DiffOpKind};
 /// Computes a deterministic, non-destructive inline diff between the user's Layer 0
 /// shorthand text and the AI-generated Layer 1 expansion.
 ///
-/// Every token matching the shorthand anchor prefix is emitted as `DiffOpKind::Equal`,
-/// while new context synthesized by the local model is emitted as `DiffOpKind::Insert`.
+/// Handles prefix expansions directly and falls back to ordered anchor-word alignment
+/// so leading, mid-sentence, and trailing AI additions are all highlighted cleanly
+/// while preserving every matching user shorthand word as `DiffOpKind::Equal`.
 pub fn compute_inline_diff(shorthand: &str, enhanced: &str) -> Vec<DiffOp> {
     let trimmed_anchor = shorthand.trim();
     let trimmed_enhanced = enhanced.trim();
@@ -34,29 +35,36 @@ pub fn compute_inline_diff(shorthand: &str, enhanced: &str) -> Vec<DiffOp> {
         return ops;
     }
 
-    // Fallback: word-level longest common prefix, keeping remainder as Insert.
     let anchor_words: Vec<&str> = trimmed_anchor.split_whitespace().collect();
     let enhanced_words: Vec<&str> = trimmed_enhanced.split_whitespace().collect();
-    let common_len = anchor_words
-        .iter()
-        .zip(enhanced_words.iter())
-        .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
-        .count();
 
-    let mut ops = Vec::new();
-    if common_len > 0 {
-        ops.push(DiffOp {
-            kind: DiffOpKind::Equal,
-            text: enhanced_words[..common_len].join(" "),
-        });
+    let mut ops: Vec<DiffOp> = Vec::new();
+    let mut anchor_idx = 0usize;
+
+    for (pos, word) in enhanced_words.iter().enumerate() {
+        let matched =
+            anchor_idx < anchor_words.len() && word.eq_ignore_ascii_case(anchor_words[anchor_idx]);
+        let kind = if matched {
+            anchor_idx += 1;
+            DiffOpKind::Equal
+        } else {
+            DiffOpKind::Insert
+        };
+        let piece = if pos > 0 {
+            format!(" {word}")
+        } else {
+            (*word).to_owned()
+        };
+
+        if let Some(last) = ops.last_mut() {
+            if last.kind == kind {
+                last.text.push_str(&piece);
+                continue;
+            }
+        }
+        ops.push(DiffOp { kind, text: piece });
     }
-    if common_len < enhanced_words.len() {
-        let prefix_space = if common_len > 0 { " " } else { "" };
-        ops.push(DiffOp {
-            kind: DiffOpKind::Insert,
-            text: format!("{prefix_space}{}", enhanced_words[common_len..].join(" ")),
-        });
-    }
+
     ops
 }
 
@@ -79,5 +87,25 @@ mod tests {
         let ops = compute_inline_diff("budget approved", "budget approved");
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0].kind, DiffOpKind::Equal);
+    }
+
+    #[test]
+    fn given_leading_and_mid_sentence_insertions_when_diffed_then_keeps_anchor_words_equal() {
+        let ops = compute_inline_diff("launch date", "Confirmed launch target date is June 15");
+        let equal_text: String = ops
+            .iter()
+            .filter(|op| op.kind == DiffOpKind::Equal)
+            .map(|op| op.text.as_str())
+            .collect();
+        let inserted_text: String = ops
+            .iter()
+            .filter(|op| op.kind == DiffOpKind::Insert)
+            .map(|op| op.text.as_str())
+            .collect();
+        assert!(equal_text.contains("launch"));
+        assert!(equal_text.contains("date"));
+        assert!(inserted_text.contains("Confirmed"));
+        assert!(inserted_text.contains("target"));
+        assert!(inserted_text.contains("June 15"));
     }
 }

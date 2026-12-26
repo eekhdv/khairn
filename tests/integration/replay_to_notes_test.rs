@@ -158,3 +158,108 @@ fn given_markdown_doc_when_chunked_indexed_and_fused_then_citation_verifies() {
     };
     assert!(verify_citations(&[cite], &HashSet::new(), &valid_chunks).is_ok());
 }
+
+#[test]
+fn given_loopback_ollama_server_when_enhanced_twice_then_revisions_increment_and_layer0_is_intact()
+{
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    use khairn_inference::OllamaLoopbackAdapter;
+    use khairn_notes::synthesize_meeting_notes;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+    let addr = listener.local_addr().expect("listener addr");
+
+    let server = thread::spawn(move || {
+        for reply in [
+            r#"{"response":"launch date — draft June 15","model":"gemma4:e4b"}"#,
+            r#"{"response":"launch date — confirmed June 15 by Alex","model":"gemma4:e4b"}"#,
+        ] {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut req = Vec::new();
+                let _ = stream.read_to_end(&mut req);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        }
+    });
+
+    let adapter = OllamaLoopbackAdapter::new(
+        &format!("http://{addr}"),
+        "gemma4:e4b",
+        "embeddinggemma",
+        384,
+    )
+    .expect("construct loopback adapter");
+
+    let db = StorageDb::open_in_memory().expect("open db");
+    let meeting = db
+        .create_meeting(
+            "Loopback Sync",
+            CaptureMode::Replay,
+            1_000,
+            "balanced",
+            None,
+        )
+        .expect("create meeting");
+
+    let mut audio = WavReplayAudioAdapter::synthetic_demo();
+    let stt = MockSttEngine::new();
+    while let Some(frame) = audio.next_frame().expect("frame") {
+        if let Some(seg) = stt.transcribe_frame(&meeting.id, &frame).expect("stt") {
+            db.append_segment(&seg).expect("append segment");
+        }
+    }
+
+    let original_text = "launch date";
+    let shorthand = ShorthandBlock {
+        id: ShorthandBlockId::new(),
+        meeting_id: meeting.id.clone(),
+        order_index: 0,
+        text: original_text.to_owned(),
+        created_at_ms: 2_000,
+        updated_at_ms: 2_000,
+    };
+    db.upsert_shorthand(&shorthand).expect("upsert shorthand");
+
+    let segments = db.list_segments(&meeting.id).expect("segments");
+    let rev1 = synthesize_meeting_notes(
+        std::slice::from_ref(&shorthand),
+        &segments,
+        &[],
+        &adapter,
+        || false,
+        3_000,
+    )
+    .expect("rev1 synthesis");
+    assert_eq!(rev1.len(), 1);
+    assert_eq!(rev1[0].revision, 1);
+    db.save_enhanced_block(&rev1[0]).expect("save rev1");
+
+    let rev2 = synthesize_meeting_notes(
+        std::slice::from_ref(&shorthand),
+        &segments,
+        &rev1,
+        &adapter,
+        || false,
+        4_000,
+    )
+    .expect("rev2 synthesis");
+    let _ = server.join();
+    assert_eq!(rev2.len(), 1);
+    assert_eq!(rev2[0].revision, 2);
+    assert!(rev2[0].content.contains("confirmed June 15 by Alex"));
+    db.save_enhanced_block(&rev2[0]).expect("save rev2");
+
+    let persisted = db.list_shorthand(&meeting.id).expect("layer0");
+    assert_eq!(persisted[0].text, original_text);
+
+    let md = export_meeting_markdown(&meeting, &persisted, &rev2, &[]);
+    assert!(md.contains("confirmed June 15 by Alex"));
+}
