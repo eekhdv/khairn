@@ -1,0 +1,14 @@
+# Architecture Decision Records
+
+Durable, hard-to-reverse engineering decisions for **Khairn** (`khairn`). Every ADR records context, the chosen decision, rejected alternatives, and honest trade-offs.
+
+> **Role**: Living Docs **History**. See [`template.md`](template.md) when proposing a new ADR.
+
+| ADR | Title | Status | Date |
+|-----|-------|--------|------|
+| [0001](0001-rust-core-tauri-react-stack.md) | Use Rust modular workspace + Tauri v2 + React 19/TypeScript (`pnpm`) | accepted | 2026-12-26 |
+| [0002](0002-pipewire-dual-channel-audio.md) | Use PipeWire dual-channel botless capture with WAV replay adapter | accepted | 2026-12-26 |
+| [0003](0003-pluggable-local-ai-zero-cloud.md) | Enforce pluggable local-only AI runtimes and zero-cloud loopback invariant | accepted | 2026-12-26 |
+| [0004](0004-sqlite-hybrid-rag-fts5-vec.md) | Use SQLite WAL with FTS5 + sqlite-vec hybrid search fused via RRF | accepted | 2026-12-26 |
+| [0005](0005-priority-scheduler-layered-notes.md) | Use 4-tier pre-emptive inference scheduler and non-destructive layered notes | accepted | 2026-12-26 |
+| [0006](0006-calm-minimalist-hig-design-system.md) | Adopt calm minimalist HIG + Foresight design system | accepted | 2026-12-26 |

@@ -1,0 +1,133 @@
+# Tauri IPC Contracts (`khairn`)
+
+This document defines the single canonical contract between the Rust composition root (`apps/desktop/src-tauri/src/`) and the React frontend (`apps/desktop/src/shared/api/`).
+
+> **Hard rule**: Components under `features/`, `entities/`, or `shared/ui/` MUST NEVER import `@tauri-apps/api` directly. All IPC calls go through typed wrappers in `apps/desktop/src/shared/api/<domain>.ts`.
+
+---
+
+## 1. Naming Conventions
+
+| Surface | Format | Example |
+|---|---|---|
+| Rust Tauri command | `<domain>_<verb>` (`snake_case`) | `meeting_start`, `meeting_delete_audio`, `history_search` |
+| TS wrapper function | `<verb><Domain>` (`camelCase`) | `startMeeting()`, `deleteMeetingAudio()`, `searchHistory()` |
+| Tauri event channel | `khairn://<domain>/<event>` (`kebab-case`) | `khairn://transcript/segment`, `khairn://context/card` |
+| JSON payload fields | `camelCase` on the wire (`#[serde(rename_all = "camelCase")]`) | `meetingId`, `startMs`, `audioRetained` |
+| Timestamps | UTC Unix epoch milliseconds (`i64` / `number`) | `1766770800000` |
+| Identifiers | UUIDv7 strings (`String` / `string`) | `"019404b8-..."` |
+
+---
+
+## 2. Canonical Error Envelope
+
+Every Tauri command returns `Result<T, IpcError>` serialized identically to:
+
+```json
+{
+  "code": "AUDIO_DEVICE_UNAVAILABLE",
+  "message": "No PipeWire default sink monitor found.",
+  "retryable": true,
+  "details": {
+    "backend": "pipewire"
+  }
+}
+```
+
+### Standard Error Codes
+
+| Code | Meaning | Typical UI Handling |
+|---|---|---|
+| `AUDIO_DEVICE_UNAVAILABLE` | Mic or system loopback node missing | Calm inline audio setup prompt + retry |
+| `AUDIO_PERMISSION_DENIED` | Portal / PipeWire access denied | Guide user to system permissions |
+| `MODEL_NOT_INSTALLED` | Required local model file missing | Deep-link to Settings model section |
+| `NON_LOOPBACK_ENDPOINT_REJECTED` | User configured non-local inference URL | Hard reject with zero-cloud explanation |
+| `INFERENCE_BUSY` | Higher-priority task holds compute lock | Subtle queue indicator / retryable |
+| `STORAGE_IO_ERROR` | SQLite or filesystem read/write failure | Show actionable path/disk message |
+| `SOURCE_PARSE_FAILED` | Unsupported or corrupted local document | Mark source row as `error` in Knowledge |
+| `NOT_FOUND` | Entity ID does not exist | Return safely to list view |
+| `VALIDATION_ERROR` | Malformed input payload | Inline form error |
+
+---
+
+## 3. Command & Event Catalog (v1 Surface)
+
+### Domain: `meeting` (manual Start/Stop in v1)
+- Commands:
+  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string }) -> MeetingSummary`
+  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary`
+  - `meeting_list(input: { limit?: number, cursor?: string }) -> MeetingListPage`
+  - `meeting_get(input: { meetingId: string }) -> MeetingDetail`
+  - `meeting_delete(input: { meetingId: string, deleteAudio: boolean }) -> { deleted: true }`
+  - `meeting_delete_audio(input: { meetingId: string }) -> MeetingSummary` *(deletes saved local recording while keeping transcript & notes)*
+- Events:
+  - `khairn://meeting/state-changed` — `{ meetingId, state, elapsedMs }`
+  - `khairn://meeting/audio-levels` — `{ meetingId, micRms, systemRms, echoRisk }`
+
+### Domain: `history` (meeting archive & cross-meeting search)
+- Commands:
+  - `history_search(input: { query: string, limit?: number }) -> MeetingSearchHit[]`
+
+### Domain: `transcript`
+- Commands:
+  - `transcript_list(input: { meetingId: string, afterSegmentId?: string }) -> TranscriptSegment[]`
+- Events:
+  - `khairn://transcript/segment` — `{ meetingId, segment: TranscriptSegment }` (`isFinal: false` updates in place; `isFinal: true` commits)
+
+### Domain: `notes`
+- Commands:
+  - `notes_upsert_shorthand(input: { meetingId: string, blockId?: string, text: string, orderIndex: number }) -> ShorthandBlock`
+  - `notes_delete_shorthand(input: { meetingId: string, blockId: string }) -> { deleted: true }`
+  - `notes_enhance_now(input: { meetingId: string, blockId?: string }) -> { queuedJobId: string }`
+  - `notes_export_markdown(input: { meetingId: string }) -> { markdown: string, suggestedFilename: string }`
+- Events:
+  - `khairn://notes/enhanced` — `{ meetingId, enhancedBlock: EnhancedBlock, diffOps: DiffOp[] }`
+
+### Domain: `context` (Proactive Context Cards)
+- Commands:
+  - `context_list_cards(input: { meetingId: string }) -> ContextCard[]`
+  - `context_dismiss_card(input: { cardId: string }) -> { dismissed: true }`
+  - `context_pin_card(input: { cardId: string, pinned: boolean }) -> ContextCard`
+- Events:
+  - `khairn://context/card` — `{ meetingId, card: ContextCard }`
+
+### Domain: `qa` (Live & Post-Meeting Q&A)
+- Commands:
+  - `qa_ask(input: { requestId: string, meetingId?: string, question: string, scope: "currentMeeting" | "knowledgeBase" | "all" }) -> { requestId: string }`
+  - `qa_cancel(input: { requestId: string }) -> { cancelled: true }`
+- Events:
+  - `khairn://qa/token` — `{ requestId, delta: string }`
+  - `khairn://qa/complete` — `{ requestId, answer: string, citations: Citation[], grounded: boolean }`
+  - `khairn://qa/error` — `{ requestId, error: IpcError }`
+
+### Domain: `kb` (Local Knowledge Base; text v1, image/slide roadmap)
+- Commands:
+  - `kb_add_source(input: { path: string, label?: string }) -> KnowledgeSource`
+  - `kb_remove_source(input: { sourceId: string }) -> { removed: true }`
+  - `kb_list_sources() -> KnowledgeSource[]`
+  - `kb_reindex_source(input: { sourceId: string }) -> { queued: true }`
+  - `kb_search(input: { query: string, limit?: number }) -> SearchHit[]`
+- Events:
+  - `khairn://kb/index-progress` — `{ sourceId, status, processedFiles, totalFiles, errorMessage? }`
+
+### Domain: `models` (Local AI Runtime & Hardware Profiles)
+- Commands:
+  - `models_get_hardware_probe() -> HardwareProfileProbe`
+  - `models_list() -> InstalledModel[]`
+  - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> RuntimeConfig`
+  - `models_set_loopback_endpoint(input: { url: string | null }) -> RuntimeConfig` *(validates loopback only)*
+- Events:
+  - `khairn://models/status` — `{ activeProfile, sttReady, llmReady, embedderReady, schedulerDepth }`
+
+### Domain: `settings`
+- Commands:
+  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault: boolean` defaulting to `true`, `theme: "system" | "light" | "dark"`)*
+  - `settings_update(input: { retainAudioByDefault?: boolean, theme?: "system" | "light" | "dark" }) -> UserSettings`
+
+---
+
+## 4. Payload Discipline
+
+1. Every Rust DTO mirrored in TypeScript lives in `apps/desktop/src/shared/api/types.ts` (later auto-generated via `ts-rs` or `specta` once Cargo workspace is bootstrapped).
+2. Never emit raw PCM audio buffers, full PDF bytes, or unredacted secrets over IPC events.
+3. All streaming events include `meetingId` or `requestId` so the frontend safely ignores stale events after meeting switches or cancellations.

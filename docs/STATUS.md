@@ -1,0 +1,56 @@
+# Project Status & Delete-Zone (`docs/STATUS.md`)
+
+> **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
+
+**Last Updated**: 2026-12-26
+**Current Phase**: **Phase 0 — Architecture, Branding (`khairn`) & Governance Baseline Complete** (Ready for Phase 1)
+
+---
+
+## 1. Milestone Roadmap
+
+| Phase | Goal | Status | Exit Gate |
+|---|---|---|---|
+| **Phase 0** | Deep concept analysis, `khairn` identity, Calm HIG design system, `ARCHITECTURE.md`, ADRs `0001`–`0006`, folder hierarchy (incl. `meeting-history`), multi-LLM governance | **Complete** | Clean baseline Git commit; zero stale `foresight-*` refs |
+| **Phase 1** | Bootstrap Cargo workspace (`khairn-domain`, `storage`, `notes`, `cli`) + Tauri v2 shell + React/`pnpm` scaffold + Calm HIG `tokens.css` + `Mock*Engine` & `WavReplayAudioAdapter` + saved-by-default audio setting | Not started | `cargo test --workspace` & `pnpm typecheck` green offline |
+| **Phase 2** | Real Linux audio (`PipeWire` dual-channel, manual Start/Stop, echo-risk hint) + `whisper.cpp` streaming STT + live transcript drawer + `meeting-history` archive UI | Not started | Real-time transcription verified on Linux PipeWire |
+| **Phase 3** | Loopback **`Ollama`** adapter (dev loop) -> **`llama.cpp`** (GGUF Vulkan/CUDA/ROCm/CPU) -> 4-tier scheduler + hybrid shorthand note enhancement + inline diff wash | Not started | End-to-end replay -> enhanced notes with zero Layer 0 mutation |
+| **Phase 4** | Local RAG (`inotify`, PDF/DOCX/MD/TXT/HTML/`.ics`, `FTS5` + `sqlite-vec` RRF, `embedding_index_meta`) + proactive Context Cards + Live Q&A citations | Not started | Grounded citations verified against golden test corpus |
+| **Phase 5** | **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`), Linux packaging (`.deb`, `AppImage`, Flatpak), Secret Service, **image & slide multimodal indexing**, hardware profile auto-detection | Not started | Clean install & multimodal test on Fedora/Ubuntu |
+| **Post-v1 Roadmap** | PipeWire active-call auto-detection prompt, multi-speaker remote diarization ("Remote A/B"), optional EDS/CalDAV calendar sync | Planned | Separate ADRs before implementation |
+
+---
+
+## 2. Locked-In Decisions (Resolved Pre-Phase 1)
+
+- **Identity**: `khairn` (`kh` *Khadiev* + `cairn` calm/harmony). Desktop ID `dev.khairn.App`. Event prefix `khairn://`.
+- **Package manager**: **`pnpm`** exclusively (`pnpm-lock.yaml`).
+- **Capture trigger**: Manual **Start / Stop** in v1; auto-detection post-v1.
+- **Audio retention**: **Saved locally by default** (`retain_audio_by_default = true`), globally configurable, individually deletable per meeting.
+- **Inference rollout**: `Mock*Engine` -> loopback `Ollama` -> `llama.cpp` -> `LiteRT-LM`.
+- **Speaker diarization**: Dual-channel (`SelfUser` / `RemoteParticipants`) in v1; multi-speaker remote diarization deferred post-v1.
+- **Multimodal RAG**: Text docs in v1; **image & slide indexing** on Phase 5 roadmap (day-1 `modality` column in schema).
+- **UI**: Calm minimalist HIG + Foresight design system ([`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md), [ADR-0006](adr/0006-calm-minimalist-hig-design-system.md)) with dedicated `meeting-history` slice.
+
+---
+
+## 3. Active Environment Notes
+
+- **Development host**: Initial scaffolding was performed on **macOS**; Linux PipeWire, WebKitGTK, and GPU backends (`Vulkan`/`CUDA`/`ROCm`) will be tested on a real Linux machine or VM starting in Phase 2.
+
+---
+
+## 4. Delete-Zone (Intentionally Removed / Forbidden Concepts)
+
+Do **not** create or re-introduce items listed here without an approved ADR superseding the cited decision.
+
+| Path or Concept | Why Excluded / Removed | Canonical Replacement | Revisit Condition |
+|---|---|---|---|
+| `crates/foresight-*` & `foresight://` identifiers | Project renamed to `khairn` | `crates/khairn-*` & `khairn://` | Never |
+| `package-lock.json` / `yarn.lock` | `pnpm` is the sole canonical JS package manager | `pnpm-lock.yaml` | Never |
+| Cloud LLM / STT fallback clients | Violates Zero-Cloud Network Law ([ADR-0003](adr/0003-pluggable-local-ai-zero-cloud.md)) | Local runtimes + loopback-only guard | Never (fundamental product invariant) |
+| Meeting bot / headless browser call joiner | Violates botless capture thesis ([ADR-0002](adr/0002-pipewire-dual-channel-audio.md)) | PipeWire mic + sink monitor | Never |
+| Single mutable note field overwritten by AI | Destroys user shorthand intent ([ADR-0005](adr/0005-priority-scheduler-layered-notes.md)) | Layer 0 `shorthand_blocks` + Layer 1 `enhanced_blocks` | Never |
+| Neon/purple AI gradients, dense toolbars, empty sidebars | Violates Cairn calm HIG philosophy ([ADR-0006](adr/0006-calm-minimalist-hig-design-system.md)) | [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) tokens & progressive disclosure | Never |
+| Generic `utils/`, `helpers/`, `common/`, `misc/` folders | Causes AI agents to dump unrelated code | Domain-specific modules per [`FILE_PLACEMENT.md`](FILE_PLACEMENT.md) | Never |
+| External vector DB daemon (Qdrant/Chroma/Postgres) | Unnecessary ops burden on desktop ([ADR-0004](adr/0004-sqlite-hybrid-rag-fts5-vec.md)) | Embedded SQLite `FTS5` + `sqlite-vec` | Only if single-user corpus exceeds 500k chunks |

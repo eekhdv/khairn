@@ -1,0 +1,48 @@
+# Build artifacts (Rust / Tauri / Node)
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/dist/
+node_modules/
+*.tsbuildinfo
+
+# Local AI models & runtime caches (never commit weights)
+*.gguf
+*.litertlm
+*.tflite
+*.bin
+*.onnx
+*.safetensors
+models/
+.cache/
+
+# Local user data, audio recordings & SQLite databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.wav
+*.flac
+*.ogg
+*.opus
+*.mp3
+*.m4a
+data/
+recordings/
+
+# Secrets & environment overrides
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json

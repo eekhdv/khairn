@@ -1,0 +1,16 @@
+---
+description: Canonical constitution pointer for Khairn (khairn). All rules live in AGENTS.md to prevent multi-agent drift.
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Cursor Rule Pointer
+
+This repository maintains a single canonical constitution in `AGENTS.md`. **Do not add Cursor-only rules here.**
+
+Before planning or editing any file, read and follow:
+1. `AGENTS.md` (hard invariants, startup protocol, Definition of Done)
+2. `ARCHITECTURE.md` (system map, hexagonal crate DAG, "Find X" table)
+3. `docs/STATUS.md` (current phase, blockers, delete-zone)
+4. `docs/FILE_PLACEMENT.md`, `docs/CODING_STYLE.md`, and (for UI) `docs/DESIGN_SYSTEM.md`
+5. The local `README.md` inside every directory you modify
