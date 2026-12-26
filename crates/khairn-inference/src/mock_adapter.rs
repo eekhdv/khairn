@@ -44,7 +44,24 @@ impl LlmEngine for MockLlmEngine {
     }
 }
 
-/// Deterministic offline embedding model producing normalized 384-d vectors from BLAKE3 bytes.
+fn hash_feature_into(vec: &mut [f32], feature: &[u8], weight: f32) {
+    let digest = blake3::hash(feature);
+    let bytes = digest.as_bytes();
+    let idx_raw = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let idx = idx_raw % vec.len();
+    let sign = if (bytes[4] & 1) == 0 {
+        1.0_f32
+    } else {
+        -1.0_f32
+    };
+    if let Some(slot) = vec.get_mut(idx) {
+        *slot += sign * weight;
+    }
+}
+
+/// Deterministic offline embedding model producing normalized 384-d vectors via
+/// token and character-trigram feature hashing so semantically related local text
+/// shares positive cosine similarity without any external model weights.
 #[derive(Debug, Default, Clone)]
 pub struct MockEmbeddingEngine;
 
@@ -65,20 +82,39 @@ impl EmbeddingEngine for MockEmbeddingEngine {
 
     #[tracing::instrument(skip(self, text), fields(model = MOCK_EMBEDDING_MODEL_ID, chars = text.len()))]
     fn embed(&self, text: &str) -> Result<Vec<f32>, InferenceError> {
-        let mut out = Vec::with_capacity(MOCK_EMBEDDING_DIM);
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(text.as_bytes());
-        let mut reader = hasher.finalize_xof();
-        let mut buf = [0u8; MOCK_EMBEDDING_DIM];
-        reader.fill(&mut buf);
+        let mut out = vec![0.0_f32; MOCK_EMBEDDING_DIM];
+        let mut feature_count = 0usize;
 
-        let mut norm_sq = 0.0_f32;
-        for byte in buf {
-            let val = (f32::from(byte) / 127.5) - 1.0;
-            norm_sq += val * val;
-            out.push(val);
+        for token in text
+            .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+            .filter(|t| !t.is_empty())
+        {
+            let lower = token.to_lowercase();
+            hash_feature_into(&mut out, format!("tok:{lower}").as_bytes(), 2.0);
+            feature_count += 1;
+
+            let chars: Vec<char> = lower.chars().collect();
+            if chars.len() >= 3 {
+                for window in chars.windows(3) {
+                    let gram: String = window.iter().collect();
+                    hash_feature_into(&mut out, format!("g3:{gram}").as_bytes(), 0.6);
+                    feature_count += 1;
+                }
+            }
         }
 
+        if feature_count == 0 {
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(b"");
+            let mut reader = hasher.finalize_xof();
+            let mut buf = [0u8; MOCK_EMBEDDING_DIM];
+            reader.fill(&mut buf);
+            for (slot, byte) in out.iter_mut().zip(buf) {
+                *slot = (f32::from(byte) / 127.5) - 1.0;
+            }
+        }
+
+        let norm_sq: f32 = out.iter().map(|v| v * v).sum();
         let norm = norm_sq.sqrt().max(f32::EPSILON);
         for val in &mut out {
             *val /= norm;
@@ -121,5 +157,23 @@ mod tests {
             let mag: f32 = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
             assert!((mag - 1.0).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn given_related_and_unrelated_texts_when_embedded_then_cosine_separates_them() {
+        let embedder = MockEmbeddingEngine::new();
+        let Ok(doc) = embedder.embed("enterprise SLA 99.9 uptime") else {
+            panic!("embed failed");
+        };
+        let Ok(related) = embedder.embed("What is the enterprise SLA uptime target?") else {
+            panic!("embed failed");
+        };
+        let Ok(unrelated) = embedder.embed("garden tomato watering schedule") else {
+            panic!("embed failed");
+        };
+        let dot =
+            |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b.iter()).map(|(x, y)| x * y).sum() };
+        assert!(dot(&doc, &related) > 0.35);
+        assert!(dot(&doc, &unrelated) < 0.20);
     }
 }

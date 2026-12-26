@@ -1,8 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use khairn_domain::{
-    InferencePriority, MeetingId, MeetingRepository, SettingsRepository, ShorthandBlock,
-    ShorthandBlockId,
+    ContextCardRepository, InferencePriority, MeetingId, MeetingRepository, SettingsRepository,
+    ShorthandBlock, ShorthandBlockId,
 };
 use khairn_inference::{default_ollama_model, resolve_llm_engine, RuntimeStatus};
 use khairn_notes::{export_meeting_markdown, synthesize_meeting_notes};
@@ -189,7 +189,15 @@ pub fn notes_export_markdown(
     let meeting = state.db.get_meeting(&meeting_id)?;
     let shorthand = state.db.list_shorthand(&meeting_id)?;
     let enhanced = state.db.list_enhanced_blocks(&meeting_id)?;
-    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &[]);
+    let citations: Vec<_> = state
+        .db
+        .list_context_cards(&meeting_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|card| !card.dismissed)
+        .flat_map(|card| card.citations)
+        .collect();
+    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &citations);
     Ok(ExportMarkdownResponse {
         markdown,
         suggested_filename: format!("{}.md", meeting.id.as_str()),

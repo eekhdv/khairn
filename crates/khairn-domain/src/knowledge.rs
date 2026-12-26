@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{CardId, ChunkId, CitationId, MeetingId, SourceId};
@@ -116,4 +118,68 @@ pub struct RankedChunkHit {
     pub source_id: SourceId,
     pub score: f64,
     pub snippet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingIndexMeta {
+    pub embedding_model_id: String,
+    pub embedding_dim: usize,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QaScope {
+    CurrentMeeting,
+    KnowledgeBase,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaAnswer {
+    pub request_id: String,
+    pub answer: String,
+    pub citations: Vec<Citation>,
+    pub grounded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CitationOwnerKind {
+    ContextCard,
+    EnhancedBlock,
+    QaAnswer,
+}
+
+impl CitationOwnerKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ContextCard => "contextCard",
+            Self::EnhancedBlock => "enhancedBlock",
+            Self::QaAnswer => "qaAnswer",
+        }
+    }
+}
+
+/// Shared Grounded Citations Law validator (ADR-0004): every citation must point to an
+/// existing local transcript segment ID or indexed document chunk ID.
+pub fn verify_grounded_citations(
+    citations: &[Citation],
+    valid_segment_ids: &HashSet<String>,
+    valid_chunk_ids: &HashSet<String>,
+) -> Result<(), String> {
+    for citation in citations {
+        let exists = match citation.source_kind {
+            CitationSourceKind::TranscriptSegment => {
+                valid_segment_ids.contains(&citation.source_id)
+            }
+            CitationSourceKind::KnowledgeChunk => valid_chunk_ids.contains(&citation.source_id),
+        };
+        if !exists {
+            return Err(citation.source_id.clone());
+        }
+    }
+    Ok(())
 }

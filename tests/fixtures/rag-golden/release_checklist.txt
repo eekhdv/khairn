@@ -1,0 +1,5 @@
+Release Readiness Checklist
+
+All local hardware profiles Lite, Balanced, and Pro map to Gemma 4 model tags on loopback Ollama endpoints without remote fallback.
+
+Offline retention keeps stereo WAV recordings inside the XDG data directory by default and allows deleting audio per meeting without losing transcripts.

@@ -5,5 +5,7 @@ pub mod stt_port;
 
 pub use audio_capture_port::{AudioCapturePort, AudioFrame};
 pub use inference_port::{EmbeddingEngine, InferencePriority, LlmEngine, LlmRequest, LlmResponse};
-pub use storage_port::{KnowledgeStore, MeetingRepository, SettingsRepository};
+pub use storage_port::{
+    ContextCardRepository, KnowledgeStore, MeetingRepository, SettingsRepository,
+};
 pub use stt_port::SttEngine;

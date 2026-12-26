@@ -15,8 +15,9 @@ pub use ids::{
     CardId, ChunkId, CitationId, EnhancedBlockId, MeetingId, SegmentId, ShorthandBlockId, SourceId,
 };
 pub use knowledge::{
-    Citation, CitationSourceKind, ContextCard, DocumentChunk, IndexingStatus, KnowledgeSource,
-    Modality, RankedChunkHit,
+    verify_grounded_citations, Citation, CitationOwnerKind, CitationSourceKind, ContextCard,
+    DocumentChunk, EmbeddingIndexMeta, IndexingStatus, KnowledgeSource, Modality, QaAnswer,
+    QaScope, RankedChunkHit,
 };
 pub use meeting::{
     AudioLevels, CaptureMode, Meeting, MeetingSearchHit, MeetingState, MeetingSummary, Speaker,
@@ -24,8 +25,9 @@ pub use meeting::{
 };
 pub use notes::{DiffOp, DiffOpKind, EnhancedBlock, ShorthandBlock};
 pub use ports::{
-    AudioCapturePort, AudioFrame, EmbeddingEngine, InferencePriority, KnowledgeStore, LlmEngine,
-    LlmRequest, LlmResponse, MeetingRepository, SettingsRepository, SttEngine,
+    AudioCapturePort, AudioFrame, ContextCardRepository, EmbeddingEngine, InferencePriority,
+    KnowledgeStore, LlmEngine, LlmRequest, LlmResponse, MeetingRepository, SettingsRepository,
+    SttEngine,
 };
 pub use settings::{HardwareProfile, HardwareProfileProbe, ThemePreference, UserSettings};
 

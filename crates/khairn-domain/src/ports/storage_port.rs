@@ -1,6 +1,8 @@
 use crate::errors::StorageError;
-use crate::ids::{MeetingId, ShorthandBlockId, SourceId};
-use crate::knowledge::{DocumentChunk, KnowledgeSource, RankedChunkHit};
+use crate::ids::{CardId, ChunkId, MeetingId, ShorthandBlockId, SourceId};
+use crate::knowledge::{
+    ContextCard, DocumentChunk, EmbeddingIndexMeta, KnowledgeSource, RankedChunkHit,
+};
 use crate::meeting::{CaptureMode, Meeting, MeetingSearchHit, MeetingSummary, TranscriptSegment};
 use crate::notes::{EnhancedBlock, ShorthandBlock};
 use crate::settings::UserSettings;
@@ -69,6 +71,8 @@ pub trait SettingsRepository: Send + Sync {
 
 pub trait KnowledgeStore: Send + Sync {
     fn upsert_source(&self, source: &KnowledgeSource) -> Result<(), StorageError>;
+    fn find_source_by_path(&self, path: &str) -> Result<Option<KnowledgeSource>, StorageError>;
+    fn get_source(&self, source_id: &SourceId) -> Result<KnowledgeSource, StorageError>;
     fn list_sources(&self) -> Result<Vec<KnowledgeSource>, StorageError>;
     fn remove_source(&self, source_id: &SourceId) -> Result<(), StorageError>;
     fn upsert_chunks(
@@ -76,9 +80,42 @@ pub trait KnowledgeStore: Send + Sync {
         source_id: &SourceId,
         chunks: &[DocumentChunk],
     ) -> Result<usize, StorageError>;
+    fn list_chunks_by_source(
+        &self,
+        source_id: &SourceId,
+    ) -> Result<Vec<DocumentChunk>, StorageError>;
+    fn get_chunks_by_ids(&self, chunk_ids: &[ChunkId]) -> Result<Vec<DocumentChunk>, StorageError>;
+    fn prune_stale_chunks(
+        &self,
+        source_id: &SourceId,
+        keep_chunk_ids: &[ChunkId],
+    ) -> Result<usize, StorageError>;
+    fn upsert_chunk_embedding(
+        &self,
+        chunk_id: &ChunkId,
+        source_id: &SourceId,
+        model_id: &str,
+        vector: &[f32],
+    ) -> Result<(), StorageError>;
+    fn get_embedding_index_meta(&self) -> Result<Option<EmbeddingIndexMeta>, StorageError>;
+    fn set_embedding_index_meta(&self, meta: &EmbeddingIndexMeta) -> Result<(), StorageError>;
     fn search_chunks_lexical(
         &self,
         query: &str,
         limit: usize,
     ) -> Result<Vec<RankedChunkHit>, StorageError>;
+    fn search_chunks_vector(
+        &self,
+        query_vector: &[f32],
+        expected_model_id: &str,
+        limit: usize,
+    ) -> Result<Vec<RankedChunkHit>, StorageError>;
+}
+
+pub trait ContextCardRepository: Send + Sync {
+    fn save_context_card(&self, card: &ContextCard) -> Result<(), StorageError>;
+    fn list_context_cards(&self, meeting_id: &MeetingId) -> Result<Vec<ContextCard>, StorageError>;
+    fn dismiss_context_card(&self, card_id: &CardId) -> Result<(), StorageError>;
+    fn pin_context_card(&self, card_id: &CardId, pinned: bool)
+        -> Result<ContextCard, StorageError>;
 }

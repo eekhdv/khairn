@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
 use khairn_inference::{InferenceScheduler, MockLlmEngine};
 use khairn_storage::{KhairnPaths, StorageDb};
 use khairn_stt::MockSttEngine;
@@ -8,6 +12,7 @@ pub struct AppState {
     pub scheduler: InferenceScheduler,
     pub stt: MockSttEngine,
     pub llm: MockLlmEngine,
+    pub qa_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl AppState {
@@ -22,6 +27,7 @@ impl AppState {
             scheduler: InferenceScheduler::new(),
             stt: MockSttEngine::new(),
             llm: MockLlmEngine::new(),
+            qa_cancellations: Mutex::new(HashMap::new()),
         })
     }
 }

@@ -1,9 +1,22 @@
 #![forbid(unsafe_code)]
 
 pub mod chunker;
+pub mod context_card_gate;
+pub mod indexer;
 pub mod parsers;
+pub mod qa_engine;
+pub mod retriever;
 pub mod rrf_ranker;
+pub mod watcher;
 
 pub use chunker::chunk_text_content;
-pub use parsers::parse_markdown_chunks;
+pub use context_card_gate::{excerpt_line, format_chunk_span, ContextCardGate};
+pub use indexer::{index_local_source, IndexProgress};
+pub use parsers::{
+    is_supported_extension, parse_docx_file_chunks, parse_file_chunks, parse_html_chunks,
+    parse_ics_chunks, parse_markdown_chunks, parse_pdf_file_chunks, MAX_FILE_BYTES,
+};
+pub use qa_engine::{answer_question_grounded, QaRequest, NOT_FOUND_ANSWER};
+pub use retriever::{content_tokens, lexical_overlap_ratio, retrieve_hybrid, HybridSearchConfig};
 pub use rrf_ranker::fuse_rrf;
+pub use watcher::{scan_local_path, FolderChangeTracker, FolderDiff, SourceWatcher};

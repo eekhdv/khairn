@@ -19,6 +19,7 @@ khairn-audio.workspace = true
 khairn-domain.workspace = true
 khairn-inference.workspace = true
 khairn-notes.workspace = true
+khairn-rag.workspace = true
 khairn-storage.workspace = true
 khairn-stt.workspace = true
 serde.workspace = true

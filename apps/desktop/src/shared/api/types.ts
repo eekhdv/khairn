@@ -117,8 +117,36 @@ export interface KnowledgeSource {
   id: string;
   path: string;
   label: string;
+  contentHash?: string;
   status: "pending" | "indexed" | "error";
-  errorMessage?: string;
+  errorMessage?: string | null;
+  updatedAtMs?: number;
+}
+
+export type QaScope = "currentMeeting" | "knowledgeBase" | "all";
+
+export interface QaAnswer {
+  requestId: string;
+  answer: string;
+  citations: Citation[];
+  grounded: boolean;
+}
+
+export interface RankedChunkHit {
+  chunkId: string;
+  sourceId: string;
+  score: number;
+  snippet: string;
+}
+
+export interface KbIndexProgressEvent {
+  sourceId: string;
+  status: "pending" | "indexed" | "error";
+  processedFiles: number;
+  totalFiles: number;
+  updatedChunks: number;
+  prunedChunks: number;
+  errorMessage?: string | null;
 }
 
 export interface UserSettings {

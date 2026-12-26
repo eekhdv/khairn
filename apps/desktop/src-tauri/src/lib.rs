@@ -46,6 +46,16 @@ pub fn run() {
             commands::models::models_get_status,
             commands::models::models_select_profile,
             commands::models::models_set_loopback_endpoint,
+            commands::kb::kb_add_source,
+            commands::kb::kb_remove_source,
+            commands::kb::kb_list_sources,
+            commands::kb::kb_reindex_source,
+            commands::kb::kb_search,
+            commands::context::context_list_cards,
+            commands::context::context_dismiss_card,
+            commands::context::context_pin_card,
+            commands::qa::qa_ask,
+            commands::qa::qa_cancel,
         ])
         .run(tauri::generate_context!());
 

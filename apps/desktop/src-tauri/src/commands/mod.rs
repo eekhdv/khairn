@@ -1,6 +1,9 @@
+pub mod context;
 pub mod history;
+pub mod kb;
 pub mod meeting;
 pub mod models;
 pub mod notes;
+pub mod qa;
 pub mod settings;
 pub mod transcript;

@@ -30,6 +30,13 @@ enum Commands {
         #[arg(long)]
         model: Option<String>,
     },
+    /// Index a local file or folder into an ephemeral SQLite store and run grounded Q&A.
+    RagDemo {
+        /// Local file or directory path to index.
+        path: String,
+        /// Question to answer from indexed local sources.
+        question: String,
+    },
 }
 
 fn main() -> Result<()> {
@@ -41,5 +48,6 @@ fn main() -> Result<()> {
         Commands::ReplayDemo { endpoint, model } => {
             commands::replay_demo::run(endpoint.as_deref(), model.as_deref())
         }
+        Commands::RagDemo { path, question } => commands::rag_demo::run(&path, &question),
     }
 }

@@ -15,5 +15,7 @@ pub use mock_adapter::{MockEmbeddingEngine, MockLlmEngine};
 pub use ollama_loopback_adapter::{
     parse_http_json_body, OllamaLoopbackAdapter, MAX_RESPONSE_BYTES,
 };
-pub use runtime_router::{default_ollama_model, resolve_llm_engine, RuntimeStatus};
+pub use runtime_router::{
+    default_ollama_model, resolve_embedding_engine, resolve_llm_engine, RuntimeStatus,
+};
 pub use scheduler::{InferenceScheduler, ScheduledJob, SchedulerSnapshot};

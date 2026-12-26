@@ -2,15 +2,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use khairn_audio::{safe_recording_path, WavRecordingWriter, WavReplayAudioAdapter};
 use khairn_domain::{
-    AudioCapturePort, CaptureMode, EnhancedBlock, Meeting, MeetingId, MeetingRepository,
-    MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock, SttEngine, TranscriptSegment,
+    AudioCapturePort, CaptureMode, ContextCardRepository, EnhancedBlock, Meeting, MeetingId,
+    MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock, SttEngine,
+    TranscriptSegment,
 };
+use khairn_inference::resolve_embedding_engine;
+use khairn_rag::ContextCardGate;
 use khairn_stt::{TranscriptStabilizer, VadGate};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
-use crate::events::{emit_audio_levels, emit_meeting_state, emit_transcript_segment};
+use crate::events::{
+    emit_audio_levels, emit_context_card, emit_meeting_state, emit_transcript_segment,
+};
 use crate::ipc_error::IpcError;
 
 fn now_ms() -> i64 {
@@ -144,7 +149,22 @@ pub fn meeting_start(
                 tracing::warn!("failed finalizing local wav recording: {err}");
             }
         }
-        seg_count = u64::try_from(state.db.list_segments(&meeting.id)?.len()).unwrap_or(0);
+        let segments = state.db.list_segments(&meeting.id)?;
+        seg_count = u64::try_from(segments.len()).unwrap_or(0);
+        if let Ok(embedder) = resolve_embedding_engine(&settings) {
+            let mut gate = ContextCardGate::default();
+            if let Ok(Some(card)) = gate.evaluate_window(
+                &meeting.id,
+                &segments,
+                now_ms(),
+                &state.db,
+                embedder.as_ref(),
+            ) {
+                if state.db.save_context_card(&card).is_ok() {
+                    emit_context_card(&app, meeting.id.clone(), card);
+                }
+            }
+        }
     }
 
     emit_meeting_state(&app, meeting.id.clone(), MeetingState::Recording, 0);

@@ -1,7 +1,7 @@
-use khairn_domain::{HardwareProfile, InferenceError, LlmEngine, UserSettings};
+use khairn_domain::{EmbeddingEngine, HardwareProfile, InferenceError, LlmEngine, UserSettings};
 use serde::{Deserialize, Serialize};
 
-use crate::mock_adapter::MockLlmEngine;
+use crate::mock_adapter::{MockEmbeddingEngine, MockLlmEngine};
 use crate::ollama_loopback_adapter::OllamaLoopbackAdapter;
 use crate::scheduler::SchedulerSnapshot;
 
@@ -37,6 +37,21 @@ pub fn resolve_llm_engine(settings: &UserSettings) -> Result<Box<dyn LlmEngine>,
             Ok(Box::new(adapter))
         }
         _ => Ok(Box::new(MockLlmEngine::new())),
+    }
+}
+
+/// Resolves the active `EmbeddingEngine` from user settings (`OllamaLoopbackAdapter` when
+/// a strictly-loopback endpoint is configured, otherwise `MockEmbeddingEngine`).
+pub fn resolve_embedding_engine(
+    settings: &UserSettings,
+) -> Result<Box<dyn EmbeddingEngine>, InferenceError> {
+    match settings.loopback_endpoint.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            let model = default_ollama_model(settings.active_profile);
+            let adapter = OllamaLoopbackAdapter::new(raw, model, "embeddinggemma", 384)?;
+            Ok(Box::new(adapter))
+        }
+        _ => Ok(Box::new(MockEmbeddingEngine::new())),
     }
 }
 
@@ -81,5 +96,34 @@ mod tests {
             resolve_llm_engine(&settings),
             Err(InferenceError::NonLoopbackEndpointRejected(_))
         ));
+        assert!(matches!(
+            resolve_embedding_engine(&settings),
+            Err(InferenceError::NonLoopbackEndpointRejected(_))
+        ));
+    }
+
+    #[test]
+    fn given_no_endpoint_when_embedding_resolved_then_returns_mock_embedder() {
+        let settings = UserSettings::default();
+        let embedder = resolve_embedding_engine(&settings);
+        assert!(embedder.is_ok());
+        if let Ok(e) = embedder {
+            assert_eq!(e.model_id(), "mock-embedding-gemma-2");
+            assert_eq!(e.dimension(), 384);
+        }
+    }
+
+    #[test]
+    fn given_loopback_endpoint_when_embedding_resolved_then_returns_ollama_embedder() {
+        let settings = UserSettings {
+            loopback_endpoint: Some("http://127.0.0.1:11434".to_owned()),
+            ..UserSettings::default()
+        };
+        let embedder = resolve_embedding_engine(&settings);
+        assert!(embedder.is_ok());
+        if let Ok(e) = embedder {
+            assert_eq!(e.model_id(), "embeddinggemma");
+            assert_eq!(e.dimension(), 384);
+        }
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use khairn_domain::{Citation, CitationSourceKind, NotesError};
+use khairn_domain::{verify_grounded_citations, Citation, NotesError};
 
 /// Enforces Khairn's Grounded Citations Law (ADR-0004): every citation must point to an
 /// actual local transcript segment ID or indexed document chunk ID.
@@ -9,23 +9,13 @@ pub fn verify_citations(
     valid_segment_ids: &HashSet<String>,
     valid_chunk_ids: &HashSet<String>,
 ) -> Result<(), NotesError> {
-    for citation in citations {
-        let exists = match citation.source_kind {
-            CitationSourceKind::TranscriptSegment => {
-                valid_segment_ids.contains(&citation.source_id)
-            }
-            CitationSourceKind::KnowledgeChunk => valid_chunk_ids.contains(&citation.source_id),
-        };
-        if !exists {
-            return Err(NotesError::UngroundedCitation(citation.source_id.clone()));
-        }
-    }
-    Ok(())
+    verify_grounded_citations(citations, valid_segment_ids, valid_chunk_ids)
+        .map_err(NotesError::UngroundedCitation)
 }
 
 #[cfg(test)]
 mod tests {
-    use khairn_domain::CitationId;
+    use khairn_domain::{CitationId, CitationSourceKind};
 
     use super::*;
 

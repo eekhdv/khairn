@@ -1,15 +1,24 @@
 use khairn_domain::{
-    AudioLevels, DiffOp, EnhancedBlock, MeetingId, MeetingState, TranscriptSegment,
+    AudioLevels, Citation, ContextCard, DiffOp, EnhancedBlock, MeetingId, MeetingState,
+    TranscriptSegment,
 };
 use khairn_inference::RuntimeStatus;
+use khairn_rag::IndexProgress;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+
+use crate::ipc_error::IpcError;
 
 pub const EVENT_MEETING_STATE_CHANGED: &str = "khairn://meeting/state-changed";
 pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
 pub const EVENT_MODELS_STATUS: &str = "khairn://models/status";
+pub const EVENT_KB_INDEX_PROGRESS: &str = "khairn://kb/index-progress";
+pub const EVENT_CONTEXT_CARD: &str = "khairn://context/card";
+pub const EVENT_QA_TOKEN: &str = "khairn://qa/token";
+pub const EVENT_QA_COMPLETE: &str = "khairn://qa/complete";
+pub const EVENT_QA_ERROR: &str = "khairn://qa/error";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,8 +110,82 @@ pub fn emit_notes_enhanced(app: &AppHandle, meeting_id: MeetingId, enhanced_bloc
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextCardPayload {
+    pub meeting_id: MeetingId,
+    pub card: ContextCard,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaTokenPayload {
+    pub request_id: String,
+    pub delta: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaCompletePayload {
+    pub request_id: String,
+    pub answer: String,
+    pub citations: Vec<Citation>,
+    pub grounded: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QaErrorPayload {
+    pub request_id: String,
+    pub error: IpcError,
+}
+
 pub fn emit_models_status(app: &AppHandle, status: RuntimeStatus) {
     if let Err(err) = app.emit(EVENT_MODELS_STATUS, status) {
         tracing::warn!("failed to emit models status event: {err}");
+    }
+}
+
+pub fn emit_kb_index_progress(app: &AppHandle, progress: IndexProgress) {
+    if let Err(err) = app.emit(EVENT_KB_INDEX_PROGRESS, progress) {
+        tracing::warn!("failed to emit kb index progress event: {err}");
+    }
+}
+
+pub fn emit_context_card(app: &AppHandle, meeting_id: MeetingId, card: ContextCard) {
+    if let Err(err) = app.emit(EVENT_CONTEXT_CARD, ContextCardPayload { meeting_id, card }) {
+        tracing::warn!("failed to emit context card event: {err}");
+    }
+}
+
+pub fn emit_qa_token(app: &AppHandle, request_id: String, delta: String) {
+    if let Err(err) = app.emit(EVENT_QA_TOKEN, QaTokenPayload { request_id, delta }) {
+        tracing::warn!("failed to emit qa token event: {err}");
+    }
+}
+
+pub fn emit_qa_complete(
+    app: &AppHandle,
+    request_id: String,
+    answer: String,
+    citations: Vec<Citation>,
+    grounded: bool,
+) {
+    if let Err(err) = app.emit(
+        EVENT_QA_COMPLETE,
+        QaCompletePayload {
+            request_id,
+            answer,
+            citations,
+            grounded,
+        },
+    ) {
+        tracing::warn!("failed to emit qa complete event: {err}");
+    }
+}
+
+pub fn emit_qa_error(app: &AppHandle, request_id: String, error: IpcError) {
+    if let Err(err) = app.emit(EVENT_QA_ERROR, QaErrorPayload { request_id, error }) {
+        tracing::warn!("failed to emit qa error event: {err}");
     }
 }

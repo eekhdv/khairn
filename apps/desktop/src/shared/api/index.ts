@@ -4,3 +4,6 @@ export * from "./history";
 export * from "./transcript";
 export * from "./notes";
 export * from "./settings";
+export * from "./kb";
+export * from "./context";
+export * from "./qa";

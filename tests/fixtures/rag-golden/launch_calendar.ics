@@ -1,0 +1,10 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Khairn//Golden Fixture//EN
+BEGIN:VEVENT
+SUMMARY:Linux Beta Launch Freeze
+DTSTART:20260720T150000Z
+LOCATION:Main Auditorium\, Floor 2
+DESCRIPTION:Freeze signed AppImage and Flatpak beta artifacts before the public Linux preview launch.
+END:VEVENT
+END:VCALENDAR

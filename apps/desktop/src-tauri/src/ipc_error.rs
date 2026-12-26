@@ -1,4 +1,4 @@
-use khairn_domain::{InferenceError, NotesError, StorageError};
+use khairn_domain::{InferenceError, NotesError, RagError, StorageError};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +46,23 @@ impl From<NotesError> for IpcError {
             code: "VALIDATION_ERROR".to_owned(),
             message: err.to_string(),
             retryable: false,
+        }
+    }
+}
+
+impl From<RagError> for IpcError {
+    fn from(err: RagError) -> Self {
+        let (code, retryable) = match err {
+            RagError::ParseFailed(_) => ("SOURCE_PARSE_FAILED", false),
+            RagError::IndexFailed(_) => ("STORAGE_IO_ERROR", true),
+            RagError::UngroundedCitation(_) => ("VALIDATION_ERROR", false),
+            RagError::EmbeddingDimensionMismatch { .. } => ("VALIDATION_ERROR", false),
+            RagError::Cancelled => ("INFERENCE_BUSY", true),
+        };
+        Self {
+            code: code.to_owned(),
+            message: err.to_string(),
+            retryable,
         }
     }
 }

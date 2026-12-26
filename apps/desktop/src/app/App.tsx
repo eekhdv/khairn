@@ -7,21 +7,36 @@ import { MeetingHistoryView } from "@/features/meeting-history";
 import { MeetingHeaderControls, TranscriptBar } from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
+  addKbSource,
+  askQa,
+  cancelQa,
   deleteMeetingAudio,
   deleteShorthandBlock,
+  dismissContextCard,
   enhanceNotesNow,
   exportNotesMarkdown,
   getHardwareProbe,
   getMeetingDetail,
   getModelsStatus,
   getSettings,
+  listContextCards,
+  listKbSources,
   listMeetings,
   listTranscript,
   onAudioLevels,
+  onContextCard,
+  onKbIndexProgress,
   onModelsStatus,
   onNotesEnhanced,
+  onQaComplete,
+  onQaError,
+  onQaToken,
   onTranscriptSegment,
+  pinContextCard,
+  reindexKbSource,
+  removeKbSource,
   searchHistory,
+  searchKb,
   selectHardwareProfile,
   setLoopbackEndpoint,
   startMeeting,
@@ -35,9 +50,13 @@ import type {
   EnhancedBlock,
   HardwareProfile,
   HardwareProfileProbe,
+  KnowledgeSource,
   MeetingDetailPayload,
   MeetingSearchHit,
   MeetingSummary,
+  QaAnswer,
+  QaScope,
+  RankedChunkHit,
   RuntimeStatus,
   ShorthandBlock,
   ThemePreference,
@@ -70,6 +89,16 @@ export function App() {
   const [searchHits, setSearchHits] = useState<MeetingSearchHit[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<MeetingDetailPayload | null>(null);
 
+  const [kbSources, setKbSources] = useState<KnowledgeSource[]>([]);
+  const [kbHits, setKbHits] = useState<RankedChunkHit[]>([]);
+  const [kbError, setKbError] = useState<string | null>(null);
+
+  const [qaAnswer, setQaAnswer] = useState<QaAnswer | null>(null);
+  const [qaStreaming, setQaStreaming] = useState("");
+  const [qaLoading, setQaLoading] = useState(false);
+  const [qaError, setQaError] = useState<string | null>(null);
+  const activeQaRequestRef = useRef<string | null>(null);
+
   const [settings, setSettings] = useState<UserSettings>({
     retainAudioByDefault: true,
     theme: "system",
@@ -97,6 +126,9 @@ export function App() {
     });
     void listMeetings().then((list) => {
       if (active) setMeetings(list);
+    });
+    void listKbSources().then((list) => {
+      if (active) setKbSources(list);
     });
     return () => {
       active = false;
@@ -134,58 +166,106 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    let unlistenTranscript: (() => void) | undefined;
-    let unlistenNotes: (() => void) | undefined;
-    let unlistenLevels: (() => void) | undefined;
-    let unlistenModels: (() => void) | undefined;
-
-    void onTranscriptSegment((payload) => {
-      if (!active) return;
-      setSegments((prev) =>
-        prev.some((s) => s.id === payload.segment.id)
-          ? prev.map((s) => (s.id === payload.segment.id ? payload.segment : s))
-          : [...prev, payload.segment],
-      );
-    }).then((fn) => {
-      if (active) unlistenTranscript = fn;
-      else fn();
-    });
-
-    void onNotesEnhanced((payload) => {
-      if (!active) return;
-      setEnhanced((prev) => [...prev, payload.enhancedBlock]);
-      setIsEnhancing(false);
-    }).then((fn) => {
-      if (active) unlistenNotes = fn;
-      else fn();
-    });
-
-    void onAudioLevels((payload) => {
-      if (!active) return;
-      setLevels({
-        micRms: payload.micRms,
-        systemRms: payload.systemRms,
-        echoRisk: payload.echoRisk,
+    const unlisteners: (() => void)[] = [];
+    const track = (promise: Promise<() => void>) => {
+      void promise.then((fn) => {
+        if (active) unlisteners.push(fn);
+        else fn();
       });
-    }).then((fn) => {
-      if (active) unlistenLevels = fn;
-      else fn();
-    });
+    };
 
-    void onModelsStatus((status) => {
-      if (!active) return;
-      setRuntimeStatus(status);
-    }).then((fn) => {
-      if (active) unlistenModels = fn;
-      else fn();
-    });
+    track(
+      onTranscriptSegment((payload) => {
+        if (!active) return;
+        setSegments((prev) =>
+          prev.some((s) => s.id === payload.segment.id)
+            ? prev.map((s) => (s.id === payload.segment.id ? payload.segment : s))
+            : [...prev, payload.segment],
+        );
+      }),
+    );
+
+    track(
+      onNotesEnhanced((payload) => {
+        if (!active) return;
+        setEnhanced((prev) => [...prev, payload.enhancedBlock]);
+        setIsEnhancing(false);
+      }),
+    );
+
+    track(
+      onAudioLevels((payload) => {
+        if (!active) return;
+        setLevels({
+          micRms: payload.micRms,
+          systemRms: payload.systemRms,
+          echoRisk: payload.echoRisk,
+        });
+      }),
+    );
+
+    track(
+      onModelsStatus((status) => {
+        if (!active) return;
+        setRuntimeStatus(status);
+      }),
+    );
+
+    track(
+      onKbIndexProgress((progress) => {
+        if (!active) return;
+        setKbSources((prev) =>
+          prev.map((src) =>
+            src.id === progress.sourceId
+              ? { ...src, status: progress.status, errorMessage: progress.errorMessage }
+              : src,
+          ),
+        );
+      }),
+    );
+
+    track(
+      onContextCard((payload) => {
+        if (!active) return;
+        setCards((prev) =>
+          prev.some((c) => c.id === payload.card.id) ? prev : [payload.card, ...prev],
+        );
+      }),
+    );
+
+    track(
+      onQaToken((payload) => {
+        if (!active || activeQaRequestRef.current !== payload.requestId) return;
+        setQaStreaming((prev) => prev + payload.delta);
+      }),
+    );
+
+    track(
+      onQaComplete((payload) => {
+        if (!active || activeQaRequestRef.current !== payload.requestId) return;
+        setQaAnswer({
+          requestId: payload.requestId,
+          answer: payload.answer,
+          citations: payload.citations,
+          grounded: payload.grounded,
+        });
+        setQaStreaming("");
+        setQaLoading(false);
+      }),
+    );
+
+    track(
+      onQaError((payload) => {
+        if (!active || activeQaRequestRef.current !== payload.requestId) return;
+        setQaError(payload.error.message);
+        setQaStreaming("");
+        setQaLoading(false);
+      }),
+    );
 
     return () => {
       active = false;
-      unlistenTranscript?.();
-      unlistenNotes?.();
-      unlistenLevels?.();
-      unlistenModels?.();
+      for (const fn of unlisteners) fn();
     };
   }, []);
 
@@ -194,6 +274,7 @@ export function App() {
     setActiveMeeting(created);
     setElapsedMs(0);
     setSegments(await listTranscript(created.id));
+    setCards(await listContextCards(created.id));
     setMeetings(await listMeetings());
   };
 
@@ -266,6 +347,78 @@ export function App() {
     }
   };
 
+  const handleAddKbSource = async (path: string, label?: string) => {
+    setKbError(null);
+    try {
+      await addKbSource({ path, label });
+      setKbSources(await listKbSources());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to link local source.";
+      setKbError(msg);
+      setKbSources(await listKbSources());
+    }
+  };
+
+  const handleReindexKbSource = async (sourceId: string) => {
+    setKbError(null);
+    try {
+      await reindexKbSource(sourceId);
+      setKbSources(await listKbSources());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reindex local source.";
+      setKbError(msg);
+    }
+  };
+
+  const handleRemoveKbSource = async (sourceId: string) => {
+    setKbError(null);
+    await removeKbSource(sourceId);
+    setKbSources(await listKbSources());
+  };
+
+  const handleDismissCard = async (cardId: string) => {
+    await dismissContextCard(cardId);
+    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, dismissed: true } : c)));
+  };
+
+  const handlePinCard = async (cardId: string, pinned: boolean) => {
+    const updated = await pinContextCard(cardId, pinned);
+    setCards((prev) =>
+      prev
+        .map((c) => (c.id === cardId ? (updated ?? { ...c, pinned }) : c))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAtMs - a.createdAtMs),
+    );
+  };
+
+  const handleAskQa = async (question: string, scope: QaScope) => {
+    const requestId = `qa-${Date.now()}`;
+    activeQaRequestRef.current = requestId;
+    setQaError(null);
+    setQaStreaming("");
+    setQaLoading(true);
+    try {
+      await askQa({
+        requestId,
+        meetingId: activeMeeting?.id,
+        question,
+        scope,
+      });
+    } catch (err) {
+      if (activeQaRequestRef.current === requestId) {
+        setQaError(err instanceof Error ? err.message : "Q&A request failed.");
+        setQaLoading(false);
+      }
+    }
+  };
+
+  const handleCancelQa = async () => {
+    const requestId = activeQaRequestRef.current;
+    if (!requestId) return;
+    await cancelQa(requestId);
+    setQaLoading(false);
+    setQaStreaming("");
+  };
+
   const handleUpdateSettings = async (patch: {
     retainAudioByDefault?: boolean;
     theme?: ThemePreference;
@@ -287,12 +440,21 @@ export function App() {
   const rightRailContent =
     qaOpen || visibleCards.length > 0 ? (
       <div style={{ display: "grid", gap: "var(--space-4)" }}>
-        {qaOpen && <LiveQaPanel onClose={() => setQaOpen(false)} />}
+        {qaOpen && (
+          <LiveQaPanel
+            activeAnswer={qaAnswer}
+            streamingText={qaStreaming}
+            isLoading={qaLoading}
+            errorMessage={qaError}
+            onAsk={(q, sc) => void handleAskQa(q, sc)}
+            onCancel={() => void handleCancelQa()}
+            onClose={() => setQaOpen(false)}
+          />
+        )}
         <ContextCardPanel
           cards={visibleCards}
-          onDismiss={(id) =>
-            setCards((prev) => prev.map((c) => (c.id === id ? { ...c, dismissed: true } : c)))
-          }
+          onDismiss={(id) => void handleDismissCard(id)}
+          onPin={(id, pinned) => void handlePinCard(id, pinned)}
         />
       </div>
     ) : null;
@@ -346,7 +508,17 @@ export function App() {
           onExportMarkdown={(id) => void handleExportMarkdown(id)}
         />
       )}
-      {section === "knowledge" && <KnowledgeBaseView sources={[]} />}
+      {section === "knowledge" && (
+        <KnowledgeBaseView
+          sources={kbSources}
+          searchHits={kbHits}
+          errorMessage={kbError}
+          onAddSource={(path, label) => void handleAddKbSource(path, label)}
+          onReindexSource={(id) => void handleReindexKbSource(id)}
+          onRemoveSource={(id) => void handleRemoveKbSource(id)}
+          onSearch={(q) => void searchKb(q).then(setKbHits)}
+        />
+      )}
       {section === "settings" && (
         <SettingsView
           settings={settings}

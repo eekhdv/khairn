@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod context_card_repo;
 pub mod db;
 pub mod knowledge_repo;
 pub mod meeting_repo;
@@ -188,5 +189,235 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn given_existing_db_file_when_reopened_then_migrations_are_idempotent() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let db_path = dir.path().join("khairn-test.db");
+        let first = StorageDb::open_file(&db_path);
+        assert!(first.is_ok());
+        drop(first);
+
+        let second = StorageDb::open_file(&db_path);
+        assert!(second.is_ok());
+        if let Ok(db) = second {
+            let meta = db.get_embedding_index_meta();
+            assert!(matches!(meta, Ok(None)));
+        }
+    }
+
+    #[test]
+    fn given_chunk_embeddings_when_searched_then_ranks_by_cosine_and_filters_model() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let src = khairn_domain::KnowledgeSource {
+            id: khairn_domain::SourceId::try_from_str("src-vec").unwrap_or_default(),
+            path: "/tmp/vec.md".to_owned(),
+            label: "Vec".to_owned(),
+            content_hash: "h1".to_owned(),
+            status: khairn_domain::IndexingStatus::Indexed,
+            error_message: None,
+            updated_at_ms: 100,
+        };
+        assert!(db.upsert_source(&src).is_ok());
+
+        let c1 = khairn_domain::DocumentChunk {
+            id: khairn_domain::ChunkId::try_from_str("chk-near").unwrap_or_default(),
+            source_id: src.id.clone(),
+            modality: khairn_domain::Modality::Text,
+            content: "Enterprise SLA uptime".to_owned(),
+            page: None,
+            line_start: Some(1),
+            line_end: Some(1),
+            blake3_hash: "bh1".to_owned(),
+        };
+        let c2 = khairn_domain::DocumentChunk {
+            id: khairn_domain::ChunkId::try_from_str("chk-far").unwrap_or_default(),
+            source_id: src.id.clone(),
+            modality: khairn_domain::Modality::Text,
+            content: "Tomato garden care".to_owned(),
+            page: None,
+            line_start: Some(3),
+            line_end: Some(3),
+            blake3_hash: "bh2".to_owned(),
+        };
+        assert_eq!(db.upsert_chunks(&src.id, &[c1.clone(), c2.clone()]), Ok(2));
+
+        assert!(db
+            .upsert_chunk_embedding(&c1.id, &src.id, "model-a", &[1.0, 0.0, 0.0])
+            .is_ok());
+        assert!(db
+            .upsert_chunk_embedding(&c2.id, &src.id, "model-a", &[0.0, 1.0, 0.0])
+            .is_ok());
+
+        let meta = khairn_domain::EmbeddingIndexMeta {
+            embedding_model_id: "model-a".to_owned(),
+            embedding_dim: 3,
+            updated_at_ms: 120,
+        };
+        assert!(db.set_embedding_index_meta(&meta).is_ok());
+        assert_eq!(db.get_embedding_index_meta(), Ok(Some(meta)));
+
+        let hits = db.search_chunks_vector(&[0.95, 0.05, 0.0], "model-a", 5);
+        assert!(matches!(hits, Ok(ref list) if list.len() == 2 && list[0].chunk_id == c1.id));
+
+        // Mismatched model or dimension returns no vectors cleanly.
+        assert!(matches!(
+            db.search_chunks_vector(&[0.95, 0.05, 0.0], "model-b", 5),
+            Ok(ref list) if list.is_empty()
+        ));
+        assert!(matches!(
+            db.search_chunks_vector(&[1.0, 0.0], "model-a", 5),
+            Ok(ref list) if list.is_empty()
+        ));
+    }
+
+    #[test]
+    fn given_stale_chunk_when_pruned_then_removes_from_table_fts_and_embeddings() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let src = khairn_domain::KnowledgeSource {
+            id: khairn_domain::SourceId::try_from_str("src-prune").unwrap_or_default(),
+            path: "/tmp/prune.md".to_owned(),
+            label: "Prune".to_owned(),
+            content_hash: "hp1".to_owned(),
+            status: khairn_domain::IndexingStatus::Indexed,
+            error_message: None,
+            updated_at_ms: 1,
+        };
+        assert!(db.upsert_source(&src).is_ok());
+        assert!(matches!(
+            db.find_source_by_path("/tmp/prune.md"),
+            Ok(Some(ref found)) if found.id == src.id
+        ));
+
+        let keep = khairn_domain::DocumentChunk {
+            id: khairn_domain::ChunkId::try_from_str("chk-keep").unwrap_or_default(),
+            source_id: src.id.clone(),
+            modality: khairn_domain::Modality::Text,
+            content: "Keep this paragraph".to_owned(),
+            page: None,
+            line_start: Some(1),
+            line_end: Some(1),
+            blake3_hash: "hk".to_owned(),
+        };
+        let stale = khairn_domain::DocumentChunk {
+            id: khairn_domain::ChunkId::try_from_str("chk-stale").unwrap_or_default(),
+            source_id: src.id.clone(),
+            modality: khairn_domain::Modality::Text,
+            content: "Obsolete uniquetokenalpha paragraph".to_owned(),
+            page: None,
+            line_start: Some(3),
+            line_end: Some(3),
+            blake3_hash: "hs".to_owned(),
+        };
+        assert_eq!(
+            db.upsert_chunks(&src.id, &[keep.clone(), stale.clone()]),
+            Ok(2)
+        );
+        assert!(db
+            .upsert_chunk_embedding(&stale.id, &src.id, "model-a", &[1.0, 0.0])
+            .is_ok());
+
+        assert_eq!(
+            db.prune_stale_chunks(&src.id, std::slice::from_ref(&keep.id)),
+            Ok(1)
+        );
+        assert!(matches!(
+            db.search_chunks_lexical("uniquetokenalpha", 5),
+            Ok(ref list) if list.is_empty()
+        ));
+        assert!(matches!(
+            db.list_chunks_by_source(&src.id),
+            Ok(ref list) if list.len() == 1 && list[0].id == keep.id
+        ));
+    }
+
+    #[test]
+    fn given_punctuation_only_fts_query_when_searched_then_returns_empty_ok() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        assert!(matches!(
+            db.search_chunks_lexical("??? \"\"\" ---", 5),
+            Ok(ref list) if list.is_empty()
+        ));
+    }
+
+    #[test]
+    fn given_context_cards_when_saved_pinned_and_dismissed_then_persists_with_citations() {
+        use khairn_domain::{
+            CardId, Citation, CitationId, CitationSourceKind, ContextCard, ContextCardRepository,
+        };
+
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(meeting) = db.create_meeting("RAG Sync", CaptureMode::Replay, 50, "balanced", None)
+        else {
+            panic!("create meeting failed");
+        };
+
+        let card_a = ContextCard {
+            id: CardId::try_from_str("card-a").unwrap_or_default(),
+            meeting_id: meeting.id.clone(),
+            title: "SLA Reference".to_owned(),
+            summary: "99.9% uptime SLA target".to_owned(),
+            citations: vec![Citation {
+                id: CitationId::try_from_str("cit-a").unwrap_or_default(),
+                source_kind: CitationSourceKind::KnowledgeChunk,
+                source_id: "chk-sla".to_owned(),
+                span: "L1-L2".to_owned(),
+                quote_excerpt: "99.9% uptime".to_owned(),
+            }],
+            pinned: false,
+            dismissed: false,
+            created_at_ms: 100,
+        };
+        let card_b = ContextCard {
+            id: CardId::try_from_str("card-b").unwrap_or_default(),
+            meeting_id: meeting.id.clone(),
+            title: "Launch Date".to_owned(),
+            summary: "June 15 launch window".to_owned(),
+            citations: vec![Citation {
+                id: CitationId::try_from_str("cit-b").unwrap_or_default(),
+                source_kind: CitationSourceKind::KnowledgeChunk,
+                source_id: "chk-launch".to_owned(),
+                span: "L1-L1".to_owned(),
+                quote_excerpt: "June 15".to_owned(),
+            }],
+            pinned: false,
+            dismissed: false,
+            created_at_ms: 200,
+        };
+        assert!(db.save_context_card(&card_a).is_ok());
+        assert!(db.save_context_card(&card_b).is_ok());
+
+        let pinned = db.pin_context_card(&card_a.id, true);
+        assert!(matches!(pinned, Ok(ref c) if c.pinned && c.citations.len() == 1));
+
+        let listed = db.list_context_cards(&meeting.id);
+        assert!(matches!(
+            listed,
+            Ok(ref list) if list.len() == 2 && list[0].id == card_a.id && list[0].citations.len() == 1
+        ));
+
+        assert!(db.dismiss_context_card(&card_b.id).is_ok());
+        let after_dismiss = db.list_context_cards(&meeting.id);
+        assert!(matches!(
+            after_dismiss,
+            Ok(ref list) if list.len() == 2 && list[1].id == card_b.id && list[1].dismissed
+        ));
+
+        let missing_id = CardId::try_from_str("card-missing").unwrap_or_default();
+        assert!(matches!(
+            db.dismiss_context_card(&missing_id),
+            Err(khairn_domain::StorageError::NotFound(_))
+        ));
     }
 }

@@ -56,6 +56,19 @@ pub enum RagError {
     ParseFailed(String),
     #[error("indexing failed: {0}")]
     IndexFailed(String),
+    #[error("ungrounded citation reference: {0}")]
+    UngroundedCitation(String),
+    #[error(
+        "embedding index mismatch: index built with {found_model} ({found_dim}d), active embedder is {expected_model} ({expected_dim}d)"
+    )]
+    EmbeddingDimensionMismatch {
+        expected_model: String,
+        expected_dim: usize,
+        found_model: String,
+        found_dim: usize,
+    },
+    #[error("rag request cancelled")]
+    Cancelled,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

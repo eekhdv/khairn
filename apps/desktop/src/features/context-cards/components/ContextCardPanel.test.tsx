@@ -1,0 +1,68 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ContextCardPanel } from "./ContextCardPanel";
+
+describe("ContextCardPanel", () => {
+  it("returns null when idle or when cards lack citations", () => {
+    const { container } = render(
+      <ContextCardPanel
+        cards={[
+          {
+            id: "ungrounded",
+            meetingId: "m-1",
+            title: "No Cite",
+            summary: "Should stay hidden",
+            citations: [],
+            pinned: false,
+            dismissed: false,
+            createdAtMs: 1,
+          },
+        ]}
+        onDismiss={vi.fn()}
+        onPin={vi.fn()}
+      />,
+    );
+
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("supports pinning and dismissing grounded cards", () => {
+    const onPin = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <ContextCardPanel
+        cards={[
+          {
+            id: "c-1",
+            meetingId: "m-1",
+            title: "SLA Brief",
+            summary: "99.9% uptime SLA",
+            citations: [
+              {
+                id: "cit-1",
+                sourceKind: "knowledgeChunk",
+                sourceId: "chk-1",
+                span: "L1-L2",
+                quoteExcerpt: "99.9% uptime",
+              },
+            ],
+            pinned: false,
+            dismissed: false,
+            createdAtMs: 10,
+          },
+        ]}
+        onPin={onPin}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    expect(screen.getByText("SLA Brief")).toBeInTheDocument();
+    expect(screen.getByText("L1-L2")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pin card" }));
+    expect(onPin).toHaveBeenCalledWith("c-1", true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss card" }));
+    expect(onDismiss).toHaveBeenCalledWith("c-1");
+  });
+});

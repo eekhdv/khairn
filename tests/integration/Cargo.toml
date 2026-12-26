@@ -9,6 +9,10 @@ publish = false
 name = "replay_to_notes_test"
 path = "replay_to_notes_test.rs"
 
+[[test]]
+name = "rag_eval_test"
+path = "rag_eval_test.rs"
+
 [lints]
 workspace = true
 
