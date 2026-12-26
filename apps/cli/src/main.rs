@@ -17,6 +17,12 @@ struct Cli {
 enum Commands {
     /// Probe host CPU/OS attributes and print recommended hardware profile.
     Probe,
+    /// List locally installed LiteRT-LM, llama.cpp, and whisper.cpp model bundles.
+    Models {
+        /// Optional override directory to scan instead of $XDG_DATA_HOME/khairn/models.
+        #[arg(long)]
+        dir: Option<String>,
+    },
     /// Probe Linux PipeWire / PulseAudio dual-channel sources and echo-cancel status.
     ProbeAudio,
     /// Validate an inference server URL against Khairn's loopback-only policy.
@@ -43,6 +49,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Probe => commands::probe::run(),
+        Commands::Models { dir } => commands::models::run(dir.as_deref()),
         Commands::ProbeAudio => commands::probe_audio::run(),
         Commands::CheckLoopback { url } => commands::check_loopback::run(&url),
         Commands::ReplayDemo { endpoint, model } => {

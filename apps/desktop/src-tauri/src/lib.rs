@@ -43,6 +43,7 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::settings_update,
             commands::models::models_get_hardware_probe,
+            commands::models::models_list,
             commands::models::models_get_status,
             commands::models::models_select_profile,
             commands::models::models_set_loopback_endpoint,

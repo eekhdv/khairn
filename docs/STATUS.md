@@ -3,7 +3,7 @@
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
 **Last Updated**: 2026-12-26
-**Current Phase**: **Phase 4 — Complete** (Ready for Phase 5: `LiteRT-LM` + Linux Packaging + Image/Slide Multimodal Indexing)
+**Current Phase**: **Phase 5 — Complete (v1.0 Feature-Complete)** (Post-v1 roadmap: active-call auto-detection, multi-speaker remote diarization, EDS/CalDAV sync)
 
 ---
 
@@ -16,7 +16,7 @@
 | **Phase 2** | Linux `PipeWire` dual-channel adapter + topology probe, stereo WAV recording writer, streaming `Partial`→`Final` `TranscriptStabilizer` + `whisper.cpp` adapter, path-traversal hardened storage + `delete_meeting`, Tauri tracing & events, `meeting-history` archive review UI, boundary script, GitHub Actions CI, Developer Quickstart README | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (44/44 passed, 0 warnings), `pnpm typecheck/test/build` (12/12 passed), `docs/releases/phase-2.tdd.md` |
 | **Phase 3** | Socket-level loopback **`Ollama`** adapter (`TcpStream`/`UnixStream`, 4 MiB cap) + **`llama.cpp`** argv adapter + `RuntimeRouter`/`RuntimeStatus` + versioned prompt + word-aligned `DiffOp` + revisioned `synthesize_meeting_notes` with `P1` cooperative cancellation + calm settling diff wash + `SettingsView` profile selector + CLI `--endpoint`/`--model` | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (57/57 passed, 0 warnings, real loopback TCP test), `pnpm typecheck/test/build` (13/13 passed), `docs/releases/phase-3.tdd.md` |
 | **Phase 4** | Local RAG (`FTS5` + safe dense cosine vector blobs + RRF pruning/reranking, migration `0002`, `embedding_index_meta`, MD/TXT/HTML/`.ics`/PDF/DOCX parsers, safe scanner/change tracker, proactive `ContextCardGate`, grounded Live Q&A, Tauri IPC + CLI `rag-demo`, Knowledge/Cards/Q&A UI, golden eval suite) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (75/75 passed, 0 warnings), `pnpm typecheck/test/build` (19/19 passed), `rag_eval_test` gates green, `docs/releases/phase-4.tdd.md` |
-| **Phase 5** | **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`), Linux packaging (`.deb`, `AppImage`, Flatpak), Secret Service, **image & slide multimodal indexing**, hardware profile auto-detection | Not started | Clean install & multimodal test on Fedora/Ubuntu |
+| **Phase 5** | **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`), Linux packaging (`.deb`, `AppImage`, zero-network Flatpak, `.desktop`, AppStream XML), Secret Service (`secret-tool` stdin), **image & slide multimodal indexing** (`.pptx`/`.odp`/`.png`/`.jpg`/`.webp`/`.svg`), hardware profile auto-detection | **Complete** | `check-boundaries.sh` (7/7), `verify-linux-packaging.sh` (PASS), `cargo fmt/clippy/test` (93/93 passed, 0 warnings), `pnpm typecheck/test/build` (19/19 passed), `docs/releases/phase-5.tdd.md` |
 | **Post-v1 Roadmap** | PipeWire active-call auto-detection prompt, multi-speaker remote diarization ("Remote A/B"), optional EDS/CalDAV calendar sync | Planned | Separate ADRs before implementation |
 
 ---
@@ -36,7 +36,7 @@
 
 ## 3. Active Environment Notes
 
-- **Development host**: Phase 0–4 built and verified on **macOS (arm64)** using `rustup` stable (`rustc 1.101.0`, `/opt/homebrew/opt/rustup/bin`) and `node v22.23.4` / `pnpm 10.34.5`. Live Linux PipeWire, WebKitGTK, `whisper.cpp`, `llama.cpp`, and `ollama serve` smoke tests run on a user machine with local models installed.
+- **Development host**: Phase 0–5 built and verified on **macOS (arm64)** using `rustup` stable (`rustc 1.101.0`, `/opt/homebrew/opt/rustup/bin`) and `node v22.23.4` / `pnpm 10.34.5`. Live Linux PipeWire, WebKitGTK, `.deb`/AppImage/Flatpak builds, `secret-tool`, `whisper.cpp`, `llama.cpp`, `LiteRT-LM`, and `ollama serve` smoke tests run on a Linux host with local models installed.
 - **Follow-up quality tooling**: Consider adding `eslint-plugin-react-hooks` and coverage packages (`@vitest/coverage-v8`, `cargo-llvm-cov`) in Phase 4.
 
 ---

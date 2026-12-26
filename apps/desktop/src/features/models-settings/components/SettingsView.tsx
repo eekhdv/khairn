@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type {
   HardwareProfile,
   HardwareProfileProbe,
+  InstalledModel,
   RuntimeStatus,
   ThemePreference,
   UserSettings,
@@ -13,6 +14,7 @@ interface SettingsViewProps {
   settings: UserSettings;
   probe: HardwareProfileProbe | null;
   runtimeStatus?: RuntimeStatus | null;
+  installedModels?: InstalledModel[];
   onUpdateSettings: (patch: { retainAudioByDefault?: boolean; theme?: ThemePreference }) => void;
   onSelectProfile?: (profile: HardwareProfile) => void;
   onSaveEndpoint: (url: string | null) => void;
@@ -22,6 +24,7 @@ export function SettingsView({
   settings,
   probe,
   runtimeStatus = null,
+  installedModels = [],
   onUpdateSettings,
   onSelectProfile,
   onSaveEndpoint,
@@ -139,13 +142,66 @@ export function SettingsView({
               border: "1px solid var(--border-hairline)",
               fontSize: 13,
               color: "var(--ink-secondary)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "var(--space-3)",
+              flexWrap: "wrap",
             }}
           >
-            <strong style={{ color: "var(--ink-primary)" }}>Hardware</strong> · {probe.os}/{probe.arch} ·{" "}
-            <span className="tabular-nums">{probe.logicalCpus}</span> CPUs · recommended profile:{" "}
-            <strong>{probe.recommendedProfile}</strong>
+            <div>
+              <strong style={{ color: "var(--ink-primary)" }}>Hardware</strong> · {probe.os}/{probe.arch} ·{" "}
+              <span className="tabular-nums">{probe.logicalCpus}</span> CPUs
+              {probe.totalMemoryMb ? (
+                <>
+                  {" "}
+                  · <span className="tabular-nums">{Math.round(probe.totalMemoryMb / 1024)}</span> GB RAM
+                </>
+              ) : null}
+              {probe.acceleration ? ` · ${probe.gpuVendor ? `${probe.gpuVendor} ` : ""}${probe.acceleration}` : null}
+              {" "}· recommended profile: <strong>{probe.recommendedProfile}</strong>
+            </div>
+            {onSelectProfile && probe.recommendedProfile !== settings.activeProfile && (
+              <Button variant="quiet" onClick={() => onSelectProfile(probe.recommendedProfile)}>
+                Use recommended
+              </Button>
+            )}
           </div>
         )}
+
+        <div style={{ display: "grid", gap: "var(--space-2)" }}>
+          <div style={{ fontWeight: 500 }}>Installed local model bundles</div>
+          {installedModels.length === 0 ? (
+            <div style={{ fontSize: 13, color: "var(--ink-muted)" }}>
+              No local LiteRT-LM, GGUF, or whisper.cpp bundles detected yet.
+            </div>
+          ) : (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "var(--space-2)" }}>
+              {installedModels.map((model) => (
+                <li
+                  key={model.path}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: 13,
+                    paddingBottom: "var(--space-2)",
+                    borderBottom: "1px solid var(--border-hairline)",
+                  }}
+                >
+                  <span>
+                    <strong>{model.id}</strong>{" "}
+                    <span style={{ color: "var(--ink-muted)" }}>
+                      ({model.runtime} · {model.role})
+                    </span>
+                  </span>
+                  <span className="tabular-nums" style={{ color: "var(--ink-secondary)" }}>
+                    {Math.max(1, Math.round(model.sizeBytes / (1024 * 1024)))} MB
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </section>
   );

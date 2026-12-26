@@ -20,6 +20,7 @@ import {
   getModelsStatus,
   getSettings,
   listContextCards,
+  listInstalledModels,
   listKbSources,
   listMeetings,
   listTranscript,
@@ -50,6 +51,7 @@ import type {
   EnhancedBlock,
   HardwareProfile,
   HardwareProfileProbe,
+  InstalledModel,
   KnowledgeSource,
   MeetingDetailPayload,
   MeetingSearchHit,
@@ -107,6 +109,7 @@ export function App() {
   });
   const [probe, setProbe] = useState<HardwareProfileProbe | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const [installedModels, setInstalledModels] = useState<InstalledModel[]>([]);
   const enhanceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -123,6 +126,9 @@ export function App() {
     });
     void getModelsStatus().then((st) => {
       if (active) setRuntimeStatus(st);
+    });
+    void listInstalledModels().then((list) => {
+      if (active) setInstalledModels(list);
     });
     void listMeetings().then((list) => {
       if (active) setMeetings(list);
@@ -524,6 +530,7 @@ export function App() {
           settings={settings}
           probe={probe}
           runtimeStatus={runtimeStatus}
+          installedModels={installedModels}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
           onSaveEndpoint={(url) => void handleSaveEndpoint(url)}

@@ -42,8 +42,8 @@ export function KnowledgeBaseView({
     <section className="khairn-sanctuary-inner" aria-label="Knowledge base">
       <h1 style={{ fontSize: 20, fontWeight: 600, marginTop: 0 }}>Knowledge</h1>
       <p style={{ color: "var(--ink-secondary)", fontSize: 14 }}>
-        Link local folders and documents to ground Context Cards and Q&A entirely on-device.
-        Image and slide indexing is scheduled on the Phase 5 roadmap.
+        Link local folders, documents (Markdown, TXT, PDF, DOCX, HTML, ICS), slides (PPTX, ODP),
+        and images (PNG, JPEG, WEBP, SVG) to ground Context Cards and Q&amp;A entirely on-device.
       </p>
 
       <div style={{ display: "grid", gap: "var(--space-2)", marginBottom: "var(--space-5)" }}>

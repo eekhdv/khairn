@@ -8,10 +8,10 @@ A calm, minimalist, **100% on-device meeting & knowledge companion for Linux** â
 - **Zero cloud**: Audio, transcripts, personal files, embeddings, and LLM inference never leave your machine.
 - **Audio saved locally by default**: Stored under `$XDG_DATA_HOME/khairn/recordings/`, globally configurable (transcribe-and-discard option), and deletable per meeting without losing notes or transcripts.
 - **Hybrid note-taking**: Type quick shorthand bullets during a meeting; local AI expands them with a calm inline diff wash without ever overwriting your text.
-- **Local RAG & proactive Context Cards**: Index local PDFs, DOCX, Markdown, HTML bookmarks, and `.ics` files (image/slide indexing on the roadmap) into embedded SQLite (`FTS5` + `sqlite-vec` RRF) for citation-backed Context Cards and Live Q&A.
+- **Local RAG & proactive Context Cards**: Index local PDFs, DOCX, Markdown, HTML bookmarks, `.ics` files, **slides (`.pptx`, `.odp`)**, and **images (`.png`, `.jpg`, `.webp`, `.svg`)** into embedded SQLite (`FTS5` + safe dense cosine vector blobs fused via RRF) for citation-backed Context Cards and Live Q&A.
 - **Calm, minimalist workspace**: Dedicated [`meeting-history`](apps/desktop/src/features/meeting-history/README.md) archive slice, collapsible rail, `68ch` notes sanctuary, and on-demand Context Rail hidden when idle.
 
-> **Current status**: Phase 2 â€” PipeWire dual-channel adapter + probe, stereo WAV recorder, streaming partialâ†’final STT stabilizer + `whisper.cpp` adapter, path-traversal hardened storage, archive review UI, and GitHub Actions CI. See [`docs/STATUS.md`](docs/STATUS.md).
+> **Current status**: **Phase 5 Complete (v1.0 Feature-Complete)** â€” PipeWire dual-channel capture, streaming STT stabilizer + `whisper.cpp`, loopback Ollama + `llama.cpp` + `LiteRT-LM`, hybrid multimodal RAG + proactive Context Cards + grounded Q&A, Secret Service, hardware auto-detection, and Linux packaging manifests (`.desktop`, AppStream XML, zero-network Flatpak, `.deb`/AppImage). See [`docs/STATUS.md`](docs/STATUS.md).
 
 ---
 
@@ -20,8 +20,9 @@ A calm, minimalist, **100% on-device meeting & knowledge companion for Linux** â
 Prerequisites: **Rust stable** (`cargo`, `clippy`, `rustfmt`), **Node.js 22+**, and **`pnpm`** (via Corepack). All default checks run **100% offline** with zero mic, GPU, or model weights required.
 
 ```bash
-# 1. Verify architecture, privacy & governance boundaries
+# 1. Verify architecture, privacy, governance & Linux packaging manifests
 ./scripts/check-boundaries.sh
+./scripts/verify-linux-packaging.sh
 
 # 2. Frontend (strict pnpm)
 cd apps/desktop
@@ -37,7 +38,9 @@ cargo test --workspace
 # 4. Headless CLI smoke tests
 cargo run -p khairn-cli -- probe
 cargo run -p khairn-cli -- probe-audio
+cargo run -p khairn-cli -- models
 cargo run -p khairn-cli -- check-loopback http://127.0.0.1:11434
+cargo run -p khairn-cli -- rag-demo tests/fixtures/rag-golden "What is the enterprise SLA uptime target?"
 cargo run -p khairn-cli -- replay-demo
 ```
 

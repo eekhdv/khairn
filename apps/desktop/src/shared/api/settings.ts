@@ -2,6 +2,7 @@ import { callIpc, subscribeIpc } from "./client";
 import type {
   HardwareProfile,
   HardwareProfileProbe,
+  InstalledModel,
   RuntimeStatus,
   ThemePreference,
   UserSettings,
@@ -55,9 +56,16 @@ export async function getHardwareProbe(): Promise<HardwareProfileProbe> {
       os: "browser-dev",
       arch: "unknown",
       logicalCpus: 4,
+      totalMemoryMb: 0,
+      gpuVendor: null,
+      acceleration: "cpu",
       recommendedProfile: "balanced",
     }),
   );
+}
+
+export async function listInstalledModels(): Promise<InstalledModel[]> {
+  return callIpc<InstalledModel[]>("models_list", undefined, () => []);
 }
 
 export async function getModelsStatus(): Promise<RuntimeStatus> {

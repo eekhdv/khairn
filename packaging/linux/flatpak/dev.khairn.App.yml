@@ -1,0 +1,28 @@
+app-id: dev.khairn.App
+runtime: org.gnome.Platform
+runtime-version: "47"
+sdk: org.gnome.Sdk
+command: khairn-desktop
+finish-args:
+  # Display & GPU acceleration (network share intentionally omitted: Zero-Cloud Network Law)
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Dual-channel PipeWire audio capture
+  - --filesystem=xdg-run/pipewire-0
+  # Local Secret Service integration for optional key storage
+  - --talk-name=org.freedesktop.secrets
+  # User-selected local knowledge folders & recordings
+  - --filesystem=xdg-documents:ro
+  - --filesystem=xdg-data/khairn:create
+modules:
+  - name: khairn
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 khairn-desktop /app/bin/khairn-desktop
+      - install -Dm644 packaging/linux/dev.khairn.App.desktop /app/share/applications/dev.khairn.App.desktop
+      - install -Dm644 packaging/linux/dev.khairn.App.metainfo.xml /app/share/metainfo/dev.khairn.App.metainfo.xml
+      - install -Dm644 apps/desktop/src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/dev.khairn.App.png
+    sources:
+      - type: dir
+        path: ../..

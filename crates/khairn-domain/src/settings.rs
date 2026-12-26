@@ -79,5 +79,19 @@ pub struct HardwareProfileProbe {
     pub os: String,
     pub arch: String,
     pub logical_cpus: usize,
+    pub total_memory_mb: u64,
+    pub gpu_vendor: Option<String>,
+    pub acceleration: String,
     pub recommended_profile: HardwareProfile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledModel {
+    pub id: String,
+    pub runtime: String,
+    pub role: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub blake3_prefix: String,
 }

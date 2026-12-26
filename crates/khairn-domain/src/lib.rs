@@ -29,7 +29,9 @@ pub use ports::{
     KnowledgeStore, LlmEngine, LlmRequest, LlmResponse, MeetingRepository, SettingsRepository,
     SttEngine,
 };
-pub use settings::{HardwareProfile, HardwareProfileProbe, ThemePreference, UserSettings};
+pub use settings::{
+    HardwareProfile, HardwareProfileProbe, InstalledModel, ThemePreference, UserSettings,
+};
 
 #[cfg(test)]
 mod tests {

@@ -5,10 +5,12 @@ pub mod db;
 pub mod knowledge_repo;
 pub mod meeting_repo;
 pub mod paths;
+pub mod secrets;
 pub mod settings_repo;
 
 pub use db::StorageDb;
 pub use paths::KhairnPaths;
+pub use secrets::{validate_secret_key, InMemorySecretStore, LinuxSecretServiceStore, SecretStore};
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,12 @@
+use std::path::Path;
+
 use khairn_domain::{EmbeddingEngine, HardwareProfile, InferenceError, LlmEngine, UserSettings};
 use serde::{Deserialize, Serialize};
 
+use crate::litert_adapter::{
+    default_litert_embedding_filename, default_litert_model_filename, LiteRtEmbeddingEngine,
+    LiteRtLmEngine,
+};
 use crate::mock_adapter::{MockEmbeddingEngine, MockLlmEngine};
 use crate::ollama_loopback_adapter::OllamaLoopbackAdapter;
 use crate::scheduler::SchedulerSnapshot;
@@ -40,6 +46,27 @@ pub fn resolve_llm_engine(settings: &UserSettings) -> Result<Box<dyn LlmEngine>,
     }
 }
 
+/// Resolves the active `LlmEngine` with local `LiteRT-LM` support before falling back to mock.
+pub fn resolve_llm_engine_with_models_dir(
+    settings: &UserSettings,
+    models_dir: &Path,
+    litert_bin: Option<&Path>,
+) -> Result<Box<dyn LlmEngine>, InferenceError> {
+    if let Some(raw) = settings.loopback_endpoint.as_deref() {
+        if !raw.trim().is_empty() {
+            return resolve_llm_engine(settings);
+        }
+    }
+    if let Some(bin) = litert_bin {
+        let model_path = models_dir.join(default_litert_model_filename(settings.active_profile));
+        if bin.is_file() && model_path.is_file() {
+            let engine = LiteRtLmEngine::new(bin.to_path_buf(), model_path, "cpu")?;
+            return Ok(Box::new(engine));
+        }
+    }
+    Ok(Box::new(MockLlmEngine::new()))
+}
+
 /// Resolves the active `EmbeddingEngine` from user settings (`OllamaLoopbackAdapter` when
 /// a strictly-loopback endpoint is configured, otherwise `MockEmbeddingEngine`).
 pub fn resolve_embedding_engine(
@@ -53,6 +80,27 @@ pub fn resolve_embedding_engine(
         }
         _ => Ok(Box::new(MockEmbeddingEngine::new())),
     }
+}
+
+/// Resolves the active `EmbeddingEngine` with local `LiteRT-LM` support before mock fallback.
+pub fn resolve_embedding_engine_with_models_dir(
+    settings: &UserSettings,
+    models_dir: &Path,
+    litert_bin: Option<&Path>,
+) -> Result<Box<dyn EmbeddingEngine>, InferenceError> {
+    if let Some(raw) = settings.loopback_endpoint.as_deref() {
+        if !raw.trim().is_empty() {
+            return resolve_embedding_engine(settings);
+        }
+    }
+    if let Some(bin) = litert_bin {
+        let model_path = models_dir.join(default_litert_embedding_filename());
+        if bin.is_file() && model_path.is_file() {
+            let engine = LiteRtEmbeddingEngine::new(bin.to_path_buf(), model_path, 384)?;
+            return Ok(Box::new(engine));
+        }
+    }
+    Ok(Box::new(MockEmbeddingEngine::new()))
 }
 
 #[cfg(test)]
@@ -125,5 +173,25 @@ mod tests {
             assert_eq!(e.model_id(), "embeddinggemma");
             assert_eq!(e.dimension(), 384);
         }
+    }
+
+    #[test]
+    fn given_installed_litert_bundle_when_resolved_with_models_dir_then_selects_litert() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let bin = dir.path().join("litert_runner");
+        let llm_model = dir.path().join("gemma-4-e4b-it.litertlm");
+        let embed_model = dir.path().join("embeddinggemma-2-300m.litertlm");
+        assert!(std::fs::write(&bin, b"stub").is_ok());
+        assert!(std::fs::write(&llm_model, b"llm").is_ok());
+        assert!(std::fs::write(&embed_model, b"embed").is_ok());
+
+        let settings = UserSettings::default();
+        let llm = resolve_llm_engine_with_models_dir(&settings, dir.path(), Some(&bin));
+        assert!(matches!(llm, Ok(ref e) if e.model_id() == "gemma-4-e4b-it.litertlm"));
+
+        let embedder = resolve_embedding_engine_with_models_dir(&settings, dir.path(), Some(&bin));
+        assert!(matches!(embedder, Ok(ref e) if e.model_id() == "embeddinggemma-2-300m.litertlm"));
     }
 }

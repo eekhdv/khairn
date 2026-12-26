@@ -161,7 +161,7 @@ mod tests {
         let keep_md = dir.path().join("notes.md");
         let keep_sub = dir.path().join("sub").join("plan.txt");
         let skip_git = dir.path().join(".git").join("config.md");
-        let skip_bin = dir.path().join("image.png");
+        let skip_bin = dir.path().join("archive.zip");
         assert!(std::fs::create_dir_all(dir.path().join("sub")).is_ok());
         assert!(std::fs::create_dir_all(dir.path().join(".git")).is_ok());
         assert!(std::fs::write(&keep_md, "hello").is_ok());

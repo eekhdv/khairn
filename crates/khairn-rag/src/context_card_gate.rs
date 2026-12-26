@@ -172,6 +172,16 @@ impl ContextCardGate {
 }
 
 pub fn format_chunk_span(chunk: &DocumentChunk) -> String {
+    match chunk.modality {
+        khairn_domain::Modality::Slide => {
+            if let Some(slide_no) = chunk.page {
+                return format!("Slide {slide_no}");
+            }
+            return "Slide".to_owned();
+        }
+        khairn_domain::Modality::Image => return "Image".to_owned(),
+        khairn_domain::Modality::Text => {}
+    }
     if let Some(page) = chunk.page {
         return format!("p.{page}");
     }

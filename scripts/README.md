@@ -10,3 +10,5 @@ Repository automation, verification, and packaging helper scripts.
 ## Available Scripts
 
 - `./scripts/check-boundaries.sh` — Verifies Hexagonal/FSD import boundaries, zero-cloud/logging hygiene, `pnpm`-only lockfiles, zero stale `foresight-*` refs, and `AGENTS.md` byte budget.
+- `./scripts/verify-linux-packaging.sh` — Validates `.desktop`, AppStream MetaInfo XML, and least-privilege Flatpak manifest (enforces zero `--share=network`).
+- `./scripts/build-linux-packages.sh` — Builds `.deb` and `AppImage` artifacts on a Linux host using `pnpm` and Tauri v2.

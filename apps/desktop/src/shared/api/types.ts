@@ -160,7 +160,19 @@ export interface HardwareProfileProbe {
   os: string;
   arch: string;
   logicalCpus: number;
+  totalMemoryMb?: number;
+  gpuVendor?: string | null;
+  acceleration?: string;
   recommendedProfile: HardwareProfile;
+}
+
+export interface InstalledModel {
+  id: string;
+  runtime: string;
+  role: string;
+  path: string;
+  sizeBytes: number;
+  blake3Prefix: string;
 }
 
 export interface SchedulerSnapshot {

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Khairn
+Comment=Calm, 100% local meeting and knowledge companion for Linux
+Exec=khairn-desktop
+Icon=dev.khairn.App
+Terminal=false
+Type=Application
+Categories=Office;Utility;AudioVideo;
+Keywords=meetings;notes;transcript;local;offline;privacy;
+StartupWMClass=khairn-desktop

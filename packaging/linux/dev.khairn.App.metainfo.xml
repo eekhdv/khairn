@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.khairn.App</id>
+  <name>Khairn</name>
+  <summary>Calm, 100% local meeting and knowledge companion for Linux</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Khairn captures dual-channel PipeWire meeting audio locally with manual start and stop,
+      transcribes speech on-device, enhances shorthand notes without overwriting your text,
+      and grounds Context Cards and Q&amp;A against local documents, slides, and images with zero cloud telemetry.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.khairn.App.desktop</launchable>
+  <categories>
+    <category>Office</category>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-26">
+      <description>
+        <p>Initial v1.0 release with local PipeWire capture, hybrid notes, RAG, multimodal slide and image indexing, and LiteRT-LM support.</p>
+      </description>
+    </release>
+  </releases>
+</component>

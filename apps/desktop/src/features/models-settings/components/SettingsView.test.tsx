@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "./SettingsView";
 
 describe("SettingsView", () => {
-  it("allows selecting hardware profile and rejects non-loopback endpoint", () => {
+  it("allows selecting hardware profile, applying recommended profile, listing models, and rejecting non-loopback endpoint", () => {
     const onSelectProfile = vi.fn();
     const onSaveEndpoint = vi.fn();
 
@@ -19,6 +19,9 @@ describe("SettingsView", () => {
           os: "linux",
           arch: "x86_64",
           logicalCpus: 12,
+          totalMemoryMb: 32768,
+          gpuVendor: "NVIDIA",
+          acceleration: "cuda",
           recommendedProfile: "pro",
         }}
         runtimeStatus={{
@@ -30,6 +33,16 @@ describe("SettingsView", () => {
           schedulerDepth: 0,
           scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
         }}
+        installedModels={[
+          {
+            id: "gemma-4-e4b-it.litertlm",
+            runtime: "litert-lm",
+            role: "llm",
+            path: "/home/dev/.local/share/khairn/models/gemma-4-e4b-it.litertlm",
+            sizeBytes: 2_684_354_560,
+            blake3Prefix: "abcdef0123456789",
+          },
+        ]}
         onUpdateSettings={vi.fn()}
         onSelectProfile={onSelectProfile}
         onSaveEndpoint={onSaveEndpoint}
@@ -37,6 +50,12 @@ describe("SettingsView", () => {
     );
 
     expect(screen.getByText(/mock-local/)).toBeInTheDocument();
+    expect(screen.getByText("gemma-4-e4b-it.litertlm")).toBeInTheDocument();
+    expect(screen.getByText(/NVIDIA cuda/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use recommended" }));
+    expect(onSelectProfile).toHaveBeenCalledWith("pro");
+
     fireEvent.change(screen.getByLabelText("Hardware profile"), { target: { value: "pro" } });
     expect(onSelectProfile).toHaveBeenCalledWith("pro");
 

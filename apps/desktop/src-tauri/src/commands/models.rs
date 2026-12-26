@@ -1,6 +1,9 @@
-use khairn_domain::{HardwareProfile, HardwareProfileProbe, SettingsRepository, UserSettings};
+use khairn_domain::{
+    HardwareProfile, HardwareProfileProbe, InstalledModel, SettingsRepository, UserSettings,
+};
 use khairn_inference::{
-    default_ollama_model, probe_hardware, validate_loopback_endpoint, RuntimeStatus,
+    default_litert_model_filename, default_ollama_model, discover_installed_models, probe_hardware,
+    validate_loopback_endpoint, RuntimeStatus,
 };
 use serde::Deserialize;
 use tauri::{AppHandle, State};
@@ -25,7 +28,12 @@ fn build_status(state: &AppState, settings: &UserSettings) -> RuntimeStatus {
     let active_backend = if settings.loopback_endpoint.is_some() {
         format!("ollama:{}", default_ollama_model(settings.active_profile))
     } else {
-        "mock-local".to_owned()
+        let litert_name = default_litert_model_filename(settings.active_profile);
+        if state.paths.models_dir.join(litert_name).is_file() {
+            format!("litert-lm:{litert_name}")
+        } else {
+            "mock-local".to_owned()
+        }
     };
     let snap = state.scheduler.snapshot();
     RuntimeStatus {
@@ -42,6 +50,11 @@ fn build_status(state: &AppState, settings: &UserSettings) -> RuntimeStatus {
 #[tauri::command]
 pub fn models_get_hardware_probe() -> HardwareProfileProbe {
     probe_hardware()
+}
+
+#[tauri::command]
+pub fn models_list(state: State<'_, AppState>) -> Vec<InstalledModel> {
+    discover_installed_models(&state.paths.models_dir)
 }
 
 #[tauri::command]

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400">
+  <title>Khairn Multimodal Vision Pipeline</title>
+  <desc>Local SVG diagram showing slide deck XML extraction and PNG metadata indexing</desc>
+  <text x="40" y="80">Multimodal indexing extracts diagram labels offline</text>
+  <text x="40" y="130">Modality Image and Modality Slide share one SQLite store</text>
+</svg>
