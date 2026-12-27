@@ -7,6 +7,7 @@ use crate::litert_adapter::{
     default_litert_embedding_filename, default_litert_model_filename, LiteRtEmbeddingEngine,
     LiteRtLmEngine,
 };
+use crate::llama_cpp_adapter::{find_gguf_model_for_profile, find_llama_binary, LlamaCppEngine};
 use crate::mock_adapter::{MockEmbeddingEngine, MockLlmEngine};
 use crate::ollama_loopback_adapter::OllamaLoopbackAdapter;
 use crate::scheduler::SchedulerSnapshot;
@@ -46,7 +47,8 @@ pub fn resolve_llm_engine(settings: &UserSettings) -> Result<Box<dyn LlmEngine>,
     }
 }
 
-/// Resolves the active `LlmEngine` with local `LiteRT-LM` support before falling back to mock.
+/// Resolves the active `LlmEngine` checking loopback Ollama, local LiteRT-LM, local `llama.cpp`
+/// GGUF, and finally `MockLlmEngine`.
 pub fn resolve_llm_engine_with_models_dir(
     settings: &UserSettings,
     models_dir: &Path,
@@ -61,6 +63,14 @@ pub fn resolve_llm_engine_with_models_dir(
         let model_path = models_dir.join(default_litert_model_filename(settings.active_profile));
         if bin.is_file() && model_path.is_file() {
             let engine = LiteRtLmEngine::new(bin.to_path_buf(), model_path, "cpu")?;
+            return Ok(Box::new(engine));
+        }
+    }
+    if let (Some(llama_bin), Some(gguf_path)) = (
+        find_llama_binary(),
+        find_gguf_model_for_profile(models_dir, settings.active_profile),
+    ) {
+        if let Ok(engine) = LlamaCppEngine::new(llama_bin, gguf_path, settings.active_profile) {
             return Ok(Box::new(engine));
         }
     }
@@ -126,6 +136,7 @@ mod tests {
             theme: ThemePreference::System,
             active_profile: HardwareProfile::Pro,
             loopback_endpoint: Some("http://127.0.0.1:11434".to_owned()),
+            stt_language: "auto".to_owned(),
         };
         let engine = resolve_llm_engine(&settings);
         assert!(engine.is_ok());

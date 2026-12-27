@@ -121,10 +121,12 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `models_get_hardware_probe() -> HardwareProfileProbe`
   - `models_get_status() -> RuntimeStatus`
   - `models_list() -> InstalledModel[]`
+  - `models_get_packs() -> ProfilePackStatus[]`
   - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> UserSettings`
   - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
   - `models_open_folder() -> { opened: true }`
   - `models_import_local_file() -> { imported: boolean, filename: string | null, models: InstalledModel[] }`
+  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(installs both Whisper STT and matched `llama.cpp` GGUF, skipping already-installed files)*
   - `models_install_local(input: { target: "whisperBase" | "whisperSmall" | "ollamaRecommended" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }`
 - Events:
   - `khairn://models/status` — `{ activeProfile, activeBackend, sttReady, llmReady, embedderReady, schedulerDepth, scheduler }`
@@ -132,8 +134,8 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 
 ### Domain: `settings`
 - Commands:
-  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault: boolean` defaulting to `true`, `theme: "system" | "light" | "dark"`)*
-  - `settings_update(input: { retainAudioByDefault?: boolean, theme?: "system" | "light" | "dark" }) -> UserSettings`
+  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault: boolean` defaulting to `true`, `theme: "system" | "light" | "dark"`, `sttLanguage: "auto" | "en" | "ru"` defaulting to `"auto"`)*
+  - `settings_update(input: { retainAudioByDefault?: boolean, theme?: "system" | "light" | "dark", sttLanguage?: "auto" | "en" | "ru" }) -> UserSettings`
 
 ---
 

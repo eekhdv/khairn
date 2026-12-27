@@ -1,4 +1,4 @@
-use khairn_domain::{SettingsRepository, ThemePreference, UserSettings};
+use khairn_domain::{normalize_stt_language, SettingsRepository, ThemePreference, UserSettings};
 use serde::Deserialize;
 use tauri::State;
 
@@ -10,6 +10,7 @@ use crate::ipc_error::IpcError;
 pub struct UpdateSettingsInput {
     pub retain_audio_by_default: Option<bool>,
     pub theme: Option<ThemePreference>,
+    pub stt_language: Option<String>,
 }
 
 #[tauri::command]
@@ -28,6 +29,9 @@ pub fn settings_update(
     }
     if let Some(theme) = input.theme {
         current.theme = theme;
+    }
+    if let Some(ref lang) = input.stt_language {
+        current.stt_language = normalize_stt_language(lang);
     }
     Ok(state.db.update_settings(&current)?)
 }

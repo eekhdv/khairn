@@ -9,6 +9,7 @@ pub use mock_engine::MockSttEngine;
 pub use stabilizer::TranscriptStabilizer;
 pub use vad_gate::VadGate;
 pub use whisper_cpp_adapter::{
-    discover_whisper_runtime, find_whisper_model_in_dir, parse_whisper_stdout, WhisperCppEngine,
-    WhisperRuntimeConfig,
+    default_whisper_filename, discover_whisper_runtime, discover_whisper_runtime_for_profile,
+    find_whisper_model_for_profile, find_whisper_model_in_dir, normalize_pcm_for_stt,
+    parse_whisper_stdout, WhisperCppEngine, WhisperRuntimeConfig,
 };

@@ -5,12 +5,13 @@ use khairn_domain::{
     ContextCardRepository, InferencePriority, MeetingId, MeetingRepository, SettingsRepository,
     ShorthandBlock, ShorthandBlockId,
 };
-use khairn_inference::{default_ollama_model, resolve_llm_engine, RuntimeStatus};
+use khairn_inference::resolve_llm_engine_with_models_dir;
 use khairn_notes::{export_meeting_markdown, synthesize_meeting_notes};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
+use crate::commands::models::build_runtime_status;
 use crate::events::{emit_models_status, emit_notes_enhanced};
 use crate::ipc_error::IpcError;
 
@@ -186,27 +187,10 @@ pub fn notes_enhance_now(
         retryable: false,
     })?;
     let settings = state.db.get_settings()?;
-    let llm = resolve_llm_engine(&settings)?;
+    let llm = resolve_llm_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
     let job = state.scheduler.enqueue(InferencePriority::P1Interactive);
 
-    let active_backend = if settings.loopback_endpoint.is_some() {
-        format!("ollama:{}", default_ollama_model(settings.active_profile))
-    } else {
-        "mock-local".to_owned()
-    };
-    let snap = state.scheduler.snapshot();
-    emit_models_status(
-        &app,
-        RuntimeStatus {
-            active_profile: settings.active_profile,
-            active_backend,
-            stt_ready: true,
-            llm_ready: true,
-            embedder_ready: true,
-            scheduler_depth: snap.total,
-            scheduler: snap,
-        },
-    );
+    emit_models_status(&app, build_runtime_status(&state, &settings));
 
     let segments = state.db.list_segments(&meeting_id)?;
     let all_shorthand = state.db.list_shorthand(&meeting_id)?;

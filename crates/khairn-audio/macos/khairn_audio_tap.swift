@@ -6,25 +6,66 @@ import Foundation
 // Tagged stdout framing: [channel: u8 (0 = mic, 1 = system)] [byte_len: u32 LE] [pcm16le bytes]
 private let TARGET_SAMPLE_RATE: Double = 16000.0
 private let MAX_FRAME_SAMPLES: Int = 8192
+private let TARGET_BATCH_SAMPLES: Int = 1024 // ~64ms at 16 kHz
 private let writeQueue = DispatchQueue(label: "dev.khairn.audio-tap.stdout")
 private let stdoutHandle = FileHandle.standardOutput
+private var micAccum = [Int16]()
+private var sysAccum = [Int16]()
+
+private func writePacketLocked(channel: UInt8, pcm16: [Int16]) {
+    if pcm16.isEmpty { return }
+    var offset = 0
+    while offset < pcm16.count {
+        let count = min(pcm16.count - offset, MAX_FRAME_SAMPLES)
+        let byteLen = UInt32(count * 2)
+        var header = Data(capacity: 5)
+        header.append(channel)
+        var leLen = byteLen.littleEndian
+        withUnsafeBytes(of: &leLen) { header.append(contentsOf: $0) }
+        var payload = Data(capacity: Int(byteLen))
+        for i in offset..<(offset + count) {
+            var leSample = pcm16[i].littleEndian
+            withUnsafeBytes(of: &leSample) { payload.append(contentsOf: $0) }
+        }
+        stdoutHandle.write(header)
+        stdoutHandle.write(payload)
+        offset += count
+    }
+}
 
 private func emitFrame(channel: UInt8, pcm16: [Int16]) {
     if pcm16.isEmpty { return }
-    let cappedCount = min(pcm16.count, MAX_FRAME_SAMPLES)
-    let byteLen = UInt32(cappedCount * 2)
-    var header = Data(capacity: 5)
-    header.append(channel)
-    var leLen = byteLen.littleEndian
-    withUnsafeBytes(of: &leLen) { header.append(contentsOf: $0) }
-    var payload = Data(capacity: Int(byteLen))
-    for i in 0..<cappedCount {
-        var leSample = pcm16[i].littleEndian
-        withUnsafeBytes(of: &leSample) { payload.append(contentsOf: $0) }
-    }
     writeQueue.sync {
-        stdoutHandle.write(header)
-        stdoutHandle.write(payload)
+        if channel == 0 {
+            micAccum.append(contentsOf: pcm16)
+            if micAccum.count >= TARGET_BATCH_SAMPLES {
+                let batch = micAccum
+                micAccum.removeAll(keepingCapacity: true)
+                writePacketLocked(channel: 0, pcm16: batch)
+            }
+        } else {
+            sysAccum.append(contentsOf: pcm16)
+            if sysAccum.count >= TARGET_BATCH_SAMPLES {
+                let batch = sysAccum
+                sysAccum.removeAll(keepingCapacity: true)
+                writePacketLocked(channel: 1, pcm16: batch)
+            }
+        }
+    }
+}
+
+private func flushAccumulatedFrames() {
+    writeQueue.sync {
+        if !micAccum.isEmpty {
+            let batch = micAccum
+            micAccum.removeAll()
+            writePacketLocked(channel: 0, pcm16: batch)
+        }
+        if !sysAccum.isEmpty {
+            let batch = sysAccum
+            sysAccum.removeAll()
+            writePacketLocked(channel: 1, pcm16: batch)
+        }
     }
 }
 
@@ -288,28 +329,50 @@ private func startSystemTap() throws -> SystemTapHandle {
     var ioProcID: AudioDeviceIOProcID?
     let procStatus = AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggID, handle.queue) { _, inInputData, _, _, _ in
         let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
-        guard let firstBuf = abl.first, firstBuf.mDataByteSize > 0, let mData = firstBuf.mData else {
-            return
-        }
-        let channels = max(1, Int(firstBuf.mNumberChannels))
-        let totalFloats = Int(firstBuf.mDataByteSize) / MemoryLayout<Float>.size
-        let frameCount = totalFloats / channels
-        guard frameCount > 0 else { return }
+        guard !abl.isEmpty else { return }
 
-        let ptr = mData.assumingMemoryBound(to: Float.self)
-        var mono = [Float](repeating: 0.0, count: frameCount)
-        if channels == 1 {
-            for i in 0..<frameCount { mono[i] = ptr[i] }
-        } else {
-            let inv = 1.0 / Float(channels)
-            for i in 0..<frameCount {
-                var sum: Float = 0.0
-                for c in 0..<channels {
-                    sum += ptr[i * channels + c]
+        var frameCount = 0
+        var totalChannels = 0
+        for buf in abl {
+            let ch = max(1, Int(buf.mNumberChannels))
+            guard buf.mDataByteSize > 0, buf.mData != nil else { continue }
+            let bufFrames = (Int(buf.mDataByteSize) / MemoryLayout<Float>.size) / ch
+            if bufFrames > 0 {
+                if frameCount == 0 {
+                    frameCount = bufFrames
+                } else {
+                    frameCount = min(frameCount, bufFrames)
                 }
-                mono[i] = sum * inv
+                totalChannels += ch
             }
         }
+        guard frameCount > 0, totalChannels > 0 else { return }
+
+        var mono = [Float](repeating: 0.0, count: frameCount)
+        for buf in abl {
+            let ch = max(1, Int(buf.mNumberChannels))
+            guard buf.mDataByteSize > 0, let mData = buf.mData else { continue }
+            let bufFrames = (Int(buf.mDataByteSize) / MemoryLayout<Float>.size) / ch
+            guard bufFrames >= frameCount else { continue }
+            let ptr = mData.assumingMemoryBound(to: Float.self)
+            if ch == 1 {
+                for i in 0..<frameCount {
+                    mono[i] += ptr[i]
+                }
+            } else {
+                for i in 0..<frameCount {
+                    var sum: Float = 0.0
+                    let base = i * ch
+                    for c in 0..<ch {
+                        sum += ptr[base + c]
+                    }
+                    mono[i] += sum
+                }
+            }
+        }
+        let inv = 1.0 / Float(totalChannels)
+        for i in 0..<frameCount { mono[i] *= inv }
+
         let pcm16 = floatMonoToResampledPcm16(
             samples: mono,
             sourceRate: sourceRate,
@@ -363,6 +426,7 @@ let cleanup = {
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     tapHandle?.stop()
+    flushAccumulatedFrames()
 }
 
 signal(SIGINT, SIG_IGN)

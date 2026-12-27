@@ -30,7 +30,8 @@ pub use ports::{
     SttEngine,
 };
 pub use settings::{
-    HardwareProfile, HardwareProfileProbe, InstalledModel, ThemePreference, UserSettings,
+    default_stt_language, normalize_stt_language, HardwareProfile, HardwareProfileProbe,
+    InstalledModel, ThemePreference, UserSettings,
 };
 
 #[cfg(test)]

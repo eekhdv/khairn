@@ -105,7 +105,7 @@ impl MacOsAudioAdapter {
             ));
         };
 
-        let (tx, rx) = mpsc::sync_channel::<AudioFrame>(64);
+        let (tx, rx) = mpsc::sync_channel::<AudioFrame>(256);
         let started = Instant::now();
 
         thread::spawn(move || {

@@ -461,4 +461,29 @@ mod tests {
             Err(khairn_domain::StorageError::NotFound(_))
         ));
     }
+
+    #[test]
+    fn given_fresh_db_when_stt_language_updated_then_defaults_auto_and_persists_supported_codes() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(mut settings) = db.get_settings() else {
+            panic!("read settings failed");
+        };
+        assert_eq!(settings.stt_language, "auto");
+
+        settings.stt_language = "en".to_owned();
+        let updated_en = db.update_settings(&settings);
+        assert!(matches!(updated_en, Ok(ref s) if s.stt_language == "en"));
+        assert!(matches!(db.get_settings(), Ok(ref s) if s.stt_language == "en"));
+
+        settings.stt_language = "RU".to_owned();
+        let updated_ru = db.update_settings(&settings);
+        assert!(matches!(updated_ru, Ok(ref s) if s.stt_language == "ru"));
+        assert!(matches!(db.get_settings(), Ok(ref s) if s.stt_language == "ru"));
+
+        settings.stt_language = "xx-invalid".to_owned();
+        let updated_fallback = db.update_settings(&settings);
+        assert!(matches!(updated_fallback, Ok(ref s) if s.stt_language == "auto"));
+    }
 }

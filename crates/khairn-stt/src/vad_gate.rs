@@ -9,19 +9,27 @@ impl VadGate {
         Self { energy_threshold }
     }
 
-    pub fn is_speech(&self, samples: &[f32]) -> bool {
+    pub fn threshold(&self) -> f32 {
+        self.energy_threshold
+    }
+
+    pub fn rms(samples: &[f32]) -> f32 {
         if samples.is_empty() {
-            return false;
+            return 0.0;
         }
         let sum_sq: f32 = samples.iter().map(|s| s * s).sum();
-        let rms = (sum_sq / samples.len() as f32).sqrt();
-        rms >= self.energy_threshold
+        (sum_sq / samples.len() as f32).sqrt()
+    }
+
+    pub fn is_speech(&self, samples: &[f32]) -> bool {
+        Self::rms(samples) >= self.energy_threshold
     }
 }
 
 impl Default for VadGate {
     fn default() -> Self {
-        Self::new(0.02)
+        // Conversational laptop mic speech typically lands around RMS 0.006 - 0.02.
+        Self::new(0.0055)
     }
 }
 
@@ -32,7 +40,8 @@ mod tests {
     #[test]
     fn given_silence_and_speech_when_gated_then_classifies_accurately() {
         let gate = VadGate::default();
-        assert!(!gate.is_speech(&[0.001, -0.002, 0.0]));
+        assert!(!gate.is_speech(&[0.001, -0.001, 0.0]));
+        assert!(gate.is_speech(&[0.012, -0.012, 0.014]));
         assert!(gate.is_speech(&[0.1, -0.1, 0.12]));
     }
 }

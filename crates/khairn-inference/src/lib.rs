@@ -17,7 +17,10 @@ pub use litert_adapter::{
     default_litert_model_filename, discover_installed_models, parse_litert_embedding_json,
     parse_litert_stdout, LiteRtEmbeddingEngine, LiteRtLmEngine,
 };
-pub use llama_cpp_adapter::{build_llama_args, parse_llama_cpp_stdout, LlamaCppEngine};
+pub use llama_cpp_adapter::{
+    build_llama_args, default_gguf_filename, find_gguf_model_for_profile, find_llama_binary,
+    parse_llama_cpp_stdout, LlamaCppEngine,
+};
 pub use loopback_guard::{parse_loopback_target, validate_loopback_endpoint, LoopbackTarget};
 pub use mock_adapter::{MockEmbeddingEngine, MockLlmEngine};
 pub use ollama_loopback_adapter::{

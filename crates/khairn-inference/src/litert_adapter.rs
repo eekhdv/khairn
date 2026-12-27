@@ -285,12 +285,12 @@ fn classify_model(file_name: &str, ext: &str) -> Option<(&'static str, &'static 
     let runtime = match ext {
         "litertlm" => "litert-lm",
         "gguf" => "llama-cpp",
-        "bin" if lower.contains("whisper") => "whisper-cpp",
+        "bin" if lower.contains("whisper") || lower.contains("ggml") => "whisper-cpp",
         _ => return None,
     };
     let role = if lower.contains("embed") {
         "embedding"
-    } else if lower.contains("whisper") {
+    } else if lower.contains("whisper") || lower.contains("ggml") {
         "stt"
     } else {
         "llm"
@@ -415,17 +415,21 @@ mod tests {
         )
         .is_ok());
         assert!(std::fs::write(dir.path().join("qwen-local.gguf"), b"gguf-data").is_ok());
+        assert!(std::fs::write(dir.path().join("ggml-base.bin"), b"whisper-data").is_ok());
         assert!(std::fs::write(dir.path().join("README.md"), b"ignored").is_ok());
 
         let found = discover_installed_models(dir.path());
-        assert_eq!(found.len(), 3);
+        assert_eq!(found.len(), 4);
         assert_eq!(found[0].id, "embeddinggemma-2-300m.litertlm");
         assert_eq!(found[0].runtime, "litert-lm");
         assert_eq!(found[0].role, "embedding");
         assert_eq!(found[1].id, "gemma-4-e4b-it.litertlm");
         assert_eq!(found[1].role, "llm");
-        assert_eq!(found[2].runtime, "llama-cpp");
-        assert_eq!(found[2].role, "llm");
+        assert_eq!(found[2].id, "ggml-base.bin");
+        assert_eq!(found[2].runtime, "whisper-cpp");
+        assert_eq!(found[2].role, "stt");
+        assert_eq!(found[3].runtime, "llama-cpp");
+        assert_eq!(found[3].role, "llm");
         assert_eq!(found[0].blake3_prefix.len(), 16);
     }
 }

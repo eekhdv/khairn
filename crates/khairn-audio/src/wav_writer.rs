@@ -1,8 +1,13 @@
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use khairn_domain::{AudioError, AudioFrame, MeetingId, Speaker};
+
+/// Maximum buffered skew between Left (`SelfUser`) and Right (`RemoteParticipants`) channels
+/// before padding the lagging side with silence (~300ms at 16 kHz).
+const MAX_CHANNEL_SKEW_SAMPLES: usize = 4_800;
 
 /// Validates a `MeetingId` for safe filename use and builds `<recordings_dir>/<meeting_id>.wav`.
 ///
@@ -24,13 +29,15 @@ pub fn safe_recording_path(
     Ok(recordings_dir.join(format!("{raw}.wav")))
 }
 
-/// Streams dual-channel 16-bit PCM audio frames into a standard RIFF/WAVE stereo file
+/// Streams dual-channel 16-bit PCM audio frames into a time-aligned RIFF/WAVE stereo file
 /// (left channel = `SelfUser`, right channel = `RemoteParticipants`).
 #[derive(Debug)]
 pub struct WavRecordingWriter {
     file: File,
     sample_rate_hz: u32,
     data_bytes: u32,
+    left_queue: VecDeque<i16>,
+    right_queue: VecDeque<i16>,
 }
 
 impl WavRecordingWriter {
@@ -53,27 +60,60 @@ impl WavRecordingWriter {
             file,
             sample_rate_hz,
             data_bytes: 0,
+            left_queue: VecDeque::new(),
+            right_queue: VecDeque::new(),
         })
     }
 
-    /// Appends a single speaker frame as stereo interleaved s16le samples.
+    /// Queues a single speaker frame and writes time-aligned stereo `[L, R]` sample pairs.
     pub fn write_frame(&mut self, frame: &AudioFrame) -> Result<(), AudioError> {
-        let mut buf = Vec::with_capacity(frame.samples.len().saturating_mul(4));
+        let target_queue = match frame.speaker {
+            Speaker::SelfUser => &mut self.left_queue,
+            Speaker::RemoteParticipants => &mut self.right_queue,
+        };
+        target_queue.reserve(frame.samples.len());
         for sample in &frame.samples {
             let clamped = sample.clamp(-1.0, 1.0);
             let s16 = (clamped * f32::from(i16::MAX)) as i16;
-            let bytes = s16.to_le_bytes();
-            match frame.speaker {
-                Speaker::SelfUser => {
-                    buf.extend_from_slice(&bytes);
-                    buf.extend_from_slice(&0i16.to_le_bytes());
-                }
-                Speaker::RemoteParticipants => {
-                    buf.extend_from_slice(&0i16.to_le_bytes());
-                    buf.extend_from_slice(&bytes);
-                }
-            }
+            target_queue.push_back(s16);
         }
+        self.flush_aligned(MAX_CHANNEL_SKEW_SAMPLES)
+    }
+
+    fn flush_aligned(&mut self, max_skew_samples: usize) -> Result<(), AudioError> {
+        let paired = self.left_queue.len().min(self.right_queue.len());
+        let mut extra_left = 0usize;
+        let mut extra_right = 0usize;
+
+        if self.left_queue.len().saturating_sub(paired) > max_skew_samples {
+            extra_left = self.left_queue.len() - paired - max_skew_samples;
+        } else if self.right_queue.len().saturating_sub(paired) > max_skew_samples {
+            extra_right = self.right_queue.len() - paired - max_skew_samples;
+        }
+
+        let total_pairs = paired + extra_left + extra_right;
+        if total_pairs == 0 {
+            return Ok(());
+        }
+
+        let mut buf = Vec::with_capacity(total_pairs.saturating_mul(4));
+        for _ in 0..paired {
+            let left = self.left_queue.pop_front().unwrap_or(0);
+            let right = self.right_queue.pop_front().unwrap_or(0);
+            buf.extend_from_slice(&left.to_le_bytes());
+            buf.extend_from_slice(&right.to_le_bytes());
+        }
+        for _ in 0..extra_left {
+            let left = self.left_queue.pop_front().unwrap_or(0);
+            buf.extend_from_slice(&left.to_le_bytes());
+            buf.extend_from_slice(&0i16.to_le_bytes());
+        }
+        for _ in 0..extra_right {
+            let right = self.right_queue.pop_front().unwrap_or(0);
+            buf.extend_from_slice(&0i16.to_le_bytes());
+            buf.extend_from_slice(&right.to_le_bytes());
+        }
+
         self.file
             .write_all(&buf)
             .map_err(|err| AudioError::InvalidFixture(format!("write wav samples: {err}")))?;
@@ -83,8 +123,9 @@ impl WavRecordingWriter {
         Ok(())
     }
 
-    /// Seeks back to byte 0 and patches exact RIFF and data chunk byte lengths.
+    /// Flushes remaining queued samples, seeks back to byte 0, and patches exact WAV lengths.
     pub fn finish(mut self) -> Result<(), AudioError> {
+        self.flush_aligned(0)?;
         self.file
             .seek(SeekFrom::Start(0))
             .map_err(|err| AudioError::InvalidFixture(format!("seek wav header: {err}")))?;
@@ -155,6 +196,45 @@ mod tests {
     }
 
     #[test]
+    fn given_simultaneous_speaker_frames_when_written_then_interleaves_at_realtime_length() {
+        let unique = format!("khairn_wav_aligned_{}.wav", std::process::id());
+        let path = std::env::temp_dir().join(unique);
+        let Ok(mut writer) = WavRecordingWriter::create(&path, 16_000) else {
+            panic!("create writer failed");
+        };
+        let self_frame = AudioFrame {
+            speaker: Speaker::SelfUser,
+            sample_rate_hz: 16_000,
+            start_ms: 0,
+            samples: vec![0.5, 0.5, -0.5, -0.5],
+        };
+        let remote_frame = AudioFrame {
+            speaker: Speaker::RemoteParticipants,
+            sample_rate_hz: 16_000,
+            start_ms: 0,
+            samples: vec![0.25, -0.25, 0.25, -0.25],
+        };
+        assert!(writer.write_frame(&self_frame).is_ok());
+        assert!(writer.write_frame(&remote_frame).is_ok());
+        assert!(writer.finish().is_ok());
+
+        let Ok(bytes) = std::fs::read(&path) else {
+            panic!("read wav failed");
+        };
+        let _ = std::fs::remove_file(&path);
+
+        // 44-byte header + 4 stereo frames * 4 bytes = 60 bytes (NOT 76 bytes!).
+        assert_eq!(bytes.len(), 44 + 16);
+        let data_len = u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]);
+        assert_eq!(data_len, 16);
+
+        let first_left = i16::from_le_bytes([bytes[44], bytes[45]]);
+        let first_right = i16::from_le_bytes([bytes[46], bytes[47]]);
+        assert!(first_left > 10_000);
+        assert!(first_right > 4_000);
+    }
+
+    #[test]
     fn given_stereo_frames_when_written_and_reloaded_then_preserves_speaker_channels() {
         let unique = format!("khairn_wav_rt_{}.wav", std::process::id());
         let path = std::env::temp_dir().join(unique);
@@ -199,5 +279,24 @@ mod tests {
             second,
             Ok(Some(f)) if f.speaker == Speaker::RemoteParticipants && f.samples.len() == 4
         ));
+    }
+
+    #[test]
+    fn given_mic_only_frames_exceeding_skew_then_flushes_immediately_with_silent_right_channel() {
+        let unique = format!("khairn_wav_miconly_{}.wav", std::process::id());
+        let path = std::env::temp_dir().join(unique);
+        let Ok(mut writer) = WavRecordingWriter::create(&path, 16_000) else {
+            panic!("create writer failed");
+        };
+        let mic_frame = AudioFrame {
+            speaker: Speaker::SelfUser,
+            sample_rate_hz: 16_000,
+            start_ms: 0,
+            samples: vec![0.3; MAX_CHANNEL_SKEW_SAMPLES + 100],
+        };
+        assert!(writer.write_frame(&mic_frame).is_ok());
+        assert_eq!(writer.data_bytes, 400);
+        assert!(writer.finish().is_ok());
+        let _ = std::fs::remove_file(&path);
     }
 }

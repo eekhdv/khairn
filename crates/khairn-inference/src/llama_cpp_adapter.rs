@@ -1,7 +1,73 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use khairn_domain::{HardwareProfile, InferenceError, LlmEngine, LlmRequest, LlmResponse};
+
+/// Returns the default self-contained GGUF LLM filename for a hardware profile.
+pub fn default_gguf_filename(profile: HardwareProfile) -> &'static str {
+    match profile {
+        HardwareProfile::Lite => "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        HardwareProfile::Balanced => "qwen2.5-3b-instruct-q4_k_m.gguf",
+        HardwareProfile::Pro => "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+    }
+}
+
+/// Discovers a local `llama-cli` binary in common macOS/Linux locations or `PATH`.
+pub fn find_llama_binary() -> Option<PathBuf> {
+    for candidate in [
+        "/opt/homebrew/bin/llama-cli",
+        "/usr/local/bin/llama-cli",
+        "/usr/bin/llama-cli",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("llama-cli");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn is_regular_non_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        .unwrap_or(false)
+}
+
+/// Prefers the profile-matched `.gguf` file in `models_dir`, falling back to any non-embedding `.gguf`.
+pub fn find_gguf_model_for_profile(models_dir: &Path, profile: HardwareProfile) -> Option<PathBuf> {
+    let preferred = models_dir.join(default_gguf_filename(profile));
+    if is_regular_non_symlink(&preferred) {
+        return Some(preferred);
+    }
+    let entries = std::fs::read_dir(models_dir).ok()?;
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !is_regular_non_symlink(&path) {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".gguf") && !lower.contains("embed") && !lower.contains("whisper") {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
+}
 
 /// Builds explicit argv arguments for `llama-cli` without any shell interpolation.
 pub fn build_llama_args(
@@ -31,6 +97,7 @@ pub fn build_llama_args(
         gpu_layers.to_owned(),
         "-n".to_owned(),
         request.max_tokens.max(16).to_string(),
+        "-st".to_owned(),
         "--no-display-prompt".to_owned(),
         "-p".to_owned(),
         prompt,
@@ -52,7 +119,7 @@ pub fn parse_llama_cpp_stdout(raw: &str) -> Result<String, InferenceError> {
     Ok(trimmed.to_owned())
 }
 
-/// Local `llama.cpp` subprocess adapter for GGUF models on Vulkan/CUDA/ROCm/CPU.
+/// Local `llama.cpp` subprocess adapter for GGUF models on Metal/Vulkan/CUDA/ROCm/CPU.
 #[derive(Debug, Clone)]
 pub struct LlamaCppEngine {
     binary_path: PathBuf,
@@ -103,6 +170,7 @@ impl LlmEngine for LlamaCppEngine {
         let args = build_llama_args(&self.model_path, self.profile, request);
         let output = Command::new(&self.binary_path)
             .args(&args)
+            .stdin(Stdio::null())
             .output()
             .map_err(|err| InferenceError::Failed(format!("spawn llama.cpp: {err}")))?;
 
@@ -130,7 +198,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn given_profiles_when_building_llama_args_then_tunes_gpu_layers_and_uses_explicit_argv() {
+    fn given_profiles_when_building_llama_args_then_tunes_gpu_layers_and_uses_single_turn() {
         let req = LlmRequest {
             priority: InferencePriority::P2Notes,
             system_prompt: "System".to_owned(),
@@ -145,6 +213,39 @@ mod tests {
         assert!(pro.windows(2).any(|w| w == ["-ngl", "99"]));
         assert!(pro.windows(2).any(|w| w == ["-m", "/models/gemma.gguf"]));
         assert!(pro.windows(2).any(|w| w == ["-n", "192"]));
+        assert!(pro.iter().any(|a| a == "-st"));
+    }
+
+    #[test]
+    fn given_models_dir_when_selected_by_profile_then_prefers_matching_gguf_and_ignores_embeddings()
+    {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        assert!(std::fs::write(dir.path().join("embedding-model.gguf"), b"emb").is_ok());
+        assert!(std::fs::write(
+            dir.path().join("qwen2.5-1.5b-instruct-q4_k_m.gguf"),
+            b"1.5b"
+        )
+        .is_ok());
+        assert!(std::fs::write(dir.path().join("qwen2.5-3b-instruct-q4_k_m.gguf"), b"3b").is_ok());
+
+        let lite = find_gguf_model_for_profile(dir.path(), HardwareProfile::Lite);
+        assert_eq!(
+            lite.as_deref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
+            Some("qwen2.5-1.5b-instruct-q4_k_m.gguf")
+        );
+
+        let balanced = find_gguf_model_for_profile(dir.path(), HardwareProfile::Balanced);
+        assert_eq!(
+            balanced
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
+            Some("qwen2.5-3b-instruct-q4_k_m.gguf")
+        );
     }
 
     #[test]

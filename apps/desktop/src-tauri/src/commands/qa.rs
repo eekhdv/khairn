@@ -2,14 +2,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use khairn_domain::{InferencePriority, MeetingId, MeetingRepository, QaScope, SettingsRepository};
-use khairn_inference::{
-    default_ollama_model, resolve_embedding_engine, resolve_llm_engine, RuntimeStatus,
-};
+use khairn_inference::{resolve_embedding_engine, resolve_llm_engine_with_models_dir};
 use khairn_rag::{answer_question_grounded, QaRequest};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
+use crate::commands::models::build_runtime_status;
 use crate::events::{emit_models_status, emit_qa_complete, emit_qa_error, emit_qa_token};
 use crate::ipc_error::IpcError;
 
@@ -72,24 +71,7 @@ pub fn qa_ask(
 
     let settings = state.db.get_settings()?;
     let job = state.scheduler.enqueue(InferencePriority::P1Interactive);
-    let active_backend = if settings.loopback_endpoint.is_some() {
-        format!("ollama:{}", default_ollama_model(settings.active_profile))
-    } else {
-        "mock-local".to_owned()
-    };
-    let snap = state.scheduler.snapshot();
-    emit_models_status(
-        &app,
-        RuntimeStatus {
-            active_profile: settings.active_profile,
-            active_backend,
-            stt_ready: true,
-            llm_ready: true,
-            embedder_ready: true,
-            scheduler_depth: snap.total,
-            scheduler: snap,
-        },
-    );
+    emit_models_status(&app, build_runtime_status(&state, &settings));
 
     let segments = match meeting_id.as_ref() {
         Some(mid) => state.db.list_segments(mid).unwrap_or_default(),
@@ -105,7 +87,7 @@ pub fn qa_ask(
 
     let outcome = (|| -> Result<_, IpcError> {
         let embedder = resolve_embedding_engine(&settings)?;
-        let llm = resolve_llm_engine(&settings)?;
+        let llm = resolve_llm_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
         let answer = answer_question_grounded(
             &request,
             &segments,

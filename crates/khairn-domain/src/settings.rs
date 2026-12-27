@@ -52,6 +52,19 @@ impl ThemePreference {
     }
 }
 
+pub fn default_stt_language() -> String {
+    "auto".to_owned()
+}
+
+/// Normalizes user-selected speech-to-text language codes to `"auto"`, `"en"`, or `"ru"`.
+pub fn normalize_stt_language(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "en" | "english" => "en".to_owned(),
+        "ru" | "russian" => "ru".to_owned(),
+        _ => "auto".to_owned(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserSettings {
@@ -60,6 +73,8 @@ pub struct UserSettings {
     pub theme: ThemePreference,
     pub active_profile: HardwareProfile,
     pub loopback_endpoint: Option<String>,
+    #[serde(default = "default_stt_language")]
+    pub stt_language: String,
 }
 
 impl Default for UserSettings {
@@ -69,6 +84,7 @@ impl Default for UserSettings {
             theme: ThemePreference::System,
             active_profile: HardwareProfile::Balanced,
             loopback_endpoint: None,
+            stt_language: default_stt_language(),
         }
     }
 }

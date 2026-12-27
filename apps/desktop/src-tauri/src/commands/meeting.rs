@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +14,9 @@ use khairn_domain::{
 };
 use khairn_inference::resolve_embedding_engine;
 use khairn_rag::ContextCardGate;
-use khairn_stt::{discover_whisper_runtime, TranscriptStabilizer, VadGate, WhisperCppEngine};
+use khairn_stt::{
+    discover_whisper_runtime_for_profile, TranscriptStabilizer, VadGate, WhisperCppEngine,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
@@ -91,60 +94,116 @@ pub struct OpenedResponse {
     pub opened: bool,
 }
 
-const LIVE_MIN_FLUSH_SAMPLES: usize = 4_000;
-const LIVE_MAX_BUFFER_SAMPLES: usize = 40_000;
-const LIVE_SILENCE_HANGOVER_MS: i64 = 600;
+const PRE_ROLL_SAMPLES: usize = 4_800; // 300ms @ 16 kHz
+const LIVE_MIN_FLUSH_SAMPLES: usize = 4_000; // 250ms @ 16 kHz
+const LIVE_MAX_BUFFER_SAMPLES: usize = 144_000; // 9s @ 16 kHz
+const LIVE_OVERLAP_SAMPLES: usize = 4_000; // 250ms overlap on hard max split
+const LIVE_SILENCE_HANGOVER_MS: i64 = 550;
+const VAD_ONSET_RMS: f32 = 0.0055;
+const VAD_RELEASE_RMS: f32 = 0.0035;
 
-struct SpeakerPcmBuffer {
+/// Buffers conversational utterances per speaker with a 300ms pre-roll ring buffer,
+/// hysteresis VAD gating, trailing silence hangover, and 9s soft-window overlap so
+/// word boundaries are never clipped.
+struct SpeakerUtteranceBuffer {
     speaker: Speaker,
     sample_rate_hz: u32,
+    in_speech: bool,
     start_ms: i64,
     last_speech_ms: i64,
+    pre_roll: VecDeque<f32>,
     samples: Vec<f32>,
 }
 
-impl SpeakerPcmBuffer {
+impl SpeakerUtteranceBuffer {
     fn new(speaker: Speaker) -> Self {
         Self {
             speaker,
             sample_rate_hz: 16_000,
+            in_speech: false,
             start_ms: 0,
             last_speech_ms: 0,
+            pre_roll: VecDeque::with_capacity(PRE_ROLL_SAMPLES),
             samples: Vec::new(),
         }
     }
 
-    fn take_frame(&mut self) -> Option<AudioFrame> {
+    fn push_pre_roll(&mut self, incoming: &[f32]) {
+        for &s in incoming {
+            if self.pre_roll.len() >= PRE_ROLL_SAMPLES {
+                let _ = self.pre_roll.pop_front();
+            }
+            self.pre_roll.push_back(s);
+        }
+    }
+
+    fn take_frame(&mut self, keep_overlap: bool) -> Option<AudioFrame> {
         if self.samples.len() < LIVE_MIN_FLUSH_SAMPLES {
             self.samples.clear();
+            self.in_speech = false;
             return None;
         }
         let samples = std::mem::take(&mut self.samples);
+        let frame_start = self.start_ms;
+        if keep_overlap && samples.len() > LIVE_OVERLAP_SAMPLES {
+            let tail = &samples[samples.len() - LIVE_OVERLAP_SAMPLES..];
+            self.samples.extend_from_slice(tail);
+            let overlap_ms =
+                i64::try_from(LIVE_OVERLAP_SAMPLES as u64 * 1000 / u64::from(self.sample_rate_hz))
+                    .unwrap_or(250);
+            self.start_ms = self.last_speech_ms.saturating_sub(overlap_ms);
+            self.in_speech = true;
+        } else {
+            self.in_speech = false;
+            self.pre_roll.clear();
+        }
         Some(AudioFrame {
             speaker: self.speaker,
             sample_rate_hz: self.sample_rate_hz,
-            start_ms: self.start_ms,
+            start_ms: frame_start,
             samples,
         })
     }
 
-    fn ingest(&mut self, frame: &AudioFrame, is_speech: bool) -> Option<AudioFrame> {
-        if is_speech {
-            if self.samples.is_empty() {
-                self.start_ms = frame.start_ms;
-                self.sample_rate_hz = frame.sample_rate_hz;
-            }
-            self.last_speech_ms = frame.start_ms;
-            self.samples.extend_from_slice(&frame.samples);
-            if self.samples.len() >= LIVE_MAX_BUFFER_SAMPLES {
-                return self.take_frame();
+    fn ingest(&mut self, frame: &AudioFrame) -> Option<AudioFrame> {
+        let rms = VadGate::rms(&frame.samples);
+        let active_speech = if self.in_speech {
+            rms >= VAD_RELEASE_RMS
+        } else {
+            rms >= VAD_ONSET_RMS
+        };
+
+        if !self.in_speech {
+            if active_speech {
+                self.in_speech = true;
+                self.sample_rate_hz = frame.sample_rate_hz.max(1);
+                let pre_ms = i64::try_from(
+                    self.pre_roll.len() as u64 * 1000 / u64::from(self.sample_rate_hz),
+                )
+                .unwrap_or(0);
+                self.start_ms = frame.start_ms.saturating_sub(pre_ms);
+                self.last_speech_ms = frame.start_ms;
+                self.samples.extend(self.pre_roll.drain(..));
+                self.samples.extend_from_slice(&frame.samples);
+            } else {
+                self.push_pre_roll(&frame.samples);
             }
             return None;
         }
-        if !self.samples.is_empty()
+
+        // Currently in an active utterance: keep trailing hangover audio too.
+        self.samples.extend_from_slice(&frame.samples);
+        if active_speech {
+            self.last_speech_ms = frame.start_ms;
+        }
+
+        if self.samples.len() >= LIVE_MAX_BUFFER_SAMPLES {
+            return self.take_frame(true);
+        }
+        if !active_speech
             && frame.start_ms.saturating_sub(self.last_speech_ms) >= LIVE_SILENCE_HANGOVER_MS
         {
-            return self.take_frame();
+            return self.take_frame(false);
         }
         None
     }
@@ -158,11 +217,17 @@ fn parse_meeting_id(raw: &str) -> Result<MeetingId, IpcError> {
     })
 }
 
-/// Returns a real local STT engine when installed. Never falls back to mock
-/// demo transcripts during live microphone or system-audio capture.
-fn resolve_live_stt_engine(models_dir: &std::path::Path) -> Option<Box<dyn SttEngine>> {
-    let cfg = discover_whisper_runtime(models_dir)?;
-    let engine = WhisperCppEngine::new(cfg.binary_path, cfg.model_path).ok()?;
+/// Returns a real profile-matched local Whisper STT engine when installed.
+/// Never falls back to mock demo transcripts during live microphone or system-audio capture.
+fn resolve_live_stt_engine(
+    models_dir: &std::path::Path,
+    profile: khairn_domain::HardwareProfile,
+    language: &str,
+) -> Option<Box<dyn SttEngine>> {
+    let cfg = discover_whisper_runtime_for_profile(models_dir, profile)?;
+    let engine = WhisperCppEngine::new(cfg.binary_path, cfg.model_path)
+        .ok()?
+        .with_language(language);
     Some(Box::new(engine))
 }
 
@@ -271,20 +336,68 @@ pub fn meeting_start(
         let worker_models_dir = state.paths.models_dir.clone();
         let worker_settings = settings.clone();
 
+        // Decoupled threads: the audio drain thread never blocks on whisper-cli inference.
         let handle = thread::spawn(move || {
-            let live_stt = resolve_live_stt_engine(&worker_models_dir);
-            if live_stt.is_none() {
+            let live_stt = resolve_live_stt_engine(
+                &worker_models_dir,
+                worker_settings.active_profile,
+                &worker_settings.stt_language,
+            );
+            let (stt_tx, stt_handle) = if let Some(stt) = live_stt {
+                let (tx, rx) = mpsc::channel::<AudioFrame>();
+                let stt_app = worker_app.clone();
+                let stt_db = worker_db.clone();
+                let stt_mid = worker_meeting_id.clone();
+                let stt_settings = worker_settings.clone();
+
+                let jh = thread::spawn(move || {
+                    let mut self_buf = SpeakerUtteranceBuffer::new(Speaker::SelfUser);
+                    let mut remote_buf = SpeakerUtteranceBuffer::new(Speaker::RemoteParticipants);
+                    let mut gate = ContextCardGate::default();
+                    let embedder = resolve_embedding_engine(&stt_settings).ok();
+
+                    while let Ok(frame) = rx.recv() {
+                        let ready = match frame.speaker {
+                            Speaker::SelfUser => self_buf.ingest(&frame),
+                            Speaker::RemoteParticipants => remote_buf.ingest(&frame),
+                        };
+                        if let Some(buf_frame) = ready {
+                            commit_live_buffer(
+                                stt.as_ref(),
+                                &buf_frame,
+                                &stt_mid,
+                                &stt_db,
+                                &stt_app,
+                                &mut gate,
+                                embedder.as_deref(),
+                            );
+                        }
+                    }
+
+                    for buf_frame in [self_buf.take_frame(false), remote_buf.take_frame(false)]
+                        .into_iter()
+                        .flatten()
+                    {
+                        commit_live_buffer(
+                            stt.as_ref(),
+                            &buf_frame,
+                            &stt_mid,
+                            &stt_db,
+                            &stt_app,
+                            &mut gate,
+                            embedder.as_deref(),
+                        );
+                    }
+                });
+                (Some(tx), Some(jh))
+            } else {
                 tracing::info!(
                     "no local whisper model installed; recording audio without live transcription"
                 );
-            }
-            let vad = VadGate::default();
-            let mut self_buf = SpeakerPcmBuffer::new(Speaker::SelfUser);
-            let mut remote_buf = SpeakerPcmBuffer::new(Speaker::RemoteParticipants);
-            let mut gate = ContextCardGate::default();
-            let embedder = resolve_embedding_engine(&worker_settings).ok();
-            let mut last_level_emit = Instant::now();
+                (None, None)
+            };
 
+            let mut last_level_emit = Instant::now();
             while !worker_stop.load(Ordering::Acquire) {
                 let mut drained = false;
                 while let Ok(Some(frame)) = adapter.next_frame() {
@@ -294,56 +407,38 @@ pub fn meeting_start(
                             tracing::warn!("failed writing live audio frame to wav: {err}");
                         }
                     }
-                    if last_level_emit.elapsed() >= Duration::from_millis(100) {
+                    if last_level_emit.elapsed() >= Duration::from_millis(80) {
                         emit_audio_levels(&worker_app, worker_meeting_id.clone(), adapter.levels());
                         last_level_emit = Instant::now();
                     }
-                    if let Some(ref stt) = live_stt {
-                        let is_speech = vad.is_speech(&frame.samples);
-                        let ready_frame = match frame.speaker {
-                            Speaker::SelfUser => self_buf.ingest(&frame, is_speech),
-                            Speaker::RemoteParticipants => remote_buf.ingest(&frame, is_speech),
-                        };
-                        if let Some(buf_frame) = ready_frame {
-                            commit_live_buffer(
-                                stt.as_ref(),
-                                &buf_frame,
-                                &worker_meeting_id,
-                                &worker_db,
-                                &worker_app,
-                                &mut gate,
-                                embedder.as_deref(),
-                            );
-                        }
+                    if let Some(ref tx) = stt_tx {
+                        let _ = tx.send(frame);
                     }
                 }
                 if !drained {
-                    thread::sleep(Duration::from_millis(20));
+                    thread::sleep(Duration::from_millis(12));
                 }
             }
 
-            if let Some(ref stt) = live_stt {
-                for buf_frame in [self_buf.take_frame(), remote_buf.take_frame()]
-                    .into_iter()
-                    .flatten()
-                {
-                    commit_live_buffer(
-                        stt.as_ref(),
-                        &buf_frame,
-                        &worker_meeting_id,
-                        &worker_db,
-                        &worker_app,
-                        &mut gate,
-                        embedder.as_deref(),
-                    );
+            // Drain any final queued frames before closing the STT channel and WAV file.
+            while let Ok(Some(frame)) = adapter.next_frame() {
+                if let Some(ref mut wav) = writer {
+                    let _ = wav.write_frame(&frame);
+                }
+                if let Some(ref tx) = stt_tx {
+                    let _ = tx.send(frame);
                 }
             }
+            drop(adapter);
             if let Some(wav) = writer {
                 if let Err(err) = wav.finish() {
                     tracing::warn!("failed finalizing live wav recording: {err}");
                 }
             }
-            drop(adapter);
+            drop(stt_tx);
+            if let Some(jh) = stt_handle {
+                let _ = jh.join();
+            }
         });
 
         if let Ok(mut slot) = state.active_recording.lock() {
