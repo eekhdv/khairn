@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="167" height="22" role="img" aria-label="macOS: 14.2+ Apple Silicon">
+  <title>macOS: 14.2+ Apple Silicon</title>
+  <clipPath id="r">
+    <rect width="167" height="22" rx="4" fill="#fff"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="51" height="22" fill="#5B5852"/>
+    <rect x="51" width="116" height="22" fill="#7C8CE8"/>
+  </g>
+  <g text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Inter,Segoe UI,Helvetica,Arial,sans-serif" font-size="11" font-weight="600">
+    <text x="25.5" y="14.7" fill="#FAF9F7">macOS</text>
+    <text x="109.0" y="14.7" fill="#FFFFFF">14.2+ Apple Silicon</text>
+  </g>
+</svg>

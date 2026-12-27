@@ -4,10 +4,10 @@
   <p>A local meeting and knowledge companion for Linux and macOS.<br />Records dual-channel audio, transcribes speech, writes summaries, and searches your files on your own hardware.</p>
 
   <p>
-    <img src="https://img.shields.io/badge/macOS-14.2%2B%20Apple%20Silicon-7C8CE8?style=flat-square&labelColor=5B5852" alt="macOS 14.2+ Apple Silicon" />
-    <img src="https://img.shields.io/badge/Linux-PipeWire%20x86__64-78C7A8?style=flat-square&labelColor=5B5852" alt="Linux PipeWire x86_64" />
-    <img src="https://img.shields.io/badge/Inference-100%25%20local-4E6E63?style=flat-square&labelColor=5B5852" alt="100% local inference" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-C4B5FD?style=flat-square&labelColor=5B5852" alt="MIT License" /></a>
+    <img src="docs/assets/badges/macos.svg" alt="macOS 14.2+ Apple Silicon" />
+    <img src="docs/assets/badges/linux.svg" alt="Linux PipeWire x86_64" />
+    <img src="docs/assets/badges/local.svg" alt="100% local inference" />
+    <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT License" /></a>
   </p>
 
   <p>
@@ -67,7 +67,7 @@ Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF mo
 ## Roadmap
 
 <details>
-<summary><img src="https://img.shields.io/badge/Roadmap-3%20tracks-7C8CE8?style=flat-square&labelColor=5B5852" alt="Roadmap" /> Click to expand upcoming milestones</summary>
+<summary><img src="docs/assets/badges/roadmap.svg" alt="Roadmap" align="absmiddle" /> &nbsp;Upcoming milestones</summary>
 
 <br />
 
@@ -78,17 +78,17 @@ Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF mo
     <th align="left">Goal</th>
   </tr>
   <tr>
-    <td><img src="https://img.shields.io/badge/NEXT-78C7A8?style=flat-square&labelColor=4E6E63" alt="Next" /></td>
+    <td><img src="docs/assets/badges/next.svg" alt="Next" /></td>
     <td><strong>Native local embeddings</strong></td>
     <td>Add <code>llama-embedding</code> with <code>EmbeddingGemma</code> (<code>Q8_0</code>) so RAG Context Cards and Q&amp;A work natively without Ollama.</td>
   </tr>
   <tr>
-    <td><img src="https://img.shields.io/badge/SPEED-C4B5FD?style=flat-square&labelColor=5B5852" alt="Speed" /></td>
+    <td><img src="docs/assets/badges/speed.svg" alt="Speed" /></td>
     <td><strong>Parakeet TDT 0.6B v3 benchmark</strong></td>
     <td>Benchmark <code>Parakeet TDT 0.6B v3</code> (via <code>sherpa-onnx</code> or Core ML on Mac) as a fast EN/RU speech backend alongside Whisper.</td>
   </tr>
   <tr>
-    <td><img src="https://img.shields.io/badge/LATER-7C8CE8?style=flat-square&labelColor=5B5852" alt="Later" /></td>
+    <td><img src="docs/assets/badges/later.svg" alt="Later" /></td>
     <td><strong>Auto-detection and speakers</strong></td>
     <td>Prompt when a call starts, split multiple remote speakers, and add optional local calendar sync.</td>
   </tr>
@@ -121,7 +121,7 @@ pnpm tauri dev
 Build release packages locally:
 
 ```bash
-./scripts/build-macos-packages.sh 0.1.0   # macOS .dmg, .app.tar.gz, khairn-cli
+./scripts/build-macos-packages.sh 0.2.0   # macOS .dmg, .app.tar.gz, khairn-cli
 ./scripts/build-linux-packages.sh         # Linux .deb, .AppImage
 ```
 
