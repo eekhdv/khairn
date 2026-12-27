@@ -106,23 +106,16 @@ Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF mo
 Requires Rust stable (1.88+), Node.js 22+, and `pnpm`. macOS 14.2+ needs Xcode Command Line Tools (`swiftc`). Linux needs `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, and `pkg-config`.
 
 ```bash
-./scripts/check-boundaries.sh
-./scripts/verify-linux-packaging.sh
-./scripts/verify-macos-packaging.sh
-cargo test --workspace
-
-cd apps/desktop
-corepack enable
-pnpm install --frozen-lockfile
-pnpm typecheck && pnpm test && pnpm build
-pnpm tauri dev
+make dev         # Start Vite HMR + desktop app (builds macOS audio tap if needed)
+make test        # Run fast Rust and frontend tests
+make check       # Run boundary checks, packaging verification, clippy, tests, and UI build
 ```
 
 Build release packages locally:
 
 ```bash
-./scripts/build-macos-packages.sh 0.2.0   # macOS .dmg, .app.tar.gz, khairn-cli
-./scripts/build-linux-packages.sh         # Linux .deb, .AppImage
+make dmg         # macOS .dmg, .app.tar.gz, khairn-cli (or ./scripts/build-macos-packages.sh 0.2.0)
+make linux-pkg   # Linux .deb, .AppImage (or ./scripts/build-linux-packages.sh)
 ```
 
 CLI commands (`cargo run -p khairn-cli -- <command>`):
