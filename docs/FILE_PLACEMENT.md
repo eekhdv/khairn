@@ -26,7 +26,8 @@
 | Domain entity / value object | `crates/khairn-domain/src/` | `snake_case.rs` (e.g. `meeting.rs`, `transcript.rs`) | Re-export in `lib.rs` |
 | Port trait (hexagonal interface) | `crates/khairn-domain/src/ports/` | `<capability>_port.rs` (e.g. `audio_capture_port.rs`) | Re-export in `ports/mod.rs` and `lib.rs` |
 | Domain error enum | `crates/khairn-domain/src/` | `errors.rs` | One typed `thiserror` enum per capability |
-| Audio backend adapter | `crates/khairn-audio/src/` | `<backend>_adapter.rs` (e.g. `pipewire_adapter.rs`, `wav_replay_adapter.rs`) | Gate Linux deps with `#[cfg(target_os = "linux")]` |
+| Audio backend adapter | `crates/khairn-audio/src/` | `<backend>_adapter.rs` (e.g. `pipewire_adapter.rs`, `macos_adapter.rs`, `wav_replay_adapter.rs`) | Gate OS deps with `#[cfg(target_os = ...)]` |
+| macOS CoreAudio Tap sidecar | `crates/khairn-audio/macos/` | `khairn_audio_tap.swift` | Built via `scripts/build-macos-audio-tap.sh` |
 | STT engine adapter / VAD | `crates/khairn-stt/src/` | `<engine>_engine.rs` / `vad_gate.rs` | Implement `SttEngine` trait from `khairn-domain` |
 | LLM / embedding runtime adapter | `crates/khairn-inference/src/` | `<runtime>_adapter.rs` (e.g. `ollama_loopback_adapter.rs`, `llama_cpp_adapter.rs`, `litert_adapter.rs`) | Implement `LlmEngine` / `EmbeddingEngine` |
 | Inference scheduler / loopback guard | `crates/khairn-inference/src/` | `scheduler.rs`, `loopback_guard.rs` | Unit-test pre-emption & non-loopback rejection |
@@ -53,6 +54,7 @@
 | Cross-crate integration test | `tests/integration/` | `<flow>_test.rs` (e.g. `replay_to_notes_test.rs`) | Must run offline with fixtures |
 | Golden test fixture | `tests/fixtures/` | `<scenario>/<name>.{wav,md,pdf,json}` | Synthetic/public only — **never** personal recordings |
 | Linux packaging manifest | `packaging/linux/` | `dev.khairn.App.desktop`, `*.metainfo.xml`, `flatpak/` | Referenced by `scripts/` |
+| macOS packaging manifest | `packaging/macos/` | `Info.plist`, `Entitlements.plist` | Referenced by `scripts/` |
 | Dev / build / verify script | `scripts/` | `kebab-case.sh` or `kebab-case.py` | Document usage in `scripts/README.md` |
 | Architecture Decision Record | `docs/adr/` | `NNNN-kebab-title.md` | Add row to `docs/adr/README.md` |
 

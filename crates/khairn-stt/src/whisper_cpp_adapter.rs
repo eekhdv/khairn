@@ -1,8 +1,79 @@
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use khairn_domain::{AudioFrame, MeetingId, SegmentId, SttEngine, SttError, TranscriptSegment};
+
+/// Resolved local `whisper.cpp` binary and model paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WhisperRuntimeConfig {
+    pub binary_path: PathBuf,
+    pub model_path: PathBuf,
+}
+
+/// Scans `models_dir` for the first non-symlink Whisper/GGML model file sorted deterministically.
+pub fn find_whisper_model_in_dir(models_dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(models_dir).ok()?;
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        let is_model_ext = lower.ends_with(".bin") || lower.ends_with(".gguf");
+        if is_model_ext && (lower.contains("whisper") || lower.contains("ggml")) {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+fn find_whisper_binary() -> Option<PathBuf> {
+    for candidate in [
+        "/opt/homebrew/bin/whisper-cli",
+        "/usr/local/bin/whisper-cli",
+        "/usr/bin/whisper-cli",
+        "/opt/homebrew/bin/whisper-cpp",
+        "/usr/local/bin/whisper-cpp",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            for name in ["whisper-cli", "whisper-cpp"] {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Auto-discovers a local `whisper.cpp` CLI binary and model inside `models_dir`.
+pub fn discover_whisper_runtime(models_dir: &Path) -> Option<WhisperRuntimeConfig> {
+    let binary_path = find_whisper_binary()?;
+    let model_path = find_whisper_model_in_dir(models_dir)?;
+    Some(WhisperRuntimeConfig {
+        binary_path,
+        model_path,
+    })
+}
 
 /// Cleans raw `whisper.cpp` stdout and drops blank/silence placeholders.
 pub fn parse_whisper_stdout(raw: &str) -> Option<String> {
@@ -153,5 +224,23 @@ mod tests {
             PathBuf::from("/nonexistent/ggml-base.bin"),
         );
         assert!(matches!(res, Err(SttError::Unavailable(_))));
+    }
+
+    #[test]
+    fn given_models_dir_with_whisper_bin_when_scanned_then_finds_model_deterministically() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        assert!(std::fs::write(dir.path().join("README.md"), b"ignore").is_ok());
+        assert!(std::fs::write(dir.path().join("ggml-tiny.bin"), b"tiny").is_ok());
+        assert!(std::fs::write(dir.path().join("ggml-base.en.bin"), b"base").is_ok());
+        let found = find_whisper_model_in_dir(dir.path());
+        assert_eq!(
+            found
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str()),
+            Some("ggml-base.en.bin")
+        );
     }
 }

@@ -25,6 +25,7 @@ pub fn detect_gpu_acceleration(
     has_vulkan: bool,
 ) -> (Option<String>, &'static str) {
     let lower = gpu_hint.to_ascii_lowercase();
+    let is_apple_silicon = lower.contains("apple silicon") || lower.contains("metal");
     let vendor = if lower.contains("nvidia") || has_cuda {
         Some("NVIDIA".to_owned())
     } else if lower.contains("amd") || lower.contains("radeon") || has_rocm {
@@ -41,6 +42,8 @@ pub fn detect_gpu_acceleration(
         "cuda"
     } else if has_rocm {
         "rocm"
+    } else if is_apple_silicon {
+        "metal"
     } else if has_vulkan {
         "vulkan"
     } else {
@@ -56,10 +59,14 @@ pub fn recommend_hardware_profile(
     total_memory_mb: u64,
     acceleration: &str,
 ) -> HardwareProfile {
-    let has_gpu = matches!(acceleration, "cuda" | "rocm" | "vulkan");
-    if logical_cpus >= 12 || (total_memory_mb >= 24_576 && has_gpu) {
+    let has_gpu = matches!(acceleration, "cuda" | "rocm" | "vulkan" | "metal");
+    if (total_memory_mb >= 24_576 && has_gpu)
+        || (logical_cpus >= 12 && (total_memory_mb == 0 || total_memory_mb >= 16_384))
+    {
         HardwareProfile::Pro
-    } else if logical_cpus >= 6 && (total_memory_mb == 0 || total_memory_mb >= 12_288) {
+    } else if (acceleration == "metal" && total_memory_mb >= 16_384)
+        || (logical_cpus >= 6 && (total_memory_mb == 0 || total_memory_mb >= 12_288))
+    {
         HardwareProfile::Balanced
     } else {
         HardwareProfile::Lite
@@ -102,8 +109,10 @@ pub fn probe_hardware() -> HardwareProfileProbe {
     let has_cuda = Path::new("/dev/nvidia0").exists();
     let has_rocm = Path::new("/dev/kfd").exists();
     let has_vulkan = has_vulkan_icd();
-    let gpu_hint = if cfg!(target_os = "macos") {
-        "Apple Silicon"
+    let gpu_hint = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "Apple Silicon Metal"
+    } else if cfg!(target_os = "macos") {
+        "Apple"
     } else {
         ""
     };
@@ -144,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn given_gpu_flags_when_detected_then_prioritizes_cuda_rocm_vulkan_cpu() {
+    fn given_gpu_flags_when_detected_then_prioritizes_cuda_rocm_metal_vulkan_cpu() {
         assert_eq!(
             detect_gpu_acceleration("", true, false, true),
             (Some("NVIDIA".to_owned()), "cuda")
@@ -152,6 +161,10 @@ mod tests {
         assert_eq!(
             detect_gpu_acceleration("", false, true, true),
             (Some("AMD".to_owned()), "rocm")
+        );
+        assert_eq!(
+            detect_gpu_acceleration("Apple Silicon Metal", false, false, false),
+            (Some("Apple".to_owned()), "metal")
         );
         assert_eq!(
             detect_gpu_acceleration("Intel Arc", false, false, true),
@@ -168,6 +181,18 @@ mod tests {
         assert_eq!(
             recommend_hardware_profile(4, 8_192, "cpu"),
             HardwareProfile::Lite
+        );
+        assert_eq!(
+            recommend_hardware_profile(8, 8_192, "metal"),
+            HardwareProfile::Lite
+        );
+        assert_eq!(
+            recommend_hardware_profile(8, 16_384, "metal"),
+            HardwareProfile::Balanced
+        );
+        assert_eq!(
+            recommend_hardware_profile(10, 32_768, "metal"),
+            HardwareProfile::Pro
         );
         assert_eq!(
             recommend_hardware_profile(8, 16_384, "vulkan"),

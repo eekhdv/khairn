@@ -1,5 +1,6 @@
 # Build artifacts (Rust / Tauri / Node)
 target/
+dist/
 apps/desktop/src-tauri/target/
 apps/desktop/dist/
 node_modules/

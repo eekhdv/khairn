@@ -16,7 +16,7 @@
 
 ## 1. System Context & Zero-Cloud Trust Boundary
 
-Everything executes locally inside the user's Linux machine. External meeting apps (Zoom, Meet, Teams, etc.) are observed passively via PipeWire loopback audio with intentional **manual Start / Stop** in v1 (call auto-detection is on the post-v1 roadmap) — never via bots or network interception.
+Everything executes locally inside the user's Linux or macOS (14.2+) machine. External meeting apps (Zoom, Meet, Teams, etc.) are observed passively via PipeWire loopback audio (Linux) or CoreAudio Process Tap (`CATapDescription`, macOS 14.2+) with intentional **manual Start / Stop** — never via bots or network interception.
 
 ```mermaid
 flowchart TD

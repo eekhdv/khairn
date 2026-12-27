@@ -26,7 +26,22 @@ pub fn validate_secret_key(key: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Abstract secret storage backed by Linux Secret Service or an in-memory test double.
+/// Formats an interactive `/usr/bin/security -i` command line safely for stdin piping,
+/// keeping secret values out of process `argv`.
+pub fn format_security_add_command(key: &str, value: &str) -> Result<String, StorageError> {
+    validate_secret_key(key)?;
+    if value.contains('\n') || value.contains('\r') || value.contains('\0') {
+        return Err(StorageError::Io(
+            "secret value must not contain newlines or null bytes".to_owned(),
+        ));
+    }
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!(
+        "add-generic-password -U -s {SERVICE_NAME} -a {key} -w \"{escaped}\"\n"
+    ))
+}
+
+/// Abstract secret storage backed by OS keyring or an in-memory test double.
 pub trait SecretStore: Send + Sync {
     fn store_secret(&self, key: &str, value: &str) -> Result<(), StorageError>;
     fn load_secret(&self, key: &str) -> Result<Option<String>, StorageError>;
@@ -121,6 +136,91 @@ impl SecretStore for LinuxSecretServiceStore {
     }
 }
 
+/// macOS Keychain adapter invoking `/usr/bin/security -i` via stdin so secret values
+/// never appear in process arguments.
+#[derive(Debug, Default, Clone)]
+pub struct MacOsKeychainStore;
+
+impl MacOsKeychainStore {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn is_available() -> bool {
+        cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/security").is_file()
+    }
+}
+
+impl SecretStore for MacOsKeychainStore {
+    fn store_secret(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        let cmd_line = format_security_add_command(key, value)?;
+        let mut child = Command::new("/usr/bin/security")
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| StorageError::Io(format!("spawn security -i: {err}")))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(cmd_line.as_bytes())
+                .map_err(|err| StorageError::Io(format!("write security command: {err}")))?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .map_err(|err| StorageError::Io(format!("wait security -i: {err}")))?;
+        if !output.status.success() {
+            return Err(StorageError::Io(format!(
+                "security add-generic-password failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(())
+    }
+
+    fn load_secret(&self, key: &str) -> Result<Option<String>, StorageError> {
+        validate_secret_key(key)?;
+        let output = Command::new("/usr/bin/security")
+            .args(["find-generic-password", "-s", SERVICE_NAME, "-a", key, "-w"])
+            .output()
+            .map_err(|err| StorageError::Io(format!("spawn security lookup: {err}")))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let secret = String::from_utf8(output.stdout)
+            .map_err(|err| StorageError::Io(format!("decode keychain secret UTF-8: {err}")))?;
+        Ok(Some(secret.trim_end_matches(&['\n', '\r'][..]).to_owned()))
+    }
+
+    fn delete_secret(&self, key: &str) -> Result<(), StorageError> {
+        validate_secret_key(key)?;
+        let output = Command::new("/usr/bin/security")
+            .args(["delete-generic-password", "-s", SERVICE_NAME, "-a", key])
+            .output()
+            .map_err(|err| StorageError::Io(format!("spawn security delete: {err}")))?;
+        if !output.status.success() {
+            return Err(StorageError::Io(format!(
+                "security delete-generic-password failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Returns the platform-native secret store with safe in-memory fallback.
+pub fn default_secret_store() -> Box<dyn SecretStore> {
+    if cfg!(target_os = "macos") && MacOsKeychainStore::is_available() {
+        Box::new(MacOsKeychainStore::new())
+    } else if cfg!(target_os = "linux") && LinuxSecretServiceStore::is_available() {
+        Box::new(LinuxSecretServiceStore::new())
+    } else {
+        Box::new(InMemorySecretStore::new())
+    }
+}
+
 /// Redacting in-memory secret store for offline unit/integration tests and headless CI.
 #[derive(Clone, Default)]
 pub struct InMemorySecretStore {
@@ -187,6 +287,20 @@ mod tests {
             );
         }
         assert!(validate_secret_key("db_sqlcipher.key-1").is_ok());
+    }
+
+    #[test]
+    fn given_security_add_command_when_formatted_then_escapes_quotes_and_rejects_newlines() {
+        let ok = format_security_add_command("vault.key", "pa\"ss\\word");
+        assert_eq!(
+            ok,
+            Ok(
+                "add-generic-password -U -s dev.khairn.App -a vault.key -w \"pa\\\"ss\\\\word\"\n"
+                    .to_owned()
+            )
+        );
+        assert!(format_security_add_command("vault.key", "line1\nline2").is_err());
+        assert!(format_security_add_command("bad key", "secret").is_err());
     }
 
     #[test]

@@ -1721,6 +1721,7 @@ version = "0.1.0"
 dependencies = [
  "khairn-domain",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

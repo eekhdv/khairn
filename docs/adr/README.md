@@ -12,3 +12,4 @@ Durable, hard-to-reverse engineering decisions for **Khairn** (`khairn`). Every 
 | [0004](0004-sqlite-hybrid-rag-fts5-vec.md) | Use SQLite WAL with FTS5 + sqlite-vec hybrid search fused via RRF | accepted | 2026-12-26 |
 | [0005](0005-priority-scheduler-layered-notes.md) | Use 4-tier pre-emptive inference scheduler and non-destructive layered notes | accepted | 2026-12-26 |
 | [0006](0006-calm-minimalist-hig-design-system.md) | Adopt calm minimalist HIG + Foresight design system | accepted | 2026-12-26 |
+| [0007](0007-macos-native-support.md) | Support native macOS 14.2+ alongside Linux (CoreAudio Tap, Keychain, Metal) | accepted | 2026-12-27 |

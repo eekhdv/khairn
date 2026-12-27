@@ -10,7 +10,10 @@ pub mod settings_repo;
 
 pub use db::StorageDb;
 pub use paths::KhairnPaths;
-pub use secrets::{validate_secret_key, InMemorySecretStore, LinuxSecretServiceStore, SecretStore};
+pub use secrets::{
+    default_secret_store, format_security_add_command, validate_secret_key, InMemorySecretStore,
+    LinuxSecretServiceStore, MacOsKeychainStore, SecretStore,
+};
 
 #[cfg(test)]
 mod tests {

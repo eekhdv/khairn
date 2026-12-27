@@ -8,4 +8,7 @@ pub mod whisper_cpp_adapter;
 pub use mock_engine::MockSttEngine;
 pub use stabilizer::TranscriptStabilizer;
 pub use vad_gate::VadGate;
-pub use whisper_cpp_adapter::{parse_whisper_stdout, WhisperCppEngine};
+pub use whisper_cpp_adapter::{
+    discover_whisper_runtime, find_whisper_model_in_dir, parse_whisper_stdout, WhisperCppEngine,
+    WhisperRuntimeConfig,
+};

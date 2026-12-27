@@ -42,7 +42,7 @@ Violating any of these requires stopping and getting explicit user approval + a 
 | You are adding... | Put it in... | Naming |
 |---|---|---|
 | Domain entity, ID, error, or port trait | `crates/khairn-domain/src/` | `snake_case.rs` |
-| PipeWire, PulseAudio, echo-cancel, WAV replay | `crates/khairn-audio/src/` | `snake_case.rs` |
+| PipeWire, CoreAudio Tap, echo-cancel, WAV replay | `crates/khairn-audio/src/` (`macos/` Swift sidecar) | `snake_case.rs` |
 | VAD, `whisper.cpp`, streaming ASR | `crates/khairn-stt/src/` | `snake_case.rs` |
 | Scheduler, loopback Ollama, `llama.cpp`, LiteRT-LM | `crates/khairn-inference/src/` | `snake_case.rs` |
 | `inotify` watcher, doc parsers, chunker, RRF | `crates/khairn-rag/src/` | `snake_case.rs` |

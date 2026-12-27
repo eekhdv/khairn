@@ -2,8 +2,8 @@
 
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
-**Last Updated**: 2026-12-26
-**Current Phase**: **Phase 5 — Complete (v1.0 Feature-Complete)** (Post-v1 roadmap: active-call auto-detection, multi-speaker remote diarization, EDS/CalDAV sync)
+**Last Updated**: 2026-12-27
+**Current Phase**: **v1.0 + Native macOS 14.2+ Support** (Co-equal Linux and macOS targets with release binary workflows)
 
 ---
 
