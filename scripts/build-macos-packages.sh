@@ -31,8 +31,10 @@ pnpm build
 # 2. Build macOS CoreAudio Process Tap sidecar and release Rust binaries
 cd "$ROOT_DIR"
 "$ROOT_DIR/scripts/build-macos-audio-tap.sh" "$ROOT_DIR/target/khairn-audio-tap"
-cargo build --release --offline -p khairn-desktop -p khairn-cli || \
-  cargo build --release -p khairn-desktop -p khairn-cli
+cargo build --release --offline -p khairn-desktop --features custom-protocol || \
+  cargo build --release -p khairn-desktop --features custom-protocol
+cargo build --release --offline -p khairn-cli || \
+  cargo build --release -p khairn-cli
 
 # 3. Assemble Khairn.app bundle
 cp "$ROOT_DIR/packaging/macos/Info.plist" "$APP_DIR/Contents/Info.plist"
