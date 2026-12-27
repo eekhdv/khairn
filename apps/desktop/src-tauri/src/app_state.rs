@@ -22,6 +22,8 @@ pub struct AppState {
     pub llm: MockLlmEngine,
     pub qa_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub active_recording: Mutex<Option<ActiveRecordingSession>>,
+    pub model_install_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    pub model_install_lock: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -38,7 +40,19 @@ impl AppState {
             llm: MockLlmEngine::new(),
             qa_cancellations: Mutex::new(HashMap::new()),
             active_recording: Mutex::new(None),
+            model_install_cancel: Mutex::new(None),
+            model_install_lock: Arc::new(Mutex::new(())),
         })
+    }
+
+    pub fn cancel_active_model_install(&self) -> bool {
+        if let Ok(guard) = self.model_install_cancel.lock() {
+            if let Some(ref flag) = *guard {
+                flag.store(true, Ordering::Release);
+                return true;
+            }
+        }
+        false
     }
 
     pub fn stop_active_recording(&self, only_if_matching: Option<&MeetingId>) {

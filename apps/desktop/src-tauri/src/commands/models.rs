@@ -1,5 +1,10 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use khairn_domain::{
     HardwareProfile, HardwareProfileProbe, InstalledModel, SettingsRepository, UserSettings,
@@ -21,28 +26,42 @@ use crate::ipc_error::IpcError;
 
 const WHISPER_BASE_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
+const WHISPER_BASE_BYTES: u64 = 147_951_465;
+
 const WHISPER_SMALL_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
+const WHISPER_SMALL_BYTES: u64 = 487_601_967;
+
 const WHISPER_PRO_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+const WHISPER_PRO_BYTES: u64 = 574_041_195;
 
 const GGUF_LITE_URL: &str =
     "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf";
+const GGUF_LITE_BYTES: u64 = 1_117_320_736;
+
 const GGUF_BALANCED_URL: &str =
     "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf";
+const GGUF_BALANCED_BYTES: u64 = 2_104_932_768;
+
 const GGUF_PRO_URL: &str =
     "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf";
+const GGUF_PRO_BYTES: u64 = 4_683_074_240;
 
 const MIN_VALID_WHISPER_BYTES: u64 = 10_000_000;
 const MIN_VALID_GGUF_BYTES: u64 = 50_000_000;
+const CURL_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const CURL_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(750);
 
 struct ProfilePackSpec {
     profile: HardwareProfile,
     stt_filename: &'static str,
     stt_url: &'static str,
+    stt_bytes: u64,
     stt_size_mb: u64,
     llm_filename: &'static str,
     llm_url: &'static str,
+    llm_bytes: u64,
     llm_size_mb: u64,
 }
 
@@ -52,27 +71,33 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
             profile,
             stt_filename: default_whisper_filename(HardwareProfile::Lite),
             stt_url: WHISPER_BASE_URL,
+            stt_bytes: WHISPER_BASE_BYTES,
             stt_size_mb: 141,
             llm_filename: default_gguf_filename(HardwareProfile::Lite),
             llm_url: GGUF_LITE_URL,
+            llm_bytes: GGUF_LITE_BYTES,
             llm_size_mb: 1066,
         },
         HardwareProfile::Balanced => ProfilePackSpec {
             profile,
             stt_filename: default_whisper_filename(HardwareProfile::Balanced),
             stt_url: WHISPER_SMALL_URL,
+            stt_bytes: WHISPER_SMALL_BYTES,
             stt_size_mb: 465,
             llm_filename: default_gguf_filename(HardwareProfile::Balanced),
             llm_url: GGUF_BALANCED_URL,
+            llm_bytes: GGUF_BALANCED_BYTES,
             llm_size_mb: 2007,
         },
         HardwareProfile::Pro => ProfilePackSpec {
             profile,
             stt_filename: default_whisper_filename(HardwareProfile::Pro),
             stt_url: WHISPER_PRO_URL,
+            stt_bytes: WHISPER_PRO_BYTES,
             stt_size_mb: 547,
             llm_filename: default_gguf_filename(HardwareProfile::Pro),
             llm_url: GGUF_PRO_URL,
+            llm_bytes: GGUF_PRO_BYTES,
             llm_size_mb: 4466,
         },
     }
@@ -82,6 +107,47 @@ fn is_valid_local_file(path: &Path, min_bytes: u64) -> bool {
     std::fs::symlink_metadata(path)
         .map(|meta| !meta.file_type().is_symlink() && meta.is_file() && meta.len() >= min_bytes)
         .unwrap_or(false)
+}
+
+fn verify_gguf_magic(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    file.read_exact(&mut magic).is_ok() && &magic == b"GGUF"
+}
+
+fn part_file_bytes(models_dir: &Path, filename: &str, expected_bytes: u64) -> u64 {
+    let part_path = models_dir.join(format!(".{filename}.part"));
+    std::fs::metadata(part_path)
+        .map(|m| m.len().min(expected_bytes))
+        .unwrap_or(0)
+}
+
+fn simple_progress(
+    target: &str,
+    stage: &str,
+    message: String,
+    error: Option<String>,
+) -> ModelInstallProgressPayload {
+    ModelInstallProgressPayload {
+        target: target.to_owned(),
+        stage: stage.to_owned(),
+        message,
+        error,
+        downloaded_bytes: None,
+        total_bytes: None,
+        percent: None,
+        speed_mbps: None,
+    }
+}
+
+fn cancelled_error() -> IpcError {
+    IpcError {
+        code: "CANCELLED".to_owned(),
+        message: "Download paused. Click Install anytime to resume.".to_owned(),
+        retryable: true,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +183,12 @@ pub struct ModelInstallResponse {
     pub target: String,
     pub message: String,
     pub installed_path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelInstallResponse {
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -236,12 +308,12 @@ fn ensure_brew_formula(
         };
         emit_models_install_progress(
             app,
-            ModelInstallProgressPayload {
-                target: target_key.to_owned(),
-                stage: "installingBinary".to_owned(),
-                message: format!("Installing {display_name} via Homebrew..."),
-                error: None,
-            },
+            simple_progress(
+                target_key,
+                "installingBinary",
+                format!("Installing {display_name} via Homebrew..."),
+                None,
+            ),
         );
         let output = Command::new(&brew)
             .args(["install", formula])
@@ -308,6 +380,139 @@ fn ensure_llama_binary(app: &AppHandle, target_key: &str) -> Result<(), IpcError
     )
 }
 
+fn emit_download_progress(
+    app: &AppHandle,
+    target_key: &str,
+    label: &str,
+    downloaded: u64,
+    total_bytes: u64,
+    speed_mbps: Option<f32>,
+) {
+    let percent = downloaded
+        .saturating_mul(100)
+        .checked_div(total_bytes)
+        .map(|pct| u8::try_from(pct.min(99)).unwrap_or(99));
+    emit_models_install_progress(
+        app,
+        ModelInstallProgressPayload {
+            target: target_key.to_owned(),
+            stage: "downloading".to_owned(),
+            message: format!("Downloading {label}..."),
+            error: None,
+            downloaded_bytes: Some(downloaded),
+            total_bytes: (total_bytes > 0).then_some(total_bytes),
+            percent,
+            speed_mbps,
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_curl_with_progress(
+    app: &AppHandle,
+    curl: &Path,
+    target_key: &str,
+    label: &str,
+    url: &str,
+    part_path: &Path,
+    expected_bytes: u64,
+    cancel_flag: &AtomicBool,
+    use_resume: bool,
+) -> Result<(Option<i32>, String), IpcError> {
+    let mut cmd = Command::new(curl);
+    cmd.arg("-fL");
+    if use_resume {
+        cmd.args(["-C", "-"]);
+    }
+    cmd.args([
+        "--silent",
+        "--show-error",
+        "--connect-timeout",
+        "15",
+        "--speed-time",
+        "30",
+        "--speed-limit",
+        "1024",
+        "-o",
+    ])
+    .arg(part_path)
+    .arg(url)
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Failed to start download: {err}"),
+        retryable: true,
+    })?;
+
+    let initial_bytes = std::fs::metadata(part_path).map(|m| m.len()).unwrap_or(0);
+    let mut last_reported_bytes = initial_bytes;
+    let mut last_emit = Instant::now();
+    let mut speed_window_start = Instant::now();
+    let mut speed_window_bytes = initial_bytes;
+    let mut current_speed_mbps: Option<f32> = None;
+
+    emit_download_progress(app, target_key, label, initial_bytes, expected_bytes, None);
+
+    loop {
+        if cancel_flag.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(cancelled_error());
+        }
+
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stderr_text = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr.read_to_string(&mut stderr_text);
+                }
+                return Ok((status.code(), stderr_text.trim().to_owned()));
+            }
+            Ok(None) => {
+                let downloaded = std::fs::metadata(part_path).map(|m| m.len()).unwrap_or(0);
+                let window_elapsed = speed_window_start.elapsed().as_secs_f32();
+                if window_elapsed >= 1.0 {
+                    let delta = downloaded.saturating_sub(speed_window_bytes) as f32;
+                    let instant_mbps = (delta / window_elapsed) / (1024.0 * 1024.0);
+                    current_speed_mbps = Some(match current_speed_mbps {
+                        Some(prev) => prev * 0.5 + instant_mbps * 0.5,
+                        None => instant_mbps,
+                    });
+                    speed_window_start = Instant::now();
+                    speed_window_bytes = downloaded;
+                }
+                if downloaded != last_reported_bytes
+                    || last_emit.elapsed() >= CURL_HEARTBEAT_INTERVAL
+                {
+                    emit_download_progress(
+                        app,
+                        target_key,
+                        label,
+                        downloaded,
+                        expected_bytes,
+                        current_speed_mbps,
+                    );
+                    last_reported_bytes = downloaded;
+                    last_emit = Instant::now();
+                }
+                thread::sleep(CURL_POLL_INTERVAL);
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(IpcError {
+                    code: "STORAGE_IO_ERROR".to_owned(),
+                    message: format!("Failed monitoring download: {err}"),
+                    retryable: true,
+                });
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn download_model_file(
     app: &AppHandle,
     target_key: &str,
@@ -315,8 +520,14 @@ fn download_model_file(
     filename: &str,
     label: &str,
     url: &str,
+    expected_bytes: u64,
     min_bytes: u64,
+    cancel_flag: &AtomicBool,
 ) -> Result<PathBuf, IpcError> {
+    if cancel_flag.load(Ordering::Acquire) {
+        return Err(cancelled_error());
+    }
+
     std::fs::create_dir_all(models_dir).map_err(|err| IpcError {
         code: "STORAGE_IO_ERROR".to_owned(),
         message: format!("Unable to create models folder: {err}"),
@@ -328,15 +539,12 @@ fn download_model_file(
     }
 
     let part_path = models_dir.join(format!(".{filename}.part"));
-    emit_models_install_progress(
-        app,
-        ModelInstallProgressPayload {
-            target: target_key.to_owned(),
-            stage: "downloading".to_owned(),
-            message: format!("Downloading {label}..."),
-            error: None,
-        },
-    );
+    if expected_bytes > 0 {
+        let existing_len = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        if existing_len > expected_bytes {
+            let _ = std::fs::remove_file(&part_path);
+        }
+    }
 
     let curl =
         find_binary(&["/usr/bin/curl", "/opt/homebrew/bin/curl"], &["curl"]).ok_or_else(|| {
@@ -347,26 +555,45 @@ fn download_model_file(
             }
         })?;
 
-    let output = Command::new(&curl)
-        .args(["-fL", "--silent", "--show-error", "-o"])
-        .arg(&part_path)
-        .arg(url)
-        .output()
-        .map_err(|err| {
-            let _ = std::fs::remove_file(&part_path);
-            IpcError {
-                code: "STORAGE_IO_ERROR".to_owned(),
-                message: format!("Failed to start download: {err}"),
-                retryable: true,
-            }
-        })?;
+    let (mut exit_code, mut stderr_text) = run_curl_with_progress(
+        app,
+        &curl,
+        target_key,
+        label,
+        url,
+        &part_path,
+        expected_bytes,
+        cancel_flag,
+        true,
+    )?;
 
-    if !output.status.success() {
+    // curl exit code 33 = HTTP range request unsupported / stale partial file; restart cleanly.
+    if exit_code == Some(33) {
         let _ = std::fs::remove_file(&part_path);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let retry = run_curl_with_progress(
+            app,
+            &curl,
+            target_key,
+            label,
+            url,
+            &part_path,
+            expected_bytes,
+            cancel_flag,
+            false,
+        )?;
+        exit_code = retry.0;
+        stderr_text = retry.1;
+    }
+
+    if exit_code != Some(0) {
+        let detail = if stderr_text.is_empty() {
+            format!("curl exited with code {:?}", exit_code)
+        } else {
+            stderr_text
+        };
         return Err(IpcError {
             code: "MODEL_NOT_INSTALLED".to_owned(),
-            message: format!("Download failed: {}", stderr.trim()),
+            message: format!("Download failed: {detail}"),
             retryable: true,
         });
     }
@@ -387,6 +614,15 @@ fn download_model_file(
             retryable: true,
         });
     }
+    if filename.to_ascii_lowercase().ends_with(".gguf") && !verify_gguf_magic(&part_path) {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(IpcError {
+            code: "MODEL_NOT_INSTALLED".to_owned(),
+            message: "Downloaded GGUF model failed integrity check. Click Install to retry."
+                .to_owned(),
+            retryable: true,
+        });
+    }
 
     std::fs::rename(&part_path, &final_path).map_err(|err| {
         let _ = std::fs::remove_file(&part_path);
@@ -396,6 +632,20 @@ fn download_model_file(
             retryable: false,
         }
     })?;
+
+    emit_models_install_progress(
+        app,
+        ModelInstallProgressPayload {
+            target: target_key.to_owned(),
+            stage: "downloading".to_owned(),
+            message: format!("Finished {label}."),
+            error: None,
+            downloaded_bytes: Some(meta.len()),
+            total_bytes: Some(expected_bytes.max(meta.len())),
+            percent: Some(100),
+            speed_mbps: None,
+        },
+    );
 
     Ok(final_path)
 }
@@ -424,12 +674,12 @@ fn pull_ollama_models(
     for model in [llm_model, "embeddinggemma"] {
         emit_models_install_progress(
             app,
-            ModelInstallProgressPayload {
-                target: target_key.to_owned(),
-                stage: "pulling".to_owned(),
-                message: format!("Pulling {model} via Ollama..."),
-                error: None,
-            },
+            simple_progress(
+                target_key,
+                "pulling",
+                format!("Pulling {model} via Ollama..."),
+                None,
+            ),
         );
         let output = Command::new(&ollama)
             .args(["pull", model])
@@ -504,6 +754,68 @@ fn pick_model_file() -> Result<Option<PathBuf>, IpcError> {
     }
 }
 
+fn begin_install_cancel_flag(state: &AppState) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.model_install_cancel.lock() {
+        if let Some(ref prev) = *guard {
+            prev.store(true, Ordering::Release);
+        }
+        *guard = Some(Arc::clone(&flag));
+    }
+    flag
+}
+
+fn clear_install_cancel_flag(state: &AppState, current: &Arc<AtomicBool>) {
+    if let Ok(mut guard) = state.model_install_cancel.lock() {
+        if let Some(ref active) = *guard {
+            if Arc::ptr_eq(active, current) {
+                *guard = None;
+            }
+        }
+    }
+}
+
+fn emit_install_outcome(
+    app: &AppHandle,
+    target_key: &str,
+    result: &Result<ModelInstallResponse, IpcError>,
+) {
+    match result {
+        Ok(resp) => {
+            emit_models_install_progress(
+                app,
+                ModelInstallProgressPayload {
+                    target: target_key.to_owned(),
+                    stage: "done".to_owned(),
+                    message: resp.message.clone(),
+                    error: None,
+                    downloaded_bytes: None,
+                    total_bytes: None,
+                    percent: Some(100),
+                    speed_mbps: None,
+                },
+            );
+        }
+        Err(err) if err.code == "CANCELLED" => {
+            emit_models_install_progress(
+                app,
+                simple_progress(target_key, "cancelled", err.message.clone(), None),
+            );
+        }
+        Err(err) => {
+            emit_models_install_progress(
+                app,
+                simple_progress(
+                    target_key,
+                    "error",
+                    err.message.clone(),
+                    Some(err.message.clone()),
+                ),
+            );
+        }
+    }
+}
+
 #[tauri::command]
 pub fn models_get_hardware_probe() -> HardwareProfileProbe {
     probe_hardware()
@@ -543,15 +855,25 @@ pub fn models_get_packs(state: State<'_, AppState>) -> Vec<ProfilePackStatus> {
         let llm_installed = has_llama_bin
             && is_valid_local_file(&models_dir.join(spec.llm_filename), MIN_VALID_GGUF_BYTES);
         let total_size_mb = spec.stt_size_mb + spec.llm_size_mb;
-        let missing_size_mb = (if stt_installed { 0 } else { spec.stt_size_mb })
-            + (if llm_installed { 0 } else { spec.llm_size_mb });
+        let stt_missing_mb = if stt_installed {
+            0
+        } else {
+            let partial = part_file_bytes(models_dir, spec.stt_filename, spec.stt_bytes);
+            spec.stt_size_mb.saturating_sub(partial / (1024 * 1024))
+        };
+        let llm_missing_mb = if llm_installed {
+            0
+        } else {
+            let partial = part_file_bytes(models_dir, spec.llm_filename, spec.llm_bytes);
+            spec.llm_size_mb.saturating_sub(partial / (1024 * 1024))
+        };
         ProfilePackStatus {
             profile: spec.profile,
             stt_installed,
             llm_installed,
             fully_installed: stt_installed && llm_installed,
             total_size_mb,
-            missing_size_mb,
+            missing_size_mb: stt_missing_mb + llm_missing_mb,
         }
     })
     .collect()
@@ -690,6 +1012,13 @@ pub fn models_import_local_file(
 }
 
 #[tauri::command]
+pub fn models_cancel_install(state: State<'_, AppState>) -> CancelInstallResponse {
+    CancelInstallResponse {
+        cancelled: state.cancel_active_model_install(),
+    }
+}
+
+#[tauri::command]
 pub async fn models_install_profile(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -698,6 +1027,8 @@ pub async fn models_install_profile(
     let models_dir = state.paths.models_dir.clone();
     let db = state.db.clone();
     let scheduler = state.scheduler.clone();
+    let install_lock = Arc::clone(&state.model_install_lock);
+    let cancel_flag = begin_install_cancel_flag(&state);
     let profile = input.profile;
     let target_key = format!("profile:{}", profile.as_str());
 
@@ -707,8 +1038,13 @@ pub async fn models_install_profile(
 
     let worker_app = app.clone();
     let worker_target = target_key.clone();
+    let worker_cancel = Arc::clone(&cancel_flag);
     let join_res: Result<ModelInstallResponse, IpcError> =
         tauri::async_runtime::spawn_blocking(move || {
+            let _guard = install_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if worker_cancel.load(Ordering::Acquire) {
+                return Err(cancelled_error());
+            }
             let spec = pack_spec(profile);
 
             ensure_whisper_binary(&worker_app, &worker_target)?;
@@ -719,8 +1055,14 @@ pub async fn models_install_profile(
                 spec.stt_filename,
                 "speech model",
                 spec.stt_url,
+                spec.stt_bytes,
                 MIN_VALID_WHISPER_BYTES,
+                &worker_cancel,
             )?;
+
+            if worker_cancel.load(Ordering::Acquire) {
+                return Err(cancelled_error());
+            }
 
             ensure_llama_binary(&worker_app, &worker_target)?;
             download_model_file(
@@ -730,7 +1072,9 @@ pub async fn models_install_profile(
                 spec.llm_filename,
                 "notes & Q&A model",
                 spec.llm_url,
+                spec.llm_bytes,
                 MIN_VALID_GGUF_BYTES,
+                &worker_cancel,
             )?;
 
             let latest_settings = db.get_settings()?;
@@ -752,32 +1096,9 @@ pub async fn models_install_profile(
             retryable: true,
         })?;
 
-    match join_res {
-        Ok(resp) => {
-            emit_models_install_progress(
-                &app,
-                ModelInstallProgressPayload {
-                    target: target_key,
-                    stage: "done".to_owned(),
-                    message: resp.message.clone(),
-                    error: None,
-                },
-            );
-            Ok(resp)
-        }
-        Err(err) => {
-            emit_models_install_progress(
-                &app,
-                ModelInstallProgressPayload {
-                    target: target_key,
-                    stage: "error".to_owned(),
-                    message: err.message.clone(),
-                    error: Some(err.message.clone()),
-                },
-            );
-            Err(err)
-        }
-    }
+    clear_install_cancel_flag(&state, &cancel_flag);
+    emit_install_outcome(&app, &target_key, &join_res);
+    join_res
 }
 
 #[tauri::command]
@@ -789,6 +1110,8 @@ pub async fn models_install_local(
     let models_dir = state.paths.models_dir.clone();
     let db = state.db.clone();
     let scheduler = state.scheduler.clone();
+    let install_lock = Arc::clone(&state.model_install_lock);
+    let cancel_flag = begin_install_cancel_flag(&state);
     let settings = db.get_settings()?;
     let target = input.target;
     let target_key = match target {
@@ -798,69 +1121,80 @@ pub async fn models_install_local(
     };
 
     let worker_app = app.clone();
+    let worker_cancel = Arc::clone(&cancel_flag);
     let join_res: Result<ModelInstallResponse, IpcError> =
-        tauri::async_runtime::spawn_blocking(move || match target {
-            ModelInstallTarget::WhisperBase => {
-                ensure_whisper_binary(&worker_app, target_key)?;
-                let path = download_model_file(
-                    &worker_app,
-                    target_key,
-                    &models_dir,
-                    "ggml-base.bin",
-                    "Whisper Base",
-                    WHISPER_BASE_URL,
-                    MIN_VALID_WHISPER_BYTES,
-                )?;
-                let latest_settings = db.get_settings()?;
-                emit_models_status(
-                    &worker_app,
-                    build_status_from_parts(&models_dir, &scheduler, &latest_settings),
-                );
-                Ok(ModelInstallResponse {
-                    installed: true,
-                    target: target_key.to_owned(),
-                    message: "Whisper Base is ready for local transcription.".to_owned(),
-                    installed_path: Some(path.to_string_lossy().into_owned()),
-                })
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = install_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if worker_cancel.load(Ordering::Acquire) {
+                return Err(cancelled_error());
             }
-            ModelInstallTarget::WhisperSmall => {
-                ensure_whisper_binary(&worker_app, target_key)?;
-                let path = download_model_file(
-                    &worker_app,
-                    target_key,
-                    &models_dir,
-                    "ggml-small.bin",
-                    "Whisper Small",
-                    WHISPER_SMALL_URL,
-                    MIN_VALID_WHISPER_BYTES,
-                )?;
-                let latest_settings = db.get_settings()?;
-                emit_models_status(
-                    &worker_app,
-                    build_status_from_parts(&models_dir, &scheduler, &latest_settings),
-                );
-                Ok(ModelInstallResponse {
-                    installed: true,
-                    target: target_key.to_owned(),
-                    message: "Whisper Small is ready for local transcription.".to_owned(),
-                    installed_path: Some(path.to_string_lossy().into_owned()),
-                })
-            }
-            ModelInstallTarget::OllamaRecommended => {
-                let msg = pull_ollama_models(&worker_app, target_key, settings.active_profile)?;
-                let mut next = db.get_settings()?;
-                next.loopback_endpoint = Some("http://127.0.0.1:11434".to_owned());
-                let updated = db.update_settings(&next)?;
-                emit_models_status(
-                    &worker_app,
-                    build_status_from_parts(&models_dir, &scheduler, &updated),
-                );
-                Ok(ModelInstallResponse {
-                    installed: true,
-                    target: target_key.to_owned(),
-                    message: msg,
-                    installed_path: None,
-                })
+            match target {
+                ModelInstallTarget::WhisperBase => {
+                    ensure_whisper_binary(&worker_app, target_key)?;
+                    let path = download_model_file(
+                        &worker_app,
+                        target_key,
+                        &models_dir,
+                        "ggml-base.bin",
+                        "Whisper Base",
+                        WHISPER_BASE_URL,
+                        WHISPER_BASE_BYTES,
+                        MIN_VALID_WHISPER_BYTES,
+                        &worker_cancel,
+                    )?;
+                    let latest_settings = db.get_settings()?;
+                    emit_models_status(
+                        &worker_app,
+                        build_status_from_parts(&models_dir, &scheduler, &latest_settings),
+                    );
+                    Ok(ModelInstallResponse {
+                        installed: true,
+                        target: target_key.to_owned(),
+                        message: "Whisper Base is ready for local transcription.".to_owned(),
+                        installed_path: Some(path.to_string_lossy().into_owned()),
+                    })
+                }
+                ModelInstallTarget::WhisperSmall => {
+                    ensure_whisper_binary(&worker_app, target_key)?;
+                    let path = download_model_file(
+                        &worker_app,
+                        target_key,
+                        &models_dir,
+                        "ggml-small.bin",
+                        "Whisper Small",
+                        WHISPER_SMALL_URL,
+                        WHISPER_SMALL_BYTES,
+                        MIN_VALID_WHISPER_BYTES,
+                        &worker_cancel,
+                    )?;
+                    let latest_settings = db.get_settings()?;
+                    emit_models_status(
+                        &worker_app,
+                        build_status_from_parts(&models_dir, &scheduler, &latest_settings),
+                    );
+                    Ok(ModelInstallResponse {
+                        installed: true,
+                        target: target_key.to_owned(),
+                        message: "Whisper Small is ready for local transcription.".to_owned(),
+                        installed_path: Some(path.to_string_lossy().into_owned()),
+                    })
+                }
+                ModelInstallTarget::OllamaRecommended => {
+                    let msg = pull_ollama_models(&worker_app, target_key, settings.active_profile)?;
+                    let mut next = db.get_settings()?;
+                    next.loopback_endpoint = Some("http://127.0.0.1:11434".to_owned());
+                    let updated = db.update_settings(&next)?;
+                    emit_models_status(
+                        &worker_app,
+                        build_status_from_parts(&models_dir, &scheduler, &updated),
+                    );
+                    Ok(ModelInstallResponse {
+                        installed: true,
+                        target: target_key.to_owned(),
+                        message: msg,
+                        installed_path: None,
+                    })
+                }
             }
         })
         .await
@@ -870,30 +1204,7 @@ pub async fn models_install_local(
             retryable: true,
         })?;
 
-    match join_res {
-        Ok(resp) => {
-            emit_models_install_progress(
-                &app,
-                ModelInstallProgressPayload {
-                    target: target_key.to_owned(),
-                    stage: "done".to_owned(),
-                    message: resp.message.clone(),
-                    error: None,
-                },
-            );
-            Ok(resp)
-        }
-        Err(err) => {
-            emit_models_install_progress(
-                &app,
-                ModelInstallProgressPayload {
-                    target: target_key.to_owned(),
-                    stage: "error".to_owned(),
-                    message: err.message.clone(),
-                    error: Some(err.message.clone()),
-                },
-            );
-            Err(err)
-        }
-    }
+    clear_install_cancel_flag(&state, &cancel_flag);
+    emit_install_outcome(&app, target_key, &join_res);
+    join_res
 }

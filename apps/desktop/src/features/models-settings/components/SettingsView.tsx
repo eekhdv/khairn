@@ -28,6 +28,7 @@ interface SettingsViewProps {
   }) => void;
   onSelectProfile?: (profile: HardwareProfile) => void;
   onInstallProfile?: (profile: HardwareProfile) => void;
+  onCancelInstall?: () => void;
   onSaveEndpoint: (url: string | null) => void;
   onImportModel?: () => void;
   onOpenModelsFolder?: () => void;
@@ -45,6 +46,13 @@ function formatSizeMb(mb: number): string {
   return `${Math.max(1, mb)} MB`;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
+
 export function SettingsView({
   settings,
   probe,
@@ -56,6 +64,7 @@ export function SettingsView({
   onUpdateSettings,
   onSelectProfile,
   onInstallProfile,
+  onCancelInstall,
   onSaveEndpoint,
   onImportModel,
   onOpenModelsFolder,
@@ -113,6 +122,32 @@ export function SettingsView({
     return `~${formatSizeMb(activePack.missingSizeMb)} download · speech and notes models`;
   })();
 
+  const hasBarProgress =
+    installProgress !== null &&
+    typeof installProgress.percent === "number" &&
+    installProgress.stage === "downloading";
+
+  const progressDetails = (() => {
+    if (!installProgress) return null;
+    if (installProgress.error) return installProgress.error;
+    const parts = [installProgress.message];
+    if (
+      typeof installProgress.downloadedBytes === "number" &&
+      typeof installProgress.totalBytes === "number" &&
+      installProgress.totalBytes > 0
+    ) {
+      const pct =
+        typeof installProgress.percent === "number" ? ` (${installProgress.percent}%)` : "";
+      parts.push(
+        `${formatBytes(installProgress.downloadedBytes)} / ${formatBytes(installProgress.totalBytes)}${pct}`,
+      );
+    }
+    if (typeof installProgress.speedMbps === "number" && installProgress.speedMbps > 0.01) {
+      parts.push(`${installProgress.speedMbps.toFixed(1)} MB/s`);
+    }
+    return parts.join(" · ");
+  })();
+
   const content = (
     <div
       className={onClose ? "khairn-settings-modal" : "khairn-sanctuary-inner"}
@@ -135,7 +170,10 @@ export function SettingsView({
         )}
       </div>
 
-      <div className={onClose ? "khairn-settings-body" : undefined} style={!onClose ? { display: "grid", gap: "var(--space-5)", marginTop: "var(--space-5)" } : undefined}>
+      <div
+        className={onClose ? "khairn-settings-body" : undefined}
+        style={!onClose ? { display: "grid", gap: "var(--space-5)", marginTop: "var(--space-5)" } : undefined}
+      >
         <div id="local-models-section" style={{ display: "grid", gap: "var(--space-3)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div style={{ fontWeight: 500 }}>Local AI mode</div>
@@ -159,6 +197,7 @@ export function SettingsView({
                   type="button"
                   className="khairn-mode-card"
                   aria-pressed={isSelected}
+                  disabled={isInstallingModel}
                   onClick={() => onSelectProfile?.(mode.id)}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -190,7 +229,7 @@ export function SettingsView({
               <span>Ready · Installed on this device</span>
             </div>
           ) : (
-            onInstallProfile && (
+            (onInstallProfile || (isInstallingModel && onCancelInstall)) && (
               <div
                 style={{
                   display: "flex",
@@ -204,27 +243,54 @@ export function SettingsView({
                 }}
               >
                 <span style={{ fontSize: 13, color: "var(--ink-secondary)" }}>{statusCaption}</span>
-                <Button
-                  variant="primary"
-                  disabled={isInstallingModel}
-                  onClick={() => onInstallProfile(settings.activeProfile)}
-                  style={{ flexShrink: 0 }}
-                >
-                  {isInstallingModel ? "Installing..." : "Install"}
-                </Button>
+                {isInstallingModel && onCancelInstall ? (
+                  <Button
+                    variant="default"
+                    onClick={onCancelInstall}
+                    style={{ flexShrink: 0 }}
+                  >
+                    Cancel
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    disabled={isInstallingModel}
+                    onClick={() => onInstallProfile?.(settings.activeProfile)}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {isInstallingModel ? "Installing..." : "Install"}
+                  </Button>
+                )}
               </div>
             )
           )}
 
-          {installProgress && (
+          {hasBarProgress && (
             <div
-              role={installProgress.error ? "alert" : "status"}
+              className="khairn-progress-track"
+              role="progressbar"
+              aria-label="Model download progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={installProgress.percent ?? 0}
+            >
+              <div
+                className="khairn-progress-fill"
+                style={{ width: `${Math.max(2, installProgress.percent ?? 0)}%` }}
+              />
+            </div>
+          )}
+
+          {progressDetails && (
+            <div
+              className="tabular-nums"
+              role={installProgress?.error ? "alert" : "status"}
               style={{
                 fontSize: 12,
-                color: installProgress.error ? "var(--signal-recording)" : "var(--ink-secondary)",
+                color: installProgress?.error ? "var(--signal-recording)" : "var(--ink-secondary)",
               }}
             >
-              {installProgress.error ?? installProgress.message}
+              {progressDetails}
             </div>
           )}
         </div>

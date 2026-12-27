@@ -148,6 +148,10 @@ pub struct ModelInstallProgressPayload {
     pub stage: String,
     pub message: String,
     pub error: Option<String>,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
+    pub speed_mbps: Option<f32>,
 }
 
 pub fn emit_models_status(app: &AppHandle, status: RuntimeStatus) {

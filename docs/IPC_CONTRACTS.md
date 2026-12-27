@@ -126,11 +126,12 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
   - `models_open_folder() -> { opened: true }`
   - `models_import_local_file() -> { imported: boolean, filename: string | null, models: InstalledModel[] }`
-  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(installs both Whisper STT and matched `llama.cpp` GGUF, skipping already-installed files)*
+  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(installs both Whisper STT and matched `llama.cpp` GGUF, skipping already-installed files and resuming partial downloads)*
+  - `models_cancel_install() -> { cancelled: boolean }` *(pauses active download and preserves `.part` file for resume)*
   - `models_install_local(input: { target: "whisperBase" | "whisperSmall" | "ollamaRecommended" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }`
 - Events:
   - `khairn://models/status` — `{ activeProfile, activeBackend, sttReady, llmReady, embedderReady, schedulerDepth, scheduler }`
-  - `khairn://models/install-progress` — `{ target, stage, message, error? }`
+  - `khairn://models/install-progress` — `{ target, stage, message, error?, downloadedBytes?, totalBytes?, percent?, speedMbps? }`
 
 ### Domain: `settings`
 - Commands:

@@ -177,6 +177,14 @@ export async function installLocalModel(
   );
 }
 
+export async function cancelModelInstall(): Promise<{ cancelled: boolean }> {
+  return callIpc<{ cancelled: boolean }>(
+    "models_cancel_install",
+    undefined,
+    () => ({ cancelled: true }),
+  );
+}
+
 export function onModelInstallProgress(handler: (progress: ModelInstallProgress) => void) {
   return subscribeIpc("khairn://models/install-progress", handler);
 }

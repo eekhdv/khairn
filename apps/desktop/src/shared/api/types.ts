@@ -211,6 +211,10 @@ export interface ModelInstallProgress {
   stage: string;
   message: string;
   error?: string | null;
+  downloadedBytes?: number | null;
+  totalBytes?: number | null;
+  percent?: number | null;
+  speedMbps?: number | null;
 }
 
 export interface ModelInstallResponse {

@@ -416,6 +416,21 @@ input[type="checkbox"] {
   color: var(--accent-cairn);
 }
 
+.khairn-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--border-hairline);
+  overflow: hidden;
+}
+
+.khairn-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-cairn);
+  transition: width 220ms linear;
+}
+
 :root[data-theme="dark"] .khairn-badge-rec {
   color: #c4b5fd;
 }

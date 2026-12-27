@@ -4,6 +4,7 @@ pub mod events;
 pub mod ipc_error;
 
 use app_state::AppState;
+use tauri::{Manager, WindowEvent};
 use tracing_subscriber::EnvFilter;
 
 fn init_tracing() {
@@ -27,6 +28,13 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .manage(state)
+        .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                let app_state = window.state::<AppState>();
+                app_state.cancel_active_model_install();
+                app_state.stop_active_recording(None);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::meeting::meeting_start,
             commands::meeting::meeting_stop,
@@ -55,6 +63,7 @@ pub fn run() {
             commands::models::models_set_loopback_endpoint,
             commands::models::models_open_folder,
             commands::models::models_import_local_file,
+            commands::models::models_cancel_install,
             commands::models::models_install_local,
             commands::models::models_install_profile,
             commands::kb::kb_add_source,

@@ -141,4 +141,52 @@ describe("SettingsView", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/loopback/i);
     expect(onSaveEndpoint).not.toHaveBeenCalled();
   });
+
+  it("shows live download progress bar, MB/s speed, and Cancel button while installing", () => {
+    const onCancelInstall = vi.fn();
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "balanced",
+          loopbackEndpoint: null,
+          sttLanguage: "auto",
+        }}
+        probe={null}
+        profilePacks={[
+          {
+            profile: "balanced",
+            sttInstalled: true,
+            llmInstalled: false,
+            fullyInstalled: false,
+            totalSizeMb: 2472,
+            missingSizeMb: 1000,
+          },
+        ]}
+        isInstallingModel={true}
+        installProgress={{
+          target: "profile:balanced",
+          stage: "downloading",
+          message: "Downloading notes & Q&A model...",
+          downloadedBytes: 1_095_216_660,
+          totalBytes: 2_104_932_768,
+          percent: 52,
+          speedMbps: 4.1,
+        }}
+        onUpdateSettings={vi.fn()}
+        onInstallProfile={vi.fn()}
+        onCancelInstall={onCancelInstall}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    const bar = screen.getByRole("progressbar", { name: "Model download progress" });
+    expect(bar).toHaveAttribute("aria-valuenow", "52");
+    expect(screen.getByRole("status")).toHaveTextContent("1.02 GB / 1.96 GB (52%) · 4.1 MB/s");
+
+    expect(screen.getByRole("button", { name: /Lite/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancelInstall).toHaveBeenCalledTimes(1);
+  });
 });

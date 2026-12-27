@@ -13,6 +13,7 @@ import { SettingsView } from "@/features/models-settings";
 import {
   addKbSource,
   askQa,
+  cancelModelInstall,
   cancelQa,
   createDraftMeeting,
   deleteMeeting,
@@ -585,6 +586,16 @@ export function App() {
     }
   };
 
+  const handleCancelInstall = async () => {
+    await cancelModelInstall();
+    setInstallProgress({
+      target: `profile:${settings.activeProfile}`,
+      stage: "cancelled",
+      message: "Download paused. Click Install anytime to resume.",
+      error: null,
+    });
+  };
+
   const handleInstallProfile = async (profile: HardwareProfile) => {
     setIsInstallingModel(true);
     setInstallProgress({
@@ -594,15 +605,35 @@ export function App() {
     });
     try {
       const res = await installProfileModels(profile);
-      setInstallProgress({ target: res.target, stage: "done", message: res.message });
+      setInstallProgress({
+        target: res.target,
+        stage: "done",
+        message: res.message,
+        percent: 100,
+      });
       await refreshModelState();
     } catch (err) {
-      setInstallProgress({
-        target: `profile:${profile}`,
-        stage: "error",
-        message: "",
-        error: formatIpcError(err, "Model installation failed."),
-      });
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+      const msg = formatIpcError(err, "Model installation failed.");
+      if (code === "CANCELLED" || msg.includes("Download paused")) {
+        setInstallProgress({
+          target: `profile:${profile}`,
+          stage: "cancelled",
+          message: "Download paused. Click Install anytime to resume.",
+          error: null,
+        });
+        await refreshModelState();
+      } else {
+        setInstallProgress({
+          target: `profile:${profile}`,
+          stage: "error",
+          message: "",
+          error: msg,
+        });
+      }
     } finally {
       setIsInstallingModel(false);
     }
@@ -769,6 +800,7 @@ export function App() {
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
           onInstallProfile={(p) => void handleInstallProfile(p)}
+          onCancelInstall={() => void handleCancelInstall()}
           onSaveEndpoint={(url) => void handleSaveEndpoint(url)}
           onImportModel={() => void handleImportModel()}
           onOpenModelsFolder={() => void openModelsFolder()}
