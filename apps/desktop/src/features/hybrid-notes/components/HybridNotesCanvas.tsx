@@ -6,6 +6,8 @@ import { DiffSpan } from "@/shared/ui/DiffSpan";
 interface HybridNotesCanvasProps {
   shorthand: ShorthandBlock[];
   enhanced: EnhancedBlock[];
+  summary?: string | null;
+  isSummarizing?: boolean;
   isEnhancing?: boolean;
   onAddShorthand: (text: string) => void;
   onDeleteShorthand?: (blockId: string) => void;
@@ -16,6 +18,8 @@ interface HybridNotesCanvasProps {
 export function HybridNotesCanvas({
   shorthand,
   enhanced,
+  summary = null,
+  isSummarizing = false,
   isEnhancing = false,
   onAddShorthand,
   onDeleteShorthand,
@@ -64,6 +68,32 @@ export function HybridNotesCanvas({
           </Button>
         </div>
       </div>
+
+      {(isSummarizing || (summary && summary.trim().length > 0)) && (
+        <section
+          aria-label="Meeting summary"
+          style={{
+            padding: "var(--space-4)",
+            marginBottom: "var(--space-6)",
+            borderRadius: "var(--radius-md)",
+            border: "1px solid var(--border-hairline)",
+            background: "var(--bg-elevated)",
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 500, color: "var(--ink-muted)", marginBottom: "var(--space-2)" }}>
+            Summary
+          </div>
+          {isSummarizing ? (
+            <p style={{ margin: 0, fontSize: 14, color: "var(--ink-secondary)" }}>
+              Writing summary...
+            </p>
+          ) : (
+            <div style={{ margin: 0, fontSize: 14, color: "var(--ink-primary)", whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
+              {summary}
+            </div>
+          )}
+        </section>
+      )}
 
       <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "var(--space-4)" }}>
         {shorthand.map((block) => {

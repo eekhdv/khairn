@@ -37,6 +37,7 @@ import {
   onAudioLevels,
   onContextCard,
   onKbIndexProgress,
+  onMeetingSummary,
   onModelInstallProgress,
   onModelsStatus,
   onNotesEnhanced,
@@ -116,6 +117,9 @@ export function App() {
 
   const [shorthand, setShorthand] = useState<ShorthandBlock[]>([]);
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
+  const [meetingSummary, setMeetingSummary] = useState<string | null>(null);
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [summarizingMeetingId, setSummarizingMeetingId] = useState<string | null>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [cards, setCards] = useState<ContextCard[]>([]);
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
@@ -269,6 +273,34 @@ export function App() {
     );
 
     track(
+      onMeetingSummary((payload) => {
+        if (!active) return;
+        if (payload.status === "generating") {
+          setSummarizingMeetingId(payload.meetingId);
+          if (activeMeetingRef.current?.id === payload.meetingId) {
+            setIsSummarizing(true);
+          }
+          return;
+        }
+        setSummarizingMeetingId((prev) => (prev === payload.meetingId ? null : prev));
+        if (activeMeetingRef.current?.id === payload.meetingId) {
+          setIsSummarizing(false);
+          if (payload.summary) {
+            setMeetingSummary(payload.summary);
+          }
+        }
+        setSelectedDetail((prev) =>
+          prev && prev.meeting.id === payload.meetingId
+            ? {
+                ...prev,
+                meeting: { ...prev.meeting, summary: payload.summary ?? prev.meeting.summary },
+              }
+            : prev,
+        );
+      }),
+    );
+
+    track(
       onModelsStatus((status) => {
         if (!active) return;
         setRuntimeStatus(status);
@@ -349,6 +381,8 @@ export function App() {
     setCaptureError(null);
     setShorthand([]);
     setEnhanced([]);
+    setMeetingSummary(null);
+    setIsSummarizing(false);
     setSegments([]);
     setCards([]);
     setElapsedMs(0);
@@ -753,6 +787,8 @@ export function App() {
         <HybridNotesCanvas
           shorthand={shorthand}
           enhanced={enhanced}
+          summary={meetingSummary}
+          isSummarizing={isSummarizing}
           isEnhancing={isEnhancing}
           onAddShorthand={(text) => void handleAddShorthand(text)}
           onDeleteShorthand={(id) => void handleDeleteShorthand(id)}
@@ -765,6 +801,7 @@ export function App() {
           meetings={meetings}
           searchHits={searchHits}
           selectedDetail={selectedDetail}
+          summarizingMeetingId={summarizingMeetingId}
           onSearch={(q) => void searchHistory(q).then(setSearchHits)}
           onSelectMeeting={(id) => void handleSelectMeeting(id)}
           onCloseDetail={() => setSelectedDetail(null)}

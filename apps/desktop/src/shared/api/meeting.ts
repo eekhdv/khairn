@@ -6,6 +6,7 @@ import type {
   MeetingDetailPayload,
   MeetingState,
   MeetingSummary,
+  MeetingSummaryEvent,
 } from "./types";
 
 const mockMeetings: MeetingSummary[] = [];
@@ -206,4 +207,8 @@ export function onMeetingStateChanged(
   handler: (payload: { meetingId: string; state: MeetingState; elapsedMs: number }) => void,
 ) {
   return subscribeIpc("khairn://meeting/state-changed", handler);
+}
+
+export function onMeetingSummary(handler: (payload: MeetingSummaryEvent) => void) {
+  return subscribeIpc("khairn://meeting/summary", handler);
 }

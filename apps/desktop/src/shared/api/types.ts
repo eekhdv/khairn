@@ -36,6 +36,13 @@ export interface MeetingDetail {
   audioRetained: boolean;
   audioPath: string | null;
   profileUsed: string;
+  summary?: string | null;
+}
+
+export interface MeetingSummaryEvent {
+  meetingId: string;
+  summary: string | null;
+  status: "generating" | "ready" | "error";
 }
 
 export interface MeetingDetailPayload {

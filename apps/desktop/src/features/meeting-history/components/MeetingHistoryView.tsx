@@ -18,6 +18,7 @@ interface MeetingHistoryViewProps {
   meetings: MeetingSummary[];
   searchHits: MeetingSearchHit[];
   selectedDetail: MeetingDetailPayload | null;
+  summarizingMeetingId?: string | null;
   onSearch: (query: string) => void;
   onSelectMeeting: (meetingId: string) => void;
   onCloseDetail: () => void;
@@ -56,6 +57,7 @@ export function MeetingHistoryView({
   meetings,
   searchHits,
   selectedDetail,
+  summarizingMeetingId = null,
   onSearch,
   onSelectMeeting,
   onCloseDetail,
@@ -187,6 +189,48 @@ export function MeetingHistoryView({
             {pluralize(selectedDetail.segments.length, "segment")}
           </span>
         </p>
+
+        {(summarizingMeetingId === selectedDetail.meeting.id ||
+          (selectedDetail.meeting.summary && selectedDetail.meeting.summary.trim().length > 0)) && (
+          <section
+            aria-label="Meeting summary"
+            style={{
+              padding: "var(--space-4)",
+              marginBottom: "var(--space-6)",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border-hairline)",
+              background: "var(--bg-elevated)",
+            }}
+          >
+            <h2
+              style={{
+                fontSize: 12,
+                color: "var(--ink-muted)",
+                fontWeight: 500,
+                margin: "0 0 var(--space-2)",
+              }}
+            >
+              Summary
+            </h2>
+            {summarizingMeetingId === selectedDetail.meeting.id ? (
+              <p style={{ margin: 0, fontSize: 14, color: "var(--ink-secondary)" }}>
+                Writing summary...
+              </p>
+            ) : (
+              <div
+                style={{
+                  margin: 0,
+                  fontSize: 14,
+                  color: "var(--ink-primary)",
+                  whiteSpace: "pre-wrap",
+                  lineHeight: 1.6,
+                }}
+              >
+                {selectedDetail.meeting.summary}
+              </div>
+            )}
+          </section>
+        )}
 
         <h2 style={{ fontSize: 13, color: "var(--ink-muted)", fontWeight: 500 }}>Notes</h2>
         {selectedDetail.shorthand.length === 0 ? (

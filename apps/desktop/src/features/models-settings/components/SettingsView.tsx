@@ -105,9 +105,12 @@ export function SettingsView({
   };
 
   const activePack = profilePacks.find((p) => p.profile === settings.activeProfile) ?? null;
+  const hasCustomLoopback = Boolean(settings.loopbackEndpoint);
   const activeReady = Boolean(
-    activePack?.fullyInstalled ||
-      (runtimeStatus?.sttReady && runtimeStatus?.llmReady),
+    activePack?.fullyInstalled || (hasCustomLoopback && runtimeStatus?.sttReady),
+  );
+  const usingFallback = Boolean(
+    !activeReady && runtimeStatus?.sttReady && runtimeStatus?.llmReady,
   );
   const sttLanguage: SttLanguage = settings.sttLanguage ?? "auto";
 
@@ -263,6 +266,12 @@ export function SettingsView({
                 )}
               </div>
             )
+          )}
+
+          {usingFallback && !isInstallingModel && (
+            <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+              Using installed fallback models until this mode is downloaded.
+            </div>
           )}
 
           {hasBarProgress && (

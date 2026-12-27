@@ -189,4 +189,55 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancelInstall).toHaveBeenCalledTimes(1);
   });
+
+  it("shows Install button for an uninstalled mode even when another mode is already installed", () => {
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "lite",
+          loopbackEndpoint: null,
+          sttLanguage: "auto",
+        }}
+        probe={null}
+        profilePacks={[
+          {
+            profile: "lite",
+            sttInstalled: true,
+            llmInstalled: false,
+            fullyInstalled: false,
+            totalSizeMb: 1364,
+            missingSizeMb: 1223,
+          },
+          {
+            profile: "balanced",
+            sttInstalled: true,
+            llmInstalled: true,
+            fullyInstalled: true,
+            totalSizeMb: 3161,
+            missingSizeMb: 0,
+          },
+        ]}
+        runtimeStatus={{
+          activeProfile: "lite",
+          activeBackend: "llama-cpp:qwen2.5-3b-instruct-q4_k_m.gguf",
+          sttReady: true,
+          llmReady: true,
+          embedderReady: false,
+          schedulerDepth: 0,
+          scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
+        }}
+        onUpdateSettings={vi.fn()}
+        onInstallProfile={vi.fn()}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Ready · Installed on this device")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Using installed fallback models until this mode is downloaded."),
+    ).toBeInTheDocument();
+  });
 });
