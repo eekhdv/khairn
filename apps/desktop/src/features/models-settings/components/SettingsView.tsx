@@ -132,6 +132,13 @@ export function SettingsView({
               Active runtime: {runtimeStatus.activeBackend}
             </div>
           )}
+          {runtimeStatus && !runtimeStatus.sttReady && (
+            <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+              Local speech-to-text is not set up yet. Install whisper.cpp (for example{" "}
+              <code>brew install whisper-cpp</code> on macOS) and place a <code>ggml-*.bin</code>{" "}
+              model in your Khairn models folder for live transcription.
+            </div>
+          )}
         </div>
 
         {probe && (

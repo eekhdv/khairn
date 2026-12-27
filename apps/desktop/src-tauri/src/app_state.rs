@@ -1,10 +1,18 @@
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
+use khairn_domain::MeetingId;
 use khairn_inference::{InferenceScheduler, MockLlmEngine};
 use khairn_storage::{KhairnPaths, StorageDb};
 use khairn_stt::MockSttEngine;
+
+pub struct ActiveRecordingSession {
+    pub meeting_id: MeetingId,
+    pub stop_flag: Arc<AtomicBool>,
+    pub join_handle: Option<JoinHandle<()>>,
+}
 
 pub struct AppState {
     pub db: StorageDb,
@@ -13,6 +21,7 @@ pub struct AppState {
     pub stt: MockSttEngine,
     pub llm: MockLlmEngine,
     pub qa_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub active_recording: Mutex<Option<ActiveRecordingSession>>,
 }
 
 impl AppState {
@@ -28,6 +37,34 @@ impl AppState {
             stt: MockSttEngine::new(),
             llm: MockLlmEngine::new(),
             qa_cancellations: Mutex::new(HashMap::new()),
+            active_recording: Mutex::new(None),
         })
+    }
+
+    pub fn stop_active_recording(&self, only_if_matching: Option<&MeetingId>) {
+        let session = match self.active_recording.lock() {
+            Ok(mut guard) => match guard.as_ref() {
+                Some(active) => {
+                    if let Some(expected) = only_if_matching {
+                        if &active.meeting_id != expected {
+                            None
+                        } else {
+                            guard.take()
+                        }
+                    } else {
+                        guard.take()
+                    }
+                }
+                None => None,
+            },
+            Err(_) => None,
+        };
+
+        if let Some(mut sess) = session {
+            sess.stop_flag.store(true, Ordering::Release);
+            if let Some(handle) = sess.join_handle.take() {
+                let _ = handle.join();
+            }
+        }
     }
 }

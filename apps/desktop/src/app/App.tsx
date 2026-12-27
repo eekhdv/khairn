@@ -47,6 +47,7 @@ import {
 } from "@/shared/api";
 import type {
   AudioLevels,
+  CaptureMode,
   ContextCard,
   EnhancedBlock,
   HardwareProfile,
@@ -74,6 +75,10 @@ export function App() {
   const [qaOpen, setQaOpen] = useState(false);
 
   const [title, setTitle] = useState("Untitled Meeting");
+  const [captureMode, setCaptureMode] = useState<CaptureMode>(() =>
+    typeof window !== "undefined" && "__TAURI_INTERNALS__" in window ? "dual" : "replay",
+  );
+  const [captureError, setCaptureError] = useState<string | null>(null);
   const [activeMeeting, setActiveMeeting] = useState<MeetingSummary | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
@@ -276,12 +281,17 @@ export function App() {
   }, []);
 
   const handleStart = async () => {
-    const created = await startMeeting({ title, captureMode: "replay" });
-    setActiveMeeting(created);
-    setElapsedMs(0);
-    setSegments(await listTranscript(created.id));
-    setCards(await listContextCards(created.id));
-    setMeetings(await listMeetings());
+    setCaptureError(null);
+    try {
+      const created = await startMeeting({ title, captureMode });
+      setActiveMeeting(created);
+      setElapsedMs(0);
+      setSegments(await listTranscript(created.id));
+      setCards(await listContextCards(created.id));
+      setMeetings(await listMeetings());
+    } catch (err) {
+      setCaptureError(err instanceof Error ? err.message : "Could not start recording.");
+    }
   };
 
   const handleStop = async () => {
@@ -476,6 +486,8 @@ export function App() {
           title={title}
           isRecording={activeMeeting?.state === "recording"}
           elapsedMs={elapsedMs}
+          captureMode={captureMode}
+          onCaptureModeChange={setCaptureMode}
           onTitleChange={setTitle}
           onStart={() => void handleStart()}
           onStop={() => void handleStop()}
@@ -491,6 +503,22 @@ export function App() {
         />
       }
     >
+      {captureError && (
+        <div
+          role="alert"
+          style={{
+            maxWidth: "68ch",
+            margin: "var(--space-3) auto 0",
+            padding: "var(--space-2) var(--space-3)",
+            fontSize: 13,
+            color: "var(--ink-secondary)",
+            border: "1px solid var(--border-hairline)",
+            borderRadius: "var(--radius-md)",
+          }}
+        >
+          {captureError}
+        </div>
+      )}
       {section === "live" && (
         <HybridNotesCanvas
           shorthand={shorthand}

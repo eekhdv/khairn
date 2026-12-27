@@ -5,6 +5,7 @@ use khairn_inference::{
     default_litert_model_filename, default_ollama_model, discover_installed_models, probe_hardware,
     validate_loopback_endpoint, RuntimeStatus,
 };
+use khairn_stt::discover_whisper_runtime;
 use serde::Deserialize;
 use tauri::{AppHandle, State};
 
@@ -35,11 +36,12 @@ fn build_status(state: &AppState, settings: &UserSettings) -> RuntimeStatus {
             "mock-local".to_owned()
         }
     };
+    let stt_ready = discover_whisper_runtime(&state.paths.models_dir).is_some();
     let snap = state.scheduler.snapshot();
     RuntimeStatus {
         active_profile: settings.active_profile,
         active_backend,
-        stt_ready: true,
+        stt_ready,
         llm_ready: true,
         embedder_ready: true,
         scheduler_depth: snap.total,

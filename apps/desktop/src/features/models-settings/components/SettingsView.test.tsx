@@ -52,6 +52,7 @@ describe("SettingsView", () => {
     expect(screen.getByText(/mock-local/)).toBeInTheDocument();
     expect(screen.getByText("gemma-4-e4b-it.litertlm")).toBeInTheDocument();
     expect(screen.getByText(/NVIDIA cuda/)).toBeInTheDocument();
+    expect(screen.queryByText(/Local speech-to-text is not set up yet/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Use recommended" }));
     expect(onSelectProfile).toHaveBeenCalledWith("pro");
@@ -65,5 +66,32 @@ describe("SettingsView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/loopback/i);
     expect(onSaveEndpoint).not.toHaveBeenCalled();
+  });
+
+  it("shows a calm setup hint when local whisper STT is not installed", () => {
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "lite",
+          loopbackEndpoint: null,
+        }}
+        probe={null}
+        runtimeStatus={{
+          activeProfile: "lite",
+          activeBackend: "mock-local",
+          sttReady: false,
+          llmReady: true,
+          embedderReady: true,
+          schedulerDepth: 0,
+          scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
+        }}
+        onUpdateSettings={vi.fn()}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Local speech-to-text is not set up yet/i)).toBeInTheDocument();
   });
 });

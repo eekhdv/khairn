@@ -1,4 +1,4 @@
-use khairn_domain::{InferenceError, NotesError, RagError, StorageError};
+use khairn_domain::{AudioError, InferenceError, NotesError, RagError, StorageError};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -7,6 +7,21 @@ pub struct IpcError {
     pub code: String,
     pub message: String,
     pub retryable: bool,
+}
+
+impl From<AudioError> for IpcError {
+    fn from(err: AudioError) -> Self {
+        let (code, retryable) = match err {
+            AudioError::DeviceUnavailable(_) => ("AUDIO_DEVICE_UNAVAILABLE", true),
+            AudioError::PermissionDenied(_) => ("AUDIO_PERMISSION_DENIED", false),
+            AudioError::InvalidFixture(_) => ("VALIDATION_ERROR", false),
+        };
+        Self {
+            code: code.to_owned(),
+            message: err.to_string(),
+            retryable,
+        }
+    }
 }
 
 impl From<StorageError> for IpcError {
