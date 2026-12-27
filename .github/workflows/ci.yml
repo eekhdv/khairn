@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   boundaries:
-    name: Architecture & Privacy Boundaries
+    name: Architecture, Privacy & Packaging Boundaries
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +23,8 @@ jobs:
         run: ./scripts/check-boundaries.sh
       - name: Validate Linux packaging manifests
         run: ./scripts/verify-linux-packaging.sh
+      - name: Validate macOS packaging manifests
+        run: ./scripts/verify-macos-packaging.sh
 
   frontend:
     name: Frontend (pnpm)
@@ -53,7 +55,7 @@ jobs:
           retention-days: 1
 
   rust-linux:
-    name: Rust Workspace (Linux + Tauri v2)
+    name: Rust & Binaries (Linux x86_64)
     needs: frontend
     runs-on: ubuntu-latest
     steps:
@@ -85,6 +87,68 @@ jobs:
       - name: CLI offline smoke tests
         run: |
           cargo run -p khairn-cli -- probe
+          cargo run -p khairn-cli -- probe-audio
           cargo run -p khairn-cli -- models
           cargo run -p khairn-cli -- rag-demo tests/fixtures/rag-golden "What is the enterprise SLA uptime target?"
           cargo run -p khairn-cli -- replay-demo
+      - name: Build release binaries
+        run: |
+          cargo build --release -p khairn-desktop -p khairn-cli
+          mkdir -p dist/ci
+          tar -C target/release -czf dist/ci/khairn-linux-x86_64.tar.gz khairn-desktop khairn
+      - name: Upload Linux binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: khairn-linux-x86_64
+          path: dist/ci/khairn-linux-x86_64.tar.gz
+          retention-days: 14
+
+  rust-macos:
+    name: Rust & Binaries (macOS Apple Silicon)
+    needs: frontend
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Enable Corepack and pnpm
+        run: corepack enable
+      - name: Download built frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-dist
+          path: apps/desktop/dist
+      - name: Print runner toolchain info
+        run: |
+          sw_vers
+          swiftc --version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build macOS CoreAudio Tap helper
+        run: |
+          ./scripts/build-macos-audio-tap.sh target/khairn-audio-tap
+          ./target/khairn-audio-tap --mode probe
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace tests
+        run: cargo test --workspace
+      - name: CLI offline smoke tests
+        run: |
+          cargo run -p khairn-cli -- probe
+          cargo run -p khairn-cli -- probe-audio
+          cargo run -p khairn-cli -- models
+          cargo run -p khairn-cli -- rag-demo tests/fixtures/rag-golden "What is the enterprise SLA uptime target?"
+          cargo run -p khairn-cli -- replay-demo
+      - name: Build macOS app bundle, DMG, and CLI archive
+        run: ./scripts/build-macos-packages.sh 0.1.0
+      - name: Upload macOS binary artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: khairn-macos-arm64
+          path: dist/release/*
+          retention-days: 14

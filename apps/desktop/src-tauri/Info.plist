@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Khairn records your microphone locally during meetings so it can transcribe speech and save notes on your Mac without sending audio to the cloud.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Khairn captures system audio locally using CoreAudio Process Tap so it can transcribe remote meeting participants on your Mac without bots or cloud uploads.</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.2</string>
+</dict>
+</plist>

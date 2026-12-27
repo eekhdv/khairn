@@ -29,13 +29,18 @@
     "targets": "all",
     "category": "Productivity",
     "license": "MIT",
-    "shortDescription": "Calm, 100% local meeting and knowledge companion for Linux",
-    "longDescription": "Zero-cloud local meeting capture, transcription, hybrid note enhancement, and multimodal document/slide/image RAG for Linux.",
+    "shortDescription": "Local meeting and knowledge companion for Linux and macOS",
+    "longDescription": "Zero-cloud local meeting capture, transcription, hybrid note enhancement, and multimodal document/slide/image search for Linux and macOS.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
-      "icons/icon.png"
+      "icons/icon.png",
+      "icons/icon.icns"
     ],
+    "macOS": {
+      "minimumSystemVersion": "14.2",
+      "entitlements": "../../../packaging/macos/Entitlements.plist"
+    },
     "linux": {
       "deb": {
         "depends": [

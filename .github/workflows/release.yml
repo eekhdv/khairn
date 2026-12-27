@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (for example 0.1.0)"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux packages (.deb, .AppImage, CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Enable Corepack and pnpm
+        run: corepack enable
+      - name: Install Tauri v2 Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            pkg-config \
+            libssl-dev \
+            squashfs-tools
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          else
+            RAW="${{ inputs.version }}"
+          fi
+          echo "version=${RAW:-0.1.0}" >> "$GITHUB_OUTPUT"
+      - name: Install frontend dependencies and build
+        working-directory: apps/desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build Linux .deb and .AppImage packages
+        working-directory: apps/desktop/src-tauri
+        run: cargo tauri build --bundles deb,appimage
+      - name: Build and collect release artifacts
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          cargo build --release -p khairn-cli
+          mkdir -p dist/release
+          cp target/release/bundle/deb/*.deb dist/release/
+          cp target/release/bundle/appimage/*.AppImage dist/release/
+          tar -C target/release -czf "dist/release/khairn-cli_${VER}_linux_x86_64.tar.gz" khairn
+          ls -lh dist/release/
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist/release/*
+          retention-days: 30
+
+  build-macos:
+    name: Build macOS packages (.dmg, .app.tar.gz, CLI)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Enable Corepack and pnpm
+        run: corepack enable
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          else
+            RAW="${{ inputs.version }}"
+          fi
+          echo "version=${RAW:-0.1.0}" >> "$GITHUB_OUTPUT"
+      - name: Build macOS .app, .dmg, and CLI archive
+        run: ./scripts/build-macos-packages.sh "${{ steps.ver.outputs.version }}"
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/release/*
+          retention-days: 30
+
+  publish-release:
+    name: Checksums & GitHub Release
+    needs: [build-linux, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Gather artifacts and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f -exec cp {} release-assets/ \;
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Upload combined release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: khairn-release-artifacts
+          path: release-assets/*
+          retention-days: 90
+      - name: Attach binaries to GitHub Release (on tag push)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Khairn $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
