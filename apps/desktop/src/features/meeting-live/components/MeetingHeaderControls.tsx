@@ -2,11 +2,12 @@ import type { CaptureMode } from "@/shared/api/types";
 import { formatElapsed } from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
 
-type SectionKey = "live" | "history" | "knowledge" | "settings";
+type SectionKey = "live" | "history" | "knowledge";
 
 interface MeetingHeaderControlsProps {
   title: string;
   activeSection?: SectionKey;
+  sidebarOpen?: boolean;
   isRecording: boolean;
   elapsedMs: number;
   captureMode?: CaptureMode;
@@ -23,7 +24,6 @@ interface MeetingHeaderControlsProps {
 const SECTION_LABELS: Record<Exclude<SectionKey, "live">, string> = {
   history: "History",
   knowledge: "Knowledge",
-  settings: "Settings",
 };
 
 function CairnMark() {
@@ -36,9 +36,16 @@ function CairnMark() {
   );
 }
 
-function SidebarToggleIcon() {
+function SidebarToggleIcon({ sidebarOpen }: { sidebarOpen: boolean }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      data-sidebar-state={sidebarOpen ? "open" : "closed"}
+    >
       <rect
         x="1.75"
         y="2.5"
@@ -48,7 +55,17 @@ function SidebarToggleIcon() {
         stroke="currentColor"
         strokeWidth="1.4"
       />
-      <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" strokeWidth="1.4" />
+      {!sidebarOpen && (
+        <line
+          data-testid="sidebar-toggle-divider"
+          x1="6"
+          y1="2.5"
+          x2="6"
+          y2="13.5"
+          stroke="currentColor"
+          strokeWidth="1.4"
+        />
+      )}
     </svg>
   );
 }
@@ -68,9 +85,24 @@ function WarningIcon() {
   );
 }
 
+function SettingsIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.35" />
+      <path
+        d="M8 2.1V3.5M8 12.5V13.9M2.1 8H3.5M12.5 8H13.9M3.8 3.8L4.8 4.8M11.2 11.2L12.2 12.2M12.2 3.8L11.2 4.8M4.8 11.2L3.8 12.2"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function MeetingHeaderControls({
   title,
   activeSection = "live",
+  sidebarOpen = true,
   isRecording,
   elapsedMs,
   captureMode = "dual",
@@ -91,11 +123,11 @@ export function MeetingHeaderControls({
         <button
           type="button"
           className="khairn-icon-btn"
-          aria-label="Toggle sidebar"
-          title="Toggle sidebar (⌘\\)"
+          aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+          title={sidebarOpen ? "Collapse sidebar (⌘\\)" : "Expand sidebar (⌘\\)"}
           onClick={onToggleSidebar}
         >
-          <SidebarToggleIcon />
+          <SidebarToggleIcon sidebarOpen={sidebarOpen} />
         </button>
 
         <div
@@ -138,6 +170,18 @@ export function MeetingHeaderControls({
             onClick={onOpenModelsSettings}
           >
             <WarningIcon />
+          </button>
+        )}
+
+        {!sidebarOpen && onOpenModelsSettings && (
+          <button
+            type="button"
+            className="khairn-icon-btn"
+            aria-label="Open Settings"
+            title="Settings (⌘,)"
+            onClick={onOpenModelsSettings}
+          >
+            <SettingsIcon />
           </button>
         )}
 

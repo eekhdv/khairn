@@ -7,7 +7,9 @@ import type {
   ModelInstallProgress,
   ModelInstallResponse,
   ModelInstallTarget,
+  ProfilePackStatus,
   RuntimeStatus,
+  SttLanguage,
   ThemePreference,
   UserSettings,
 } from "./types";
@@ -17,6 +19,7 @@ let fallbackSettings: UserSettings = {
   theme: "system",
   activeProfile: "balanced",
   loopbackEndpoint: null,
+  sttLanguage: "auto",
 };
 
 function buildFallbackStatus(): RuntimeStatus {
@@ -27,8 +30,8 @@ function buildFallbackStatus(): RuntimeStatus {
     activeProfile: fallbackSettings.activeProfile,
     activeBackend,
     sttReady: true,
-    llmReady: true,
-    embedderReady: true,
+    llmReady: Boolean(fallbackSettings.loopbackEndpoint),
+    embedderReady: Boolean(fallbackSettings.loopbackEndpoint),
     schedulerDepth: 0,
     scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
   };
@@ -41,6 +44,7 @@ export async function getSettings(): Promise<UserSettings> {
 export async function updateSettings(input: {
   retainAudioByDefault?: boolean;
   theme?: ThemePreference;
+  sttLanguage?: SttLanguage;
 }): Promise<UserSettings> {
   return callIpc<UserSettings>(
     "settings_update",
@@ -70,6 +74,35 @@ export async function getHardwareProbe(): Promise<HardwareProfileProbe> {
 
 export async function listInstalledModels(): Promise<InstalledModel[]> {
   return callIpc<InstalledModel[]>("models_list", undefined, () => []);
+}
+
+export async function getProfilePacks(): Promise<ProfilePackStatus[]> {
+  return callIpc<ProfilePackStatus[]>("models_get_packs", undefined, () => [
+    {
+      profile: "lite",
+      sttInstalled: false,
+      llmInstalled: false,
+      fullyInstalled: false,
+      totalSizeMb: 1207,
+      missingSizeMb: 1207,
+    },
+    {
+      profile: "balanced",
+      sttInstalled: false,
+      llmInstalled: false,
+      fullyInstalled: false,
+      totalSizeMb: 2472,
+      missingSizeMb: 2472,
+    },
+    {
+      profile: "pro",
+      sttInstalled: false,
+      llmInstalled: false,
+      fullyInstalled: false,
+      totalSizeMb: 5013,
+      missingSizeMb: 5013,
+    },
+  ]);
 }
 
 export async function getModelsStatus(): Promise<RuntimeStatus> {
@@ -111,6 +144,21 @@ export async function importLocalModelFile(): Promise<ImportedModelResponse> {
     "models_import_local_file",
     undefined,
     () => ({ imported: false, filename: null, models: [] }),
+  );
+}
+
+export async function installProfileModels(
+  profile: HardwareProfile,
+): Promise<ModelInstallResponse> {
+  return callIpc<ModelInstallResponse>(
+    "models_install_profile",
+    { input: { profile } },
+    () => ({
+      installed: true,
+      target: `profile:${profile}`,
+      message: "Local speech and notes models are ready.",
+      installedPath: null,
+    }),
   );
 }
 

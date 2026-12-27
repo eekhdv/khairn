@@ -12,6 +12,7 @@ describe("MeetingHeaderControls", () => {
       <MeetingHeaderControls
         title="Weekly Sync"
         activeSection="live"
+        sidebarOpen={true}
         isRecording={false}
         elapsedMs={0}
         captureMode="dual"
@@ -22,6 +23,9 @@ describe("MeetingHeaderControls", () => {
         onToggleSidebar={vi.fn()}
       />,
     );
+
+    // Sidebar is open -> inner left pane divider is hidden.
+    expect(screen.queryByTestId("sidebar-toggle-divider")).not.toBeInTheDocument();
 
     const select = screen.getByLabelText("Capture mode");
     fireEvent.change(select, { target: { value: "micOnly" } });
@@ -34,6 +38,7 @@ describe("MeetingHeaderControls", () => {
       <MeetingHeaderControls
         title="Weekly Sync"
         activeSection="live"
+        sidebarOpen={false}
         isRecording={true}
         elapsedMs={12_000}
         captureMode="micOnly"
@@ -45,19 +50,22 @@ describe("MeetingHeaderControls", () => {
       />,
     );
 
+    // Sidebar is closed -> inner left pane divider is shown.
+    expect(screen.getByTestId("sidebar-toggle-divider")).toBeInTheDocument();
     expect(screen.getByLabelText("Capture mode")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
-  it("shows section title instead of meeting title on Settings and wires warning + Ask buttons", () => {
+  it("shows section title instead of meeting title on History and wires warning + Ask buttons", () => {
     const onOpenModelsSettings = vi.fn();
     const onToggleQa = vi.fn();
 
     render(
       <MeetingHeaderControls
         title="Meeting number 3"
-        activeSection="settings"
+        activeSection="history"
+        sidebarOpen={false}
         isRecording={false}
         elapsedMs={0}
         captureMode="dual"
@@ -73,11 +81,14 @@ describe("MeetingHeaderControls", () => {
     );
 
     expect(screen.queryByDisplayValue("Meeting number 3")).not.toBeInTheDocument();
-    expect(screen.getByText("Settings")).toBeInTheDocument();
+    expect(screen.getByText("History")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Local model setup needed" }));
     expect(onOpenModelsSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    expect(onOpenModelsSettings).toHaveBeenCalledTimes(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     expect(onToggleQa).toHaveBeenCalledTimes(1);

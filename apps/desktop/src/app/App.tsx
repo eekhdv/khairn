@@ -20,12 +20,14 @@ import {
   deleteShorthandBlock,
   dismissContextCard,
   enhanceNotesNow,
+  formatIpcError,
   getHardwareProbe,
   getMeetingDetail,
   getModelsStatus,
+  getProfilePacks,
   getSettings,
   importLocalModelFile,
-  installLocalModel,
+  installProfileModels,
   listContextCards,
   listInstalledModels,
   listKbSources,
@@ -72,12 +74,13 @@ import type {
   MeetingSearchHit,
   MeetingSummary,
   ModelInstallProgress,
-  ModelInstallTarget,
+  ProfilePackStatus,
   QaAnswer,
   QaScope,
   RankedChunkHit,
   RuntimeStatus,
   ShorthandBlock,
+  SttLanguage,
   ThemePreference,
   TranscriptSegment,
   UserSettings,
@@ -89,6 +92,7 @@ import { WorkspaceLayout, type NavSection } from "./WorkspaceLayout";
 export function App() {
   const [section, setSection] = useState<NavSection>("live");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
 
@@ -132,13 +136,28 @@ export function App() {
     theme: "system",
     activeProfile: "balanced",
     loopbackEndpoint: null,
+    sttLanguage: "auto",
   });
   const [probe, setProbe] = useState<HardwareProfileProbe | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [installedModels, setInstalledModels] = useState<InstalledModel[]>([]);
+  const [profilePacks, setProfilePacks] = useState<ProfilePackStatus[]>([]);
   const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null);
   const [isInstallingModel, setIsInstallingModel] = useState(false);
   const enhanceTimerRef = useRef<number | null>(null);
+
+  const refreshModelState = async () => {
+    const [models, packs, status, nextSettings] = await Promise.all([
+      listInstalledModels(),
+      getProfilePacks(),
+      getModelsStatus(),
+      getSettings(),
+    ]);
+    setInstalledModels(models);
+    setProfilePacks(packs);
+    setRuntimeStatus(status);
+    setSettings(nextSettings);
+  };
 
   useEffect(() => {
     activeMeetingRef.current = activeMeeting;
@@ -162,6 +181,9 @@ export function App() {
     void listInstalledModels().then((list) => {
       if (active) setInstalledModels(list);
     });
+    void getProfilePacks().then((packs) => {
+      if (active) setProfilePacks(packs);
+    });
     void listMeetings().then((list) => {
       if (active) setMeetings(list);
     });
@@ -182,6 +204,9 @@ export function App() {
       if (event.key === "\\") {
         event.preventDefault();
         setSidebarOpen((v) => !v);
+      } else if (event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen((v) => !v);
       } else if (event.key.toLowerCase() === "t") {
         event.preventDefault();
         setTranscriptOpen((v) => !v);
@@ -314,11 +339,9 @@ export function App() {
     };
   }, []);
 
-  const handleOpenModelsSettings = () => {
-    setSection("settings");
-    window.setTimeout(() => {
-      document.getElementById("local-models-section")?.scrollIntoView({ behavior: "smooth" });
-    }, 60);
+  const handleOpenSettings = () => {
+    setSettingsOpen(true);
+    void refreshModelState();
   };
 
   const handleStart = async () => {
@@ -337,7 +360,7 @@ export function App() {
       setCards(await listContextCards(created.id));
       setMeetings(await listMeetings());
     } catch (err) {
-      setCaptureError(err instanceof Error ? err.message : "Could not start recording.");
+      setCaptureError(formatIpcError(err, "Could not start recording."));
     }
   };
 
@@ -411,7 +434,7 @@ export function App() {
       const res = await saveNotesMarkdownFile(targetId);
       setSavedToast({ filename: res.filename, path: res.savedPath });
     } catch (err) {
-      setCaptureError(err instanceof Error ? err.message : "Could not export markdown file.");
+      setCaptureError(formatIpcError(err, "Could not export markdown file."));
     }
   };
 
@@ -459,7 +482,7 @@ export function App() {
     try {
       await openMeetingAudioFolder(meetingId);
     } catch (err) {
-      setCaptureError(err instanceof Error ? err.message : "Could not open audio folder.");
+      setCaptureError(formatIpcError(err, "Could not open audio folder."));
     }
   };
 
@@ -469,8 +492,7 @@ export function App() {
       await addKbSource({ path, label });
       setKbSources(await listKbSources());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to link local source.";
-      setKbError(msg);
+      setKbError(formatIpcError(err, "Failed to link local source."));
       setKbSources(await listKbSources());
     }
   };
@@ -481,8 +503,7 @@ export function App() {
       await reindexKbSource(sourceId);
       setKbSources(await listKbSources());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to reindex local source.";
-      setKbError(msg);
+      setKbError(formatIpcError(err, "Failed to reindex local source."));
     }
   };
 
@@ -521,7 +542,7 @@ export function App() {
       });
     } catch (err) {
       if (activeQaRequestRef.current === requestId) {
-        setQaError(err instanceof Error ? err.message : "Q&A request failed.");
+        setQaError(formatIpcError(err, "Q&A request failed."));
         setQaLoading(false);
       }
     }
@@ -538,39 +559,49 @@ export function App() {
   const handleUpdateSettings = async (patch: {
     retainAudioByDefault?: boolean;
     theme?: ThemePreference;
+    sttLanguage?: SttLanguage;
   }) => {
     setSettings(await updateSettings(patch));
   };
 
   const handleSelectProfile = async (profile: HardwareProfile) => {
+    setInstallProgress(null);
     setSettings(await selectHardwareProfile(profile));
     setRuntimeStatus(await getModelsStatus());
+    setProfilePacks(await getProfilePacks());
   };
 
   const handleSaveEndpoint = async (url: string | null) => {
-    setSettings(await setLoopbackEndpoint(url));
-    setRuntimeStatus(await getModelsStatus());
-  };
-
-  const handleInstallModel = async (target: ModelInstallTarget) => {
-    setIsInstallingModel(true);
-    setInstallProgress({
-      target,
-      stage: "starting",
-      message: "Preparing local model installation...",
-    });
     try {
-      const res = await installLocalModel(target);
-      setInstallProgress({ target, stage: "done", message: res.message });
-      setInstalledModels(await listInstalledModels());
+      setSettings(await setLoopbackEndpoint(url));
       setRuntimeStatus(await getModelsStatus());
-      setSettings(await getSettings());
     } catch (err) {
       setInstallProgress({
-        target,
+        target: "endpoint",
         stage: "error",
         message: "",
-        error: err instanceof Error ? err.message : "Model installation failed.",
+        error: formatIpcError(err, "Could not save endpoint."),
+      });
+    }
+  };
+
+  const handleInstallProfile = async (profile: HardwareProfile) => {
+    setIsInstallingModel(true);
+    setInstallProgress({
+      target: `profile:${profile}`,
+      stage: "starting",
+      message: "Preparing local models...",
+    });
+    try {
+      const res = await installProfileModels(profile);
+      setInstallProgress({ target: res.target, stage: "done", message: res.message });
+      await refreshModelState();
+    } catch (err) {
+      setInstallProgress({
+        target: `profile:${profile}`,
+        stage: "error",
+        message: "",
+        error: formatIpcError(err, "Model installation failed."),
       });
     } finally {
       setIsInstallingModel(false);
@@ -581,8 +612,7 @@ export function App() {
     try {
       const res = await importLocalModelFile();
       if (res.imported) {
-        setInstalledModels(res.models);
-        setRuntimeStatus(await getModelsStatus());
+        await refreshModelState();
         setInstallProgress({
           target: "import",
           stage: "done",
@@ -594,14 +624,14 @@ export function App() {
         target: "import",
         stage: "error",
         message: "",
-        error: err instanceof Error ? err.message : "Could not import model file.",
+        error: formatIpcError(err, "Could not import model file."),
       });
     }
   };
 
   const isRecording = activeMeeting?.state === "recording";
   const showModelWarning = Boolean(
-    runtimeStatus && (!runtimeStatus.sttReady || runtimeStatus.activeBackend === "mock-local"),
+    runtimeStatus && (!runtimeStatus.sttReady || !runtimeStatus.llmReady),
   );
   const defaultStopTitle = pendingSaveMeeting
     ? pendingSaveMeeting.title && pendingSaveMeeting.title !== "Untitled Meeting"
@@ -636,12 +666,15 @@ export function App() {
     <WorkspaceLayout
       activeSection={section}
       sidebarOpen={sidebarOpen}
+      settingsOpen={settingsOpen}
       rightRailContent={rightRailContent}
       onSelectSection={setSection}
+      onOpenSettings={handleOpenSettings}
       topBar={
         <MeetingHeaderControls
           title={title}
           activeSection={section}
+          sidebarOpen={sidebarOpen}
           isRecording={isRecording}
           elapsedMs={elapsedMs}
           captureMode={captureMode}
@@ -651,7 +684,7 @@ export function App() {
           onStart={() => void handleStart()}
           onStop={() => void handleStop()}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
-          onOpenModelsSettings={handleOpenModelsSettings}
+          onOpenModelsSettings={handleOpenSettings}
           onToggleQa={() => setQaOpen((v) => !v)}
         />
       }
@@ -664,7 +697,7 @@ export function App() {
             sttReady={runtimeStatus?.sttReady ?? true}
             isRecording={isRecording}
             onToggle={() => setTranscriptOpen((v) => !v)}
-            onOpenSettings={handleOpenModelsSettings}
+            onOpenSettings={handleOpenSettings}
           />
         ) : null
       }
@@ -723,20 +756,23 @@ export function App() {
           onSearch={(q) => void searchKb(q).then(setKbHits)}
         />
       )}
-      {section === "settings" && (
+
+      {settingsOpen && (
         <SettingsView
           settings={settings}
           probe={probe}
           runtimeStatus={runtimeStatus}
           installedModels={installedModels}
+          profilePacks={profilePacks}
           installProgress={installProgress}
           isInstallingModel={isInstallingModel}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
+          onInstallProfile={(p) => void handleInstallProfile(p)}
           onSaveEndpoint={(url) => void handleSaveEndpoint(url)}
-          onInstallModel={(target) => void handleInstallModel(target)}
           onImportModel={() => void handleImportModel()}
           onOpenModelsFolder={() => void openModelsFolder()}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

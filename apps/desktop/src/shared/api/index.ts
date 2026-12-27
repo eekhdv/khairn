@@ -1,3 +1,4 @@
+export { formatIpcError } from "./client";
 export * from "./types";
 export * from "./meeting";
 export * from "./history";

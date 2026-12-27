@@ -3,10 +3,78 @@ import { describe, expect, it, vi } from "vitest";
 import { SettingsView } from "./SettingsView";
 
 describe("SettingsView", () => {
-  it("allows selecting hardware profile, applying recommended profile, listing models, and rejecting non-loopback endpoint", () => {
+  it("highlights recommended mode, installs selected mode with one button, and updates STT language", () => {
     const onSelectProfile = vi.fn();
-    const onSaveEndpoint = vi.fn();
+    const onInstallProfile = vi.fn();
+    const onUpdateSettings = vi.fn();
+    const onClose = vi.fn();
 
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "lite",
+          loopbackEndpoint: null,
+          sttLanguage: "auto",
+        }}
+        probe={{
+          os: "macos",
+          arch: "aarch64",
+          logicalCpus: 8,
+          totalMemoryMb: 8192,
+          gpuVendor: "Apple",
+          acceleration: "metal",
+          recommendedProfile: "lite",
+        }}
+        profilePacks={[
+          {
+            profile: "lite",
+            sttInstalled: true,
+            llmInstalled: false,
+            fullyInstalled: false,
+            totalSizeMb: 1207,
+            missingSizeMb: 1066,
+          },
+          {
+            profile: "balanced",
+            sttInstalled: false,
+            llmInstalled: false,
+            fullyInstalled: false,
+            totalSizeMb: 2472,
+            missingSizeMb: 2472,
+          },
+          {
+            profile: "pro",
+            sttInstalled: false,
+            llmInstalled: false,
+            fullyInstalled: false,
+            totalSizeMb: 5013,
+            missingSizeMb: 5013,
+          },
+        ]}
+        onUpdateSettings={onUpdateSettings}
+        onSelectProfile={onSelectProfile}
+        onInstallProfile={onInstallProfile}
+        onSaveEndpoint={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.getByText("Recommended")).toBeInTheDocument();
+    expect(screen.getByText(/speech model already installed/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    expect(onInstallProfile).toHaveBeenCalledWith("lite");
+
+    fireEvent.change(screen.getByLabelText("Transcription language"), { target: { value: "ru" } });
+    expect(onUpdateSettings).toHaveBeenCalledWith({ sttLanguage: "ru" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Install button and shows Ready when active mode is already installed", () => {
     render(
       <SettingsView
         settings={{
@@ -14,106 +82,63 @@ describe("SettingsView", () => {
           theme: "system",
           activeProfile: "balanced",
           loopbackEndpoint: null,
+          sttLanguage: "en",
         }}
-        probe={{
-          os: "linux",
-          arch: "x86_64",
-          logicalCpus: 12,
-          totalMemoryMb: 32768,
-          gpuVendor: "NVIDIA",
-          acceleration: "cuda",
-          recommendedProfile: "pro",
-        }}
+        probe={null}
+        profilePacks={[
+          {
+            profile: "balanced",
+            sttInstalled: true,
+            llmInstalled: true,
+            fullyInstalled: true,
+            totalSizeMb: 2472,
+            missingSizeMb: 0,
+          },
+        ]}
         runtimeStatus={{
           activeProfile: "balanced",
-          activeBackend: "mock-local",
+          activeBackend: "llama-cpp:qwen2.5-3b-instruct-q4_k_m.gguf",
           sttReady: true,
           llmReady: true,
-          embedderReady: true,
+          embedderReady: false,
           schedulerDepth: 0,
           scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
         }}
-        installedModels={[
-          {
-            id: "gemma-4-e4b-it.litertlm",
-            runtime: "litert-lm",
-            role: "llm",
-            path: "/home/dev/.local/share/khairn/models/gemma-4-e4b-it.litertlm",
-            sizeBytes: 2_684_354_560,
-            blake3Prefix: "abcdef0123456789",
-          },
-        ]}
         onUpdateSettings={vi.fn()}
-        onSelectProfile={onSelectProfile}
+        onInstallProfile={vi.fn()}
+        onSaveEndpoint={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Ready · Installed on this device")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+    expect(screen.getByText("Installed")).toBeInTheDocument();
+  });
+
+  it("rejects non-loopback endpoints under Advanced", () => {
+    const onSaveEndpoint = vi.fn();
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "lite",
+          loopbackEndpoint: null,
+          sttLanguage: "auto",
+        }}
+        probe={null}
+        onUpdateSettings={vi.fn()}
         onSaveEndpoint={onSaveEndpoint}
       />,
     );
 
-    expect(screen.getByText(/mock-local/)).toBeInTheDocument();
-    expect(screen.getByText("gemma-4-e4b-it.litertlm")).toBeInTheDocument();
-    expect(screen.getByText(/NVIDIA cuda/)).toBeInTheDocument();
-    expect(screen.queryByText(/Local speech-to-text is not set up yet/i)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Use recommended" }));
-    expect(onSelectProfile).toHaveBeenCalledWith("pro");
-
-    fireEvent.change(screen.getByLabelText("Hardware profile"), { target: { value: "pro" } });
-    expect(onSelectProfile).toHaveBeenCalledWith("pro");
-
+    fireEvent.click(screen.getByText("Advanced"));
     fireEvent.change(screen.getByLabelText("Loopback endpoint"), {
       target: { value: "https://api.openai.com/v1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/loopback/i);
     expect(onSaveEndpoint).not.toHaveBeenCalled();
-  });
-
-  it("shows local model install actions and progress when STT is not installed", () => {
-    const onInstallModel = vi.fn();
-    const onImportModel = vi.fn();
-    const onOpenModelsFolder = vi.fn();
-
-    render(
-      <SettingsView
-        settings={{
-          retainAudioByDefault: true,
-          theme: "system",
-          activeProfile: "lite",
-          loopbackEndpoint: null,
-        }}
-        probe={null}
-        runtimeStatus={{
-          activeProfile: "lite",
-          activeBackend: "mock-local",
-          sttReady: false,
-          llmReady: true,
-          embedderReady: true,
-          schedulerDepth: 0,
-          scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
-        }}
-        installProgress={{
-          target: "whisperBase",
-          stage: "downloading",
-          message: "Downloading ggml-base.bin...",
-        }}
-        onUpdateSettings={vi.fn()}
-        onSaveEndpoint={vi.fn()}
-        onInstallModel={onInstallModel}
-        onImportModel={onImportModel}
-        onOpenModelsFolder={onOpenModelsFolder}
-      />,
-    );
-
-    expect(screen.getByText(/Local speech-to-text is not set up yet/i)).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Downloading ggml-base.bin...");
-
-    fireEvent.click(screen.getByRole("button", { name: "Install Whisper Base (~148 MB)" }));
-    expect(onInstallModel).toHaveBeenCalledWith("whisperBase");
-
-    fireEvent.click(screen.getByRole("button", { name: "Import local model..." }));
-    expect(onImportModel).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Open models folder" }));
-    expect(onOpenModelsFolder).toHaveBeenCalledTimes(1);
   });
 });

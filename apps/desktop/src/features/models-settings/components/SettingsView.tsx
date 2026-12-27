@@ -4,8 +4,9 @@ import type {
   HardwareProfileProbe,
   InstalledModel,
   ModelInstallProgress,
-  ModelInstallTarget,
+  ProfilePackStatus,
   RuntimeStatus,
+  SttLanguage,
   ThemePreference,
   UserSettings,
 } from "@/shared/api/types";
@@ -17,14 +18,31 @@ interface SettingsViewProps {
   probe: HardwareProfileProbe | null;
   runtimeStatus?: RuntimeStatus | null;
   installedModels?: InstalledModel[];
+  profilePacks?: ProfilePackStatus[];
   installProgress?: ModelInstallProgress | null;
   isInstallingModel?: boolean;
-  onUpdateSettings: (patch: { retainAudioByDefault?: boolean; theme?: ThemePreference }) => void;
+  onUpdateSettings: (patch: {
+    retainAudioByDefault?: boolean;
+    theme?: ThemePreference;
+    sttLanguage?: SttLanguage;
+  }) => void;
   onSelectProfile?: (profile: HardwareProfile) => void;
+  onInstallProfile?: (profile: HardwareProfile) => void;
   onSaveEndpoint: (url: string | null) => void;
-  onInstallModel?: (target: ModelInstallTarget) => void;
   onImportModel?: () => void;
   onOpenModelsFolder?: () => void;
+  onClose?: () => void;
+}
+
+const MODE_META: Array<{ id: HardwareProfile; label: string; desc: string }> = [
+  { id: "lite", label: "Lite", desc: "Fastest, lowest memory" },
+  { id: "balanced", label: "Balanced", desc: "Best everyday quality" },
+  { id: "pro", label: "Pro", desc: "Highest local accuracy" },
+];
+
+function formatSizeMb(mb: number): string {
+  if (mb >= 1000) return `${(mb / 1024).toFixed(1)} GB`;
+  return `${Math.max(1, mb)} MB`;
 }
 
 export function SettingsView({
@@ -32,14 +50,16 @@ export function SettingsView({
   probe,
   runtimeStatus = null,
   installedModels = [],
+  profilePacks = [],
   installProgress = null,
   isInstallingModel = false,
   onUpdateSettings,
   onSelectProfile,
+  onInstallProfile,
   onSaveEndpoint,
-  onInstallModel,
   onImportModel,
   onOpenModelsFolder,
+  onClose,
 }: SettingsViewProps) {
   const [endpointDraft, setEndpointDraft] = useState(settings.loopbackEndpoint ?? "");
   const [endpointError, setEndpointError] = useState<string | null>(null);
@@ -47,6 +67,18 @@ export function SettingsView({
   useEffect(() => {
     setEndpointDraft(settings.loopbackEndpoint ?? "");
   }, [settings.loopbackEndpoint]);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
 
   const handleSaveEndpoint = () => {
     const trimmed = endpointDraft.trim();
@@ -63,215 +95,132 @@ export function SettingsView({
     onSaveEndpoint(trimmed);
   };
 
-  return (
-    <section className="khairn-sanctuary-inner" aria-label="Settings">
-      <h1 style={{ fontSize: 20, fontWeight: 600, marginTop: 0 }}>Settings</h1>
+  const activePack = profilePacks.find((p) => p.profile === settings.activeProfile) ?? null;
+  const activeReady = Boolean(
+    activePack?.fullyInstalled ||
+      (runtimeStatus?.sttReady && runtimeStatus?.llmReady),
+  );
+  const sttLanguage: SttLanguage = settings.sttLanguage ?? "auto";
 
-      <div style={{ display: "grid", gap: "var(--space-6)", marginTop: "var(--space-6)" }}>
-        <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
-          <div>
-            <div style={{ fontWeight: 500 }}>Save audio locally by default</div>
-            <div style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
-              Recordings stay on your machine and can be deleted per meeting.
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={settings.retainAudioByDefault}
-            onChange={(e) => onUpdateSettings({ retainAudioByDefault: e.target.checked })}
-          />
-        </label>
+  const statusCaption = (() => {
+    if (!activePack) return "Installs speech and notes models locally on this device.";
+    if (activePack.sttInstalled && !activePack.llmInstalled) {
+      return `~${formatSizeMb(activePack.missingSizeMb)} remaining · speech model already installed`;
+    }
+    if (!activePack.sttInstalled && activePack.llmInstalled) {
+      return `~${formatSizeMb(activePack.missingSizeMb)} remaining · notes model already installed`;
+    }
+    return `~${formatSizeMb(activePack.missingSizeMb)} download · speech and notes models`;
+  })();
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <div style={{ fontWeight: 500 }}>Appearance</div>
-            <div style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
-              Follow system or choose light / dark stone theme.
-            </div>
-          </div>
-          <select
-            className="khairn-input"
-            style={{ width: 140 }}
-            aria-label="Theme preference"
-            value={settings.theme}
-            onChange={(e) => onUpdateSettings({ theme: e.target.value as ThemePreference })}
+  const content = (
+    <div
+      className={onClose ? "khairn-settings-modal" : "khairn-sanctuary-inner"}
+      role={onClose ? "dialog" : undefined}
+      aria-modal={onClose ? "true" : undefined}
+      aria-label="Settings"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className={onClose ? "khairn-settings-header" : undefined}>
+        <h1 style={{ fontSize: 17, fontWeight: 600, margin: 0 }}>Settings</h1>
+        {onClose && (
+          <button
+            type="button"
+            className="khairn-icon-btn"
+            aria-label="Close settings"
+            onClick={onClose}
           >
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </div>
+            ×
+          </button>
+        )}
+      </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <div style={{ fontWeight: 500 }}>Hardware profile</div>
-            <div style={{ fontSize: 13, color: "var(--ink-secondary)" }}>
-              Select local model size and GPU offloading budget.
-            </div>
-          </div>
-          <select
-            className="khairn-input"
-            style={{ width: 140 }}
-            aria-label="Hardware profile"
-            value={settings.activeProfile}
-            onChange={(e) => onSelectProfile?.(e.target.value as HardwareProfile)}
-          >
-            <option value="lite">Lite</option>
-            <option value="balanced">Balanced</option>
-            <option value="pro">Pro</option>
-          </select>
-        </div>
-
-        <div style={{ display: "grid", gap: "var(--space-2)" }}>
-          <div style={{ fontWeight: 500 }}>Local model endpoint (loopback only)</div>
-          <div style={{ display: "flex", gap: "var(--space-2)" }}>
-            <input
-              className="khairn-input"
-              aria-label="Loopback endpoint"
-              placeholder="http://127.0.0.1:11434"
-              value={endpointDraft}
-              onChange={(e) => setEndpointDraft(e.target.value)}
-            />
-            <Button onClick={handleSaveEndpoint}>Save</Button>
-          </div>
-          {endpointError && (
-            <div role="alert" style={{ fontSize: 12, color: "var(--signal-recording)" }}>
-              {endpointError}
-            </div>
-          )}
-          {runtimeStatus && (
-            <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-              Active runtime: {runtimeStatus.activeBackend}
-            </div>
-          )}
-          {runtimeStatus && !runtimeStatus.sttReady && (
-            <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-              Local speech-to-text is not set up yet. Install a Whisper model below for live
-              transcription.
-            </div>
-          )}
-        </div>
-
-        {probe && (
-          <div
-            style={{
-              padding: "var(--space-4)",
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--border-hairline)",
-              fontSize: 13,
-              color: "var(--ink-secondary)",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: "var(--space-4)",
-            }}
-          >
-            <div style={{ minWidth: 0 }}>
-              <strong style={{ color: "var(--ink-primary)" }}>Hardware</strong> · {probe.os}/{probe.arch} ·{" "}
-              <span className="tabular-nums">{probe.logicalCpus}</span> CPUs
-              {probe.totalMemoryMb ? (
-                <>
-                  {" "}
-                  · <span className="tabular-nums">{Math.round(probe.totalMemoryMb / 1024)}</span> GB RAM
-                </>
-              ) : null}
-              {probe.acceleration ? ` · ${probe.gpuVendor ? `${probe.gpuVendor} ` : ""}${probe.acceleration}` : null}
-              {" "}· recommended profile: <strong>{probe.recommendedProfile}</strong>
-            </div>
-            {onSelectProfile && probe.recommendedProfile !== settings.activeProfile && (
-              <Button
-                style={{ flexShrink: 0 }}
-                onClick={() => onSelectProfile(probe.recommendedProfile)}
-              >
-                Use recommended
-              </Button>
+      <div className={onClose ? "khairn-settings-body" : undefined} style={!onClose ? { display: "grid", gap: "var(--space-5)", marginTop: "var(--space-5)" } : undefined}>
+        <div id="local-models-section" style={{ display: "grid", gap: "var(--space-3)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ fontWeight: 500 }}>Local AI mode</div>
+            {probe && (
+              <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                {probe.totalMemoryMb ? `${Math.round(probe.totalMemoryMb / 1024)} GB RAM · ` : ""}
+                {probe.acceleration ?? probe.arch}
+              </span>
             )}
           </div>
-        )}
 
-        <div id="local-models-section" style={{ display: "grid", gap: "var(--space-3)" }}>
-          <div style={{ fontWeight: 500 }}>Installed local model bundles</div>
-          {installedModels.length === 0 ? (
-            <div style={{ fontSize: 13, color: "var(--ink-muted)" }}>
-              No local LiteRT-LM, GGUF, or whisper.cpp bundles detected yet.
-            </div>
-          ) : (
-            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "var(--space-2)" }}>
-              {installedModels.map((model) => (
-                <li
-                  key={model.path}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    fontSize: 13,
-                    paddingBottom: "var(--space-2)",
-                    borderBottom: "1px solid var(--border-hairline)",
-                  }}
+          <div className="khairn-mode-grid">
+            {MODE_META.map((mode) => {
+              const pack = profilePacks.find((p) => p.profile === mode.id);
+              const isSelected = settings.activeProfile === mode.id;
+              const isRecommended = probe?.recommendedProfile === mode.id;
+              const isInstalled = Boolean(pack?.fullyInstalled);
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className="khairn-mode-card"
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectProfile?.(mode.id)}
                 >
-                  <span>
-                    <strong>{model.id}</strong>{" "}
-                    <span style={{ color: "var(--ink-muted)" }}>
-                      ({model.runtime} · {model.role})
-                    </span>
-                  </span>
-                  <span className="tabular-nums" style={{ color: "var(--ink-secondary)" }}>
-                    {Math.max(1, Math.round(model.sizeBytes / (1024 * 1024)))} MB
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 600, fontSize: 14 }}>{mode.label}</span>
+                    {isRecommended && (
+                      <span className="khairn-badge khairn-badge-rec">Recommended</span>
+                    )}
+                    {isInstalled && (
+                      <span className="khairn-badge khairn-badge-ready">Installed</span>
+                    )}
+                  </div>
+                  <span style={{ fontSize: 12, color: "var(--ink-secondary)" }}>{mode.desc}</span>
+                </button>
+              );
+            })}
+          </div>
 
-          {(onInstallModel || onImportModel || onOpenModelsFolder) && (
+          {activeReady ? (
             <div
               style={{
                 display: "flex",
-                flexWrap: "wrap",
+                alignItems: "center",
                 gap: "var(--space-2)",
-                marginTop: "var(--space-2)",
+                fontSize: 13,
+                color: "var(--accent-cairn)",
+                fontWeight: 500,
               }}
             >
-              {onInstallModel && (
-                <>
-                  <Button
-                    variant="primary"
-                    disabled={isInstallingModel}
-                    onClick={() => onInstallModel("whisperBase")}
-                  >
-                    Install Whisper Base (~148 MB)
-                  </Button>
-                  <Button
-                    disabled={isInstallingModel}
-                    onClick={() => onInstallModel("whisperSmall")}
-                  >
-                    Install Whisper Small (~488 MB)
-                  </Button>
-                  <Button
-                    disabled={isInstallingModel}
-                    onClick={() => onInstallModel("ollamaRecommended")}
-                  >
-                    Pull local Ollama models
-                  </Button>
-                </>
-              )}
-              {onImportModel && (
-                <Button disabled={isInstallingModel} onClick={onImportModel}>
-                  Import local model...
-                </Button>
-              )}
-              {onOpenModelsFolder && (
-                <Button variant="quiet" onClick={onOpenModelsFolder}>
-                  Open models folder
-                </Button>
-              )}
+              <span>Ready · Installed on this device</span>
             </div>
+          ) : (
+            onInstallProfile && (
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "var(--space-3)",
+                  padding: "var(--space-3)",
+                  border: "1px solid var(--border-hairline)",
+                  borderRadius: "var(--radius-md)",
+                  background: "var(--bg-canvas)",
+                }}
+              >
+                <span style={{ fontSize: 13, color: "var(--ink-secondary)" }}>{statusCaption}</span>
+                <Button
+                  variant="primary"
+                  disabled={isInstallingModel}
+                  onClick={() => onInstallProfile(settings.activeProfile)}
+                  style={{ flexShrink: 0 }}
+                >
+                  {isInstallingModel ? "Installing..." : "Install"}
+                </Button>
+              </div>
+            )
           )}
 
           {installProgress && (
             <div
               role={installProgress.error ? "alert" : "status"}
               style={{
-                fontSize: 13,
+                fontSize: 12,
                 color: installProgress.error ? "var(--signal-recording)" : "var(--ink-secondary)",
               }}
             >
@@ -279,7 +228,166 @@ export function SettingsView({
             </div>
           )}
         </div>
+
+        <div
+          style={{
+            display: "grid",
+            gap: "var(--space-4)",
+            paddingTop: "var(--space-4)",
+            borderTop: "1px solid var(--border-hairline)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
+            <div>
+              <div style={{ fontWeight: 500, fontSize: 14 }}>Transcription language</div>
+              <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                Choose Auto-detect or lock speech recognition to one language.
+              </div>
+            </div>
+            <select
+              className="khairn-input"
+              style={{ width: 150 }}
+              aria-label="Transcription language"
+              value={sttLanguage}
+              onChange={(e) => onUpdateSettings({ sttLanguage: e.target.value as SttLanguage })}
+            >
+              <option value="auto">Auto-detect</option>
+              <option value="en">English</option>
+              <option value="ru">Russian</option>
+            </select>
+          </div>
+
+          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
+            <div>
+              <div style={{ fontWeight: 500, fontSize: 14 }}>Save audio locally by default</div>
+              <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                Recordings stay on your machine and can be deleted per meeting.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.retainAudioByDefault}
+              onChange={(e) => onUpdateSettings({ retainAudioByDefault: e.target.checked })}
+            />
+          </label>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
+            <div>
+              <div style={{ fontWeight: 500, fontSize: 14 }}>Appearance</div>
+              <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+                Follow system or choose light / dark stone theme.
+              </div>
+            </div>
+            <select
+              className="khairn-input"
+              style={{ width: 150 }}
+              aria-label="Theme preference"
+              value={settings.theme}
+              onChange={(e) => onUpdateSettings({ theme: e.target.value as ThemePreference })}
+            >
+              <option value="system">System</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+        </div>
+
+        <details
+          style={{
+            paddingTop: "var(--space-3)",
+            borderTop: "1px solid var(--border-hairline)",
+            fontSize: 13,
+          }}
+        >
+          <summary style={{ cursor: "pointer", fontWeight: 500, color: "var(--ink-secondary)" }}>
+            Advanced
+          </summary>
+
+          <div style={{ display: "grid", gap: "var(--space-4)", marginTop: "var(--space-4)" }}>
+            <div style={{ display: "grid", gap: "var(--space-2)" }}>
+              <div style={{ fontWeight: 500 }}>Custom loopback endpoint (Ollama)</div>
+              <div style={{ display: "flex", gap: "var(--space-2)" }}>
+                <input
+                  className="khairn-input"
+                  aria-label="Loopback endpoint"
+                  placeholder="http://127.0.0.1:11434"
+                  value={endpointDraft}
+                  onChange={(e) => setEndpointDraft(e.target.value)}
+                />
+                <Button onClick={handleSaveEndpoint}>Save</Button>
+              </div>
+              {endpointError && (
+                <div role="alert" style={{ fontSize: 12, color: "var(--signal-recording)" }}>
+                  {endpointError}
+                </div>
+              )}
+              {runtimeStatus && (
+                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                  Active runtime: {runtimeStatus.activeBackend}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: "grid", gap: "var(--space-2)" }}>
+              <div style={{ fontWeight: 500 }}>Installed files</div>
+              {installedModels.length === 0 ? (
+                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                  No local model files detected yet.
+                </div>
+              ) : (
+                <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "var(--space-1)" }}>
+                  {installedModels.map((model) => (
+                    <li
+                      key={model.path}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 12,
+                        paddingBottom: "var(--space-1)",
+                        borderBottom: "1px solid var(--border-hairline)",
+                      }}
+                    >
+                      <span>
+                        <strong>{model.id}</strong>{" "}
+                        <span style={{ color: "var(--ink-muted)" }}>
+                          ({model.runtime} · {model.role})
+                        </span>
+                      </span>
+                      <span className="tabular-nums" style={{ color: "var(--ink-secondary)" }}>
+                        {Math.max(1, Math.round(model.sizeBytes / (1024 * 1024)))} MB
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {(onImportModel || onOpenModelsFolder) && (
+                <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap", marginTop: "var(--space-1)" }}>
+                  {onImportModel && (
+                    <Button disabled={isInstallingModel} onClick={onImportModel}>
+                      Import local model...
+                    </Button>
+                  )}
+                  {onOpenModelsFolder && (
+                    <Button variant="quiet" onClick={onOpenModelsFolder}>
+                      Open models folder
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </details>
       </div>
-    </section>
+    </div>
   );
+
+  if (onClose) {
+    return (
+      <div className="khairn-settings-backdrop" onClick={onClose}>
+        {content}
+      </div>
+    );
+  }
+  return content;
 }

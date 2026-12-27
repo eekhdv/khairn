@@ -3,6 +3,7 @@ export type MeetingState = "recording" | "stopped";
 export type Speaker = "selfUser" | "remoteParticipants";
 export type HardwareProfile = "lite" | "balanced" | "pro";
 export type ThemePreference = "system" | "light" | "dark";
+export type SttLanguage = "auto" | "en" | "ru";
 export type DiffOpKind = "equal" | "insert";
 export type CitationSourceKind = "transcriptSegment" | "knowledgeChunk";
 
@@ -154,6 +155,16 @@ export interface UserSettings {
   theme: ThemePreference;
   activeProfile: HardwareProfile;
   loopbackEndpoint: string | null;
+  sttLanguage?: SttLanguage;
+}
+
+export interface ProfilePackStatus {
+  profile: HardwareProfile;
+  sttInstalled: boolean;
+  llmInstalled: boolean;
+  fullyInstalled: boolean;
+  totalSizeMb: number;
+  missingSizeMb: number;
 }
 
 export interface HardwareProfileProbe {
