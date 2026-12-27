@@ -43,9 +43,17 @@ select:focus-visible {
 
 .khairn-shell {
   display: flex;
+  flex-direction: column;
   height: 100vh;
   overflow: hidden;
   background: var(--bg-canvas);
+}
+
+.khairn-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .khairn-left-rail {
@@ -74,7 +82,10 @@ select:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-6);
+  min-height: 54px;
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg-canvas);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -177,6 +188,7 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  min-height: 36px;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
@@ -184,7 +196,9 @@ select:focus-visible {
   color: var(--ink-primary);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
+  white-space: nowrap;
   transition: background var(--duration-micro) var(--ease-cairn),
     border-color var(--duration-micro) var(--ease-cairn);
 }
@@ -227,6 +241,118 @@ select:focus-visible {
   background: var(--bg-elevated);
   color: var(--ink-primary);
   font-size: 14px;
+}
+
+.khairn-input,
+select.khairn-btn {
+  min-height: 36px;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent-cairn);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.khairn-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background var(--duration-micro) var(--ease-cairn),
+    color var(--duration-micro) var(--ease-cairn);
+}
+
+.khairn-icon-btn:hover:not(:disabled) {
+  background: var(--accent-cairn-soft);
+  color: var(--ink-primary);
+}
+
+.khairn-warning-btn {
+  color: var(--signal-warning);
+  background: rgba(161, 98, 7, 0.1);
+}
+
+.khairn-warning-btn:hover:not(:disabled) {
+  background: rgba(161, 98, 7, 0.18);
+  color: var(--signal-warning);
+}
+
+.khairn-row-action-hover {
+  opacity: 0;
+  transition: opacity var(--duration-micro) var(--ease-cairn);
+}
+
+.khairn-history-row:hover .khairn-row-action-hover,
+.khairn-history-row:focus-within .khairn-row-action-hover {
+  opacity: 1;
+}
+
+.khairn-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(28, 27, 24, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  padding: var(--space-4);
+}
+
+.khairn-modal {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-elevated);
+  padding: var(--space-6);
+}
+
+.khairn-toast {
+  position: fixed;
+  bottom: var(--space-12);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-elevated);
+  font-size: 13px;
+  color: var(--ink-primary);
+  z-index: 50;
+}
+
+.khairn-title-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: 2px var(--space-1);
+  margin-left: calc(-1 * var(--space-1));
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: text;
+  text-align: left;
+}
+
+.khairn-title-inline-btn:hover {
+  background: var(--accent-cairn-soft);
 }
 
 .khairn-title-input {

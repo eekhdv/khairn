@@ -6,10 +6,21 @@ interface TranscriptBarProps {
   segments: TranscriptSegment[];
   levels: AudioLevels;
   isOpen: boolean;
+  sttReady?: boolean;
+  isRecording?: boolean;
   onToggle: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function TranscriptBar({ segments, levels, isOpen, onToggle }: TranscriptBarProps) {
+export function TranscriptBar({
+  segments,
+  levels,
+  isOpen,
+  sttReady = true,
+  isRecording = false,
+  onToggle,
+  onOpenSettings,
+}: TranscriptBarProps) {
   const micActive = levels.micRms > 0.03;
   const remoteActive = levels.systemRms > 0.03;
 
@@ -22,9 +33,26 @@ export function TranscriptBar({ segments, levels, isOpen, onToggle }: Transcript
           aria-live="polite"
         >
           {segments.length === 0 ? (
-            <p style={{ color: "var(--ink-muted)", fontSize: 13, margin: 0 }}>
-              Transcript appears here as you speak or replay a session.
-            </p>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "var(--space-3)",
+                flexWrap: "wrap",
+              }}
+            >
+              <p style={{ color: "var(--ink-muted)", fontSize: 13, margin: 0 }}>
+                {isRecording && !sttReady
+                  ? "Recording locally. Install a local Whisper model in Settings to enable live transcription."
+                  : "Transcript appears here as you speak or replay a session."}
+              </p>
+              {isRecording && !sttReady && onOpenSettings && (
+                <Button variant="quiet" onClick={onOpenSettings}>
+                  Open Settings
+                </Button>
+              )}
+            </div>
           ) : (
             <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "8px" }}>
               {segments.map((seg) => (

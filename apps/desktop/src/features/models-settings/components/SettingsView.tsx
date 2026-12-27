@@ -3,6 +3,8 @@ import type {
   HardwareProfile,
   HardwareProfileProbe,
   InstalledModel,
+  ModelInstallProgress,
+  ModelInstallTarget,
   RuntimeStatus,
   ThemePreference,
   UserSettings,
@@ -15,9 +17,14 @@ interface SettingsViewProps {
   probe: HardwareProfileProbe | null;
   runtimeStatus?: RuntimeStatus | null;
   installedModels?: InstalledModel[];
+  installProgress?: ModelInstallProgress | null;
+  isInstallingModel?: boolean;
   onUpdateSettings: (patch: { retainAudioByDefault?: boolean; theme?: ThemePreference }) => void;
   onSelectProfile?: (profile: HardwareProfile) => void;
   onSaveEndpoint: (url: string | null) => void;
+  onInstallModel?: (target: ModelInstallTarget) => void;
+  onImportModel?: () => void;
+  onOpenModelsFolder?: () => void;
 }
 
 export function SettingsView({
@@ -25,9 +32,14 @@ export function SettingsView({
   probe,
   runtimeStatus = null,
   installedModels = [],
+  installProgress = null,
+  isInstallingModel = false,
   onUpdateSettings,
   onSelectProfile,
   onSaveEndpoint,
+  onInstallModel,
+  onImportModel,
+  onOpenModelsFolder,
 }: SettingsViewProps) {
   const [endpointDraft, setEndpointDraft] = useState(settings.loopbackEndpoint ?? "");
   const [endpointError, setEndpointError] = useState<string | null>(null);
@@ -134,9 +146,8 @@ export function SettingsView({
           )}
           {runtimeStatus && !runtimeStatus.sttReady && (
             <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-              Local speech-to-text is not set up yet. Install whisper.cpp (for example{" "}
-              <code>brew install whisper-cpp</code> on macOS) and place a <code>ggml-*.bin</code>{" "}
-              model in your Khairn models folder for live transcription.
+              Local speech-to-text is not set up yet. Install a Whisper model below for live
+              transcription.
             </div>
           )}
         </div>
@@ -152,11 +163,10 @@ export function SettingsView({
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
-              gap: "var(--space-3)",
-              flexWrap: "wrap",
+              gap: "var(--space-4)",
             }}
           >
-            <div>
+            <div style={{ minWidth: 0 }}>
               <strong style={{ color: "var(--ink-primary)" }}>Hardware</strong> · {probe.os}/{probe.arch} ·{" "}
               <span className="tabular-nums">{probe.logicalCpus}</span> CPUs
               {probe.totalMemoryMb ? (
@@ -169,14 +179,17 @@ export function SettingsView({
               {" "}· recommended profile: <strong>{probe.recommendedProfile}</strong>
             </div>
             {onSelectProfile && probe.recommendedProfile !== settings.activeProfile && (
-              <Button variant="quiet" onClick={() => onSelectProfile(probe.recommendedProfile)}>
+              <Button
+                style={{ flexShrink: 0 }}
+                onClick={() => onSelectProfile(probe.recommendedProfile)}
+              >
                 Use recommended
               </Button>
             )}
           </div>
         )}
 
-        <div style={{ display: "grid", gap: "var(--space-2)" }}>
+        <div id="local-models-section" style={{ display: "grid", gap: "var(--space-3)" }}>
           <div style={{ fontWeight: 500 }}>Installed local model bundles</div>
           {installedModels.length === 0 ? (
             <div style={{ fontSize: 13, color: "var(--ink-muted)" }}>
@@ -207,6 +220,63 @@ export function SettingsView({
                 </li>
               ))}
             </ul>
+          )}
+
+          {(onInstallModel || onImportModel || onOpenModelsFolder) && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "var(--space-2)",
+                marginTop: "var(--space-2)",
+              }}
+            >
+              {onInstallModel && (
+                <>
+                  <Button
+                    variant="primary"
+                    disabled={isInstallingModel}
+                    onClick={() => onInstallModel("whisperBase")}
+                  >
+                    Install Whisper Base (~148 MB)
+                  </Button>
+                  <Button
+                    disabled={isInstallingModel}
+                    onClick={() => onInstallModel("whisperSmall")}
+                  >
+                    Install Whisper Small (~488 MB)
+                  </Button>
+                  <Button
+                    disabled={isInstallingModel}
+                    onClick={() => onInstallModel("ollamaRecommended")}
+                  >
+                    Pull local Ollama models
+                  </Button>
+                </>
+              )}
+              {onImportModel && (
+                <Button disabled={isInstallingModel} onClick={onImportModel}>
+                  Import local model...
+                </Button>
+              )}
+              {onOpenModelsFolder && (
+                <Button variant="quiet" onClick={onOpenModelsFolder}>
+                  Open models folder
+                </Button>
+              )}
+            </div>
+          )}
+
+          {installProgress && (
+            <div
+              role={installProgress.error ? "alert" : "status"}
+              style={{
+                fontSize: 13,
+                color: installProgress.error ? "var(--signal-recording)" : "var(--ink-secondary)",
+              }}
+            >
+              {installProgress.error ?? installProgress.message}
+            </div>
           )}
         </div>
       </div>

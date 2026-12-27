@@ -192,3 +192,31 @@ export interface RuntimeStatus {
   schedulerDepth: number;
   scheduler: SchedulerSnapshot;
 }
+
+export type ModelInstallTarget = "whisperBase" | "whisperSmall" | "ollamaRecommended";
+
+export interface ModelInstallProgress {
+  target: string;
+  stage: string;
+  message: string;
+  error?: string | null;
+}
+
+export interface ModelInstallResponse {
+  installed: boolean;
+  target: string;
+  message: string;
+  installedPath: string | null;
+}
+
+export interface ImportedModelResponse {
+  imported: boolean;
+  filename: string | null;
+  models: InstalledModel[];
+}
+
+export interface SavedMarkdownResponse {
+  savedPath: string;
+  filename: string;
+  markdown: string;
+}

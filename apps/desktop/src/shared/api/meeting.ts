@@ -132,6 +132,70 @@ export async function deleteMeetingAudio(meetingId: string): Promise<MeetingDeta
   );
 }
 
+export async function createDraftMeeting(title?: string): Promise<MeetingSummary> {
+  return callIpc<MeetingSummary>(
+    "meeting_create_draft",
+    { input: { title } },
+    () => {
+      const ts = Date.now();
+      const created: MeetingSummary = {
+        id: `draft-${ts}`,
+        title: title?.trim() || "Untitled Notes",
+        state: "stopped",
+        captureMode: "micOnly",
+        startedAtMs: ts,
+        endedAtMs: ts,
+        audioRetained: false,
+        segmentCount: 0,
+        shorthandCount: 0,
+      };
+      mockMeetings.unshift(created);
+      return created;
+    },
+  );
+}
+
+export async function renameMeeting(
+  meetingId: string,
+  title: string,
+  detectedApp?: string,
+): Promise<MeetingDetail> {
+  return callIpc<MeetingDetail>(
+    "meeting_rename",
+    { input: { meetingId, title, detectedApp } },
+    () => {
+      const clean = title.trim();
+      const finalTitle =
+        detectedApp && !clean.toLowerCase().includes(detectedApp.toLowerCase())
+          ? `${clean} · ${detectedApp}`
+          : clean;
+      const found = mockMeetings.find((m) => m.id === meetingId);
+      if (found) {
+        found.title = finalTitle;
+      }
+      return {
+        id: meetingId,
+        title: finalTitle,
+        state: found?.state ?? "stopped",
+        captureMode: found?.captureMode ?? "micOnly",
+        startedAtMs: found?.startedAtMs ?? Date.now(),
+        endedAtMs: found?.endedAtMs ?? null,
+        audioRetained: found?.audioRetained ?? false,
+        audioPath: null,
+        profileUsed: "balanced",
+      };
+    },
+  );
+}
+
+export async function openMeetingAudioFolder(meetingId: string): Promise<{ opened: boolean }> {
+  return callIpc<{ opened: boolean }>(
+    "meeting_open_audio_folder",
+    { input: { meetingId } },
+    () => ({ opened: true }),
+  );
+}
+
 export function onAudioLevels(
   handler: (payload: AudioLevels & { meetingId: string }) => void,
 ) {

@@ -1,5 +1,5 @@
 import { callIpc, subscribeIpc } from "./client";
-import type { DiffOp, EnhancedBlock, ShorthandBlock } from "./types";
+import type { DiffOp, EnhancedBlock, SavedMarkdownResponse, ShorthandBlock } from "./types";
 
 export async function upsertShorthandBlock(input: {
   meetingId: string;
@@ -50,6 +50,26 @@ export async function exportNotesMarkdown(
     "notes_export_markdown",
     { input: { meetingId } },
     () => ({ markdown: "", suggestedFilename: "khairn-notes.md" }),
+  );
+}
+
+export async function saveNotesMarkdownFile(meetingId: string): Promise<SavedMarkdownResponse> {
+  return callIpc<SavedMarkdownResponse>(
+    "notes_save_markdown_file",
+    { input: { meetingId } },
+    () => ({
+      savedPath: `/Downloads/khairn-${meetingId}.md`,
+      filename: `khairn-${meetingId}.md`,
+      markdown: "",
+    }),
+  );
+}
+
+export async function revealSavedMarkdownFile(path: string): Promise<{ opened: boolean }> {
+  return callIpc<{ opened: boolean }>(
+    "notes_reveal_file",
+    { input: { path } },
+    () => ({ opened: true }),
   );
 }
 

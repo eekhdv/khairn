@@ -1,10 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   MeetingDetailPayload,
   MeetingSearchHit,
   MeetingSummary,
 } from "@/entities/meeting";
-import { formatElapsed } from "@/shared/lib/format-timestamp";
+import type { EnhancedBlock } from "@/shared/api/types";
+import {
+  formatDuration,
+  formatElapsed,
+  formatMeetingDateTime,
+  pluralize,
+} from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
 import { DiffSpan } from "@/shared/ui/DiffSpan";
 
@@ -15,8 +21,35 @@ interface MeetingHistoryViewProps {
   onSearch: (query: string) => void;
   onSelectMeeting: (meetingId: string) => void;
   onCloseDetail: () => void;
+  onRenameMeeting?: (meetingId: string, title: string) => void;
+  onDeleteMeeting?: (meetingId: string) => void;
   onDeleteAudio: (meetingId: string) => void;
+  onOpenAudioFolder?: (meetingId: string) => void;
   onExportMarkdown: (meetingId: string) => void;
+}
+
+function PencilIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M11.6 2.4L13.6 4.4L5.2 12.8L2.4 13.6L3.2 10.8L11.6 2.4Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function latestEnhancedByAnchor(enhanced: EnhancedBlock[]): Map<string, EnhancedBlock> {
+  const map = new Map<string, EnhancedBlock>();
+  for (const block of enhanced) {
+    const prev = map.get(block.shorthandBlockId);
+    if (!prev || block.revision >= prev.revision) {
+      map.set(block.shorthandBlockId, block);
+    }
+  }
+  return map;
 }
 
 export function MeetingHistoryView({
@@ -26,14 +59,44 @@ export function MeetingHistoryView({
   onSearch,
   onSelectMeeting,
   onCloseDetail,
+  onRenameMeeting,
+  onDeleteMeeting,
   onDeleteAudio,
+  onOpenAudioFolder,
   onExportMarkdown,
 }: MeetingHistoryViewProps) {
   const [query, setQuery] = useState("");
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [rowTitleDraft, setRowTitleDraft] = useState("");
+  const [editingDetailTitle, setEditingDetailTitle] = useState(false);
+  const [detailTitleDraft, setDetailTitleDraft] = useState("");
+
+  useEffect(() => {
+    setEditingDetailTitle(false);
+    setDetailTitleDraft(selectedDetail?.meeting.title ?? "");
+  }, [selectedDetail?.meeting.id, selectedDetail?.meeting.title]);
+
+  const commitRowRename = (meetingId: string, originalTitle: string) => {
+    const trimmed = rowTitleDraft.trim();
+    setEditingRowId(null);
+    if (trimmed && trimmed !== originalTitle) {
+      onRenameMeeting?.(meetingId, trimmed);
+    }
+  };
+
+  const commitDetailRename = (meetingId: string, originalTitle: string) => {
+    const trimmed = detailTitleDraft.trim();
+    setEditingDetailTitle(false);
+    if (trimmed && trimmed !== originalTitle) {
+      onRenameMeeting?.(meetingId, trimmed);
+    }
+  };
 
   if (selectedDetail) {
-    const latestByAnchor = new Map(
-      selectedDetail.enhanced.map((block) => [block.shorthandBlockId, block]),
+    const latestByAnchor = latestEnhancedByAnchor(selectedDetail.enhanced);
+    const duration = formatDuration(
+      selectedDetail.meeting.startedAtMs,
+      selectedDetail.meeting.endedAtMs,
     );
 
     return (
@@ -45,29 +108,84 @@ export function MeetingHistoryView({
             alignItems: "center",
             gap: "var(--space-3)",
             marginBottom: "var(--space-6)",
+            flexWrap: "wrap",
           }}
         >
           <Button variant="quiet" onClick={onCloseDetail}>
             ← Back to History
           </Button>
-          <div style={{ display: "flex", gap: "var(--space-2)" }}>
+          <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
             <Button variant="quiet" onClick={() => onExportMarkdown(selectedDetail.meeting.id)}>
               Export .md
             </Button>
+            {selectedDetail.meeting.audioRetained && onOpenAudioFolder && (
+              <Button variant="quiet" onClick={() => onOpenAudioFolder(selectedDetail.meeting.id)}>
+                Open audio folder
+              </Button>
+            )}
             {selectedDetail.meeting.audioRetained && (
               <Button variant="quiet" onClick={() => onDeleteAudio(selectedDetail.meeting.id)}>
                 Delete audio
               </Button>
             )}
+            {onDeleteMeeting && (
+              <Button variant="quiet" onClick={() => onDeleteMeeting(selectedDetail.meeting.id)}>
+                Delete meeting
+              </Button>
+            )}
           </div>
         </div>
 
-        <h1 style={{ fontSize: 22, fontWeight: 600, margin: "0 0 var(--space-1)" }}>
-          {selectedDetail.meeting.title}
-        </h1>
+        {editingDetailTitle ? (
+          <input
+            className="khairn-input"
+            aria-label="Edit meeting title"
+            autoFocus
+            value={detailTitleDraft}
+            onChange={(e) => setDetailTitleDraft(e.target.value)}
+            onBlur={() =>
+              commitDetailRename(selectedDetail.meeting.id, selectedDetail.meeting.title)
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitDetailRename(selectedDetail.meeting.id, selectedDetail.meeting.title);
+              } else if (e.key === "Escape") {
+                setDetailTitleDraft(selectedDetail.meeting.title);
+                setEditingDetailTitle(false);
+              }
+            }}
+            style={{ fontSize: 22, fontWeight: 600, marginBottom: "var(--space-2)" }}
+          />
+        ) : (
+          <h1 style={{ margin: "0 0 var(--space-1)" }}>
+            <button
+              type="button"
+              className="khairn-title-inline-btn"
+              title="Click to rename meeting"
+              onClick={() => {
+                setDetailTitleDraft(selectedDetail.meeting.title);
+                setEditingDetailTitle(true);
+              }}
+            >
+              <span>{selectedDetail.meeting.title}</span>
+              <PencilIcon />
+            </button>
+          </h1>
+        )}
+
         <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 var(--space-6)" }}>
-          <span>{selectedDetail.meeting.audioRetained ? "Audio saved" : "Audio removed"}</span> ·{" "}
-          <span className="tabular-nums">{selectedDetail.segments.length}</span> segments
+          <span>{formatMeetingDateTime(selectedDetail.meeting.startedAtMs)}</span>
+          {duration ? (
+            <>
+              {" "}
+              · <span className="tabular-nums">{duration}</span>
+            </>
+          ) : null}{" "}
+          · <span>{selectedDetail.meeting.audioRetained ? "Audio saved" : "Audio removed"}</span> ·{" "}
+          <span className="tabular-nums">
+            {pluralize(selectedDetail.segments.length, "segment")}
+          </span>
         </p>
 
         <h2 style={{ fontSize: 13, color: "var(--ink-muted)", fontWeight: 500 }}>Notes</h2>
@@ -182,44 +300,89 @@ export function MeetingHistoryView({
         {meetings.length === 0 ? (
           <li style={{ color: "var(--ink-muted)", fontSize: 14 }}>No meetings recorded yet.</li>
         ) : (
-          meetings.map((meeting) => (
-            <li
-              key={meeting.id}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "var(--space-4)",
-                paddingBottom: "var(--space-3)",
-                borderBottom: "1px solid var(--border-hairline)",
-              }}
-            >
-              <div>
-                <button
-                  type="button"
-                  className="khairn-btn khairn-btn-quiet"
-                  style={{ padding: 0, fontWeight: 500, fontSize: 15 }}
-                  onClick={() => onSelectMeeting(meeting.id)}
-                >
-                  {meeting.title}
-                </button>
-                <div style={{ fontSize: 12, color: "var(--ink-muted)" }} className="tabular-nums">
-                  {meeting.segmentCount} segments ·{" "}
-                  {meeting.audioRetained ? "Audio saved" : "Audio removed"}
+          meetings.map((meeting) => {
+            const duration = formatDuration(meeting.startedAtMs, meeting.endedAtMs);
+            const isEditing = editingRowId === meeting.id;
+            return (
+              <li
+                key={meeting.id}
+                className="khairn-history-row"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "var(--space-4)",
+                  paddingBottom: "var(--space-3)",
+                  borderBottom: "1px solid var(--border-hairline)",
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
+                    {isEditing ? (
+                      <input
+                        className="khairn-input"
+                        aria-label="Rename meeting title"
+                        autoFocus
+                        value={rowTitleDraft}
+                        onChange={(e) => setRowTitleDraft(e.target.value)}
+                        onBlur={() => commitRowRename(meeting.id, meeting.title)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitRowRename(meeting.id, meeting.title);
+                          } else if (e.key === "Escape") {
+                            setEditingRowId(null);
+                          }
+                        }}
+                        style={{ maxWidth: 320, fontSize: 14 }}
+                      />
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="khairn-btn khairn-btn-quiet"
+                          style={{ padding: 0, minHeight: "auto", fontWeight: 500, fontSize: 15 }}
+                          onClick={() => onSelectMeeting(meeting.id)}
+                        >
+                          {meeting.title}
+                        </button>
+                        {onRenameMeeting && (
+                          <button
+                            type="button"
+                            className="khairn-icon-btn khairn-row-action-hover"
+                            aria-label={`Rename ${meeting.title}`}
+                            title="Rename meeting"
+                            onClick={() => {
+                              setRowTitleDraft(meeting.title);
+                              setEditingRowId(meeting.id);
+                            }}
+                          >
+                            <PencilIcon />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }} className="tabular-nums">
+                    {formatMeetingDateTime(meeting.startedAtMs)}
+                    {duration ? ` · ${duration}` : ""} ·{" "}
+                    {pluralize(meeting.segmentCount, "segment")} ·{" "}
+                    {meeting.audioRetained ? "Audio saved" : "Audio removed"}
+                  </div>
                 </div>
-              </div>
-              <div style={{ display: "flex", gap: "var(--space-2)" }}>
-                <Button variant="quiet" onClick={() => onExportMarkdown(meeting.id)}>
-                  Export
-                </Button>
-                {meeting.audioRetained && (
-                  <Button variant="quiet" onClick={() => onDeleteAudio(meeting.id)}>
-                    Delete audio
+                <div style={{ display: "flex", gap: "var(--space-2)", flexShrink: 0 }}>
+                  <Button variant="quiet" onClick={() => onExportMarkdown(meeting.id)}>
+                    Export
                   </Button>
-                )}
-              </div>
-            </li>
-          ))
+                  {meeting.audioRetained && (
+                    <Button variant="quiet" onClick={() => onDeleteAudio(meeting.id)}>
+                      Delete audio
+                    </Button>
+                  )}
+                </div>
+              </li>
+            );
+          })
         )}
       </ul>
     </section>

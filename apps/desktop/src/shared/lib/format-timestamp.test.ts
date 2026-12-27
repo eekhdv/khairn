@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatElapsed } from "./format-timestamp";
+import {
+  formatDefaultMeetingTitle,
+  formatDuration,
+  formatElapsed,
+  formatMeetingDateTime,
+  pluralize,
+} from "./format-timestamp";
 
 describe("formatElapsed", () => {
   it("formats sub-hour elapsed durations as mm:ss", () => {
@@ -9,5 +15,28 @@ describe("formatElapsed", () => {
 
   it("formats multi-hour elapsed durations as h:mm:ss", () => {
     expect(formatElapsed(3_661_000)).toBe("1:01:01");
+  });
+});
+
+describe("formatMeetingDateTime and helpers", () => {
+  it("formats meeting date/time and default title with optional app suffix", () => {
+    const sample = new Date(2026, 11, 27, 14, 5).getTime();
+    expect(formatMeetingDateTime(sample)).toBe("Dec 27, 14:05");
+    expect(formatDefaultMeetingTitle(sample)).toBe("Meeting · Dec 27, 14:05");
+    expect(formatDefaultMeetingTitle(sample, "Zoom")).toBe("Meeting · Dec 27, 14:05 · Zoom");
+  });
+
+  it("formats duration cleanly", () => {
+    expect(formatDuration(1000, null)).toBeNull();
+    expect(formatDuration(1000, 1000)).toBeNull();
+    expect(formatDuration(0, 42_000)).toBe("42s");
+    expect(formatDuration(0, 27 * 60_000)).toBe("27m");
+    expect(formatDuration(0, 75 * 60_000)).toBe("1h 15m");
+  });
+
+  it("pluralizes counts properly", () => {
+    expect(pluralize(0, "segment")).toBe("0 segments");
+    expect(pluralize(1, "segment")).toBe("1 segment");
+    expect(pluralize(2, "segment")).toBe("2 segments");
   });
 });

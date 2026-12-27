@@ -39,6 +39,10 @@ export async function searchKb(
   return callIpc<RankedChunkHit[]>("kb_search", { input: { query, limit } }, () => []);
 }
 
+export async function pickKbPath(): Promise<{ path: string | null }> {
+  return callIpc<{ path: string | null }>("kb_pick_path", undefined, () => ({ path: null }));
+}
+
 export function onKbIndexProgress(handler: (payload: KbIndexProgressEvent) => void) {
   return subscribeIpc("khairn://kb/index-progress", handler);
 }

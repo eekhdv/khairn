@@ -2,7 +2,11 @@ import { callIpc, subscribeIpc } from "./client";
 import type {
   HardwareProfile,
   HardwareProfileProbe,
+  ImportedModelResponse,
   InstalledModel,
+  ModelInstallProgress,
+  ModelInstallResponse,
+  ModelInstallTarget,
   RuntimeStatus,
   ThemePreference,
   UserSettings,
@@ -96,4 +100,35 @@ export async function setLoopbackEndpoint(url: string | null): Promise<UserSetti
 
 export function onModelsStatus(handler: (status: RuntimeStatus) => void) {
   return subscribeIpc("khairn://models/status", handler);
+}
+
+export async function openModelsFolder(): Promise<{ opened: boolean }> {
+  return callIpc<{ opened: boolean }>("models_open_folder", undefined, () => ({ opened: true }));
+}
+
+export async function importLocalModelFile(): Promise<ImportedModelResponse> {
+  return callIpc<ImportedModelResponse>(
+    "models_import_local_file",
+    undefined,
+    () => ({ imported: false, filename: null, models: [] }),
+  );
+}
+
+export async function installLocalModel(
+  target: ModelInstallTarget,
+): Promise<ModelInstallResponse> {
+  return callIpc<ModelInstallResponse>(
+    "models_install_local",
+    { input: { target } },
+    () => ({
+      installed: true,
+      target,
+      message: `Simulated install completed for ${target}.`,
+      installedPath: null,
+    }),
+  );
+}
+
+export function onModelInstallProgress(handler: (progress: ModelInstallProgress) => void) {
+  return subscribeIpc("khairn://models/install-progress", handler);
 }

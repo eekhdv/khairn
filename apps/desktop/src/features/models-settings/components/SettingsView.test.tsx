@@ -68,7 +68,11 @@ describe("SettingsView", () => {
     expect(onSaveEndpoint).not.toHaveBeenCalled();
   });
 
-  it("shows a calm setup hint when local whisper STT is not installed", () => {
+  it("shows local model install actions and progress when STT is not installed", () => {
+    const onInstallModel = vi.fn();
+    const onImportModel = vi.fn();
+    const onOpenModelsFolder = vi.fn();
+
     render(
       <SettingsView
         settings={{
@@ -87,11 +91,29 @@ describe("SettingsView", () => {
           schedulerDepth: 0,
           scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
         }}
+        installProgress={{
+          target: "whisperBase",
+          stage: "downloading",
+          message: "Downloading ggml-base.bin...",
+        }}
         onUpdateSettings={vi.fn()}
         onSaveEndpoint={vi.fn()}
+        onInstallModel={onInstallModel}
+        onImportModel={onImportModel}
+        onOpenModelsFolder={onOpenModelsFolder}
       />,
     );
 
     expect(screen.getByText(/Local speech-to-text is not set up yet/i)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Downloading ggml-base.bin...");
+
+    fireEvent.click(screen.getByRole("button", { name: "Install Whisper Base (~148 MB)" }));
+    expect(onInstallModel).toHaveBeenCalledWith("whisperBase");
+
+    fireEvent.click(screen.getByRole("button", { name: "Import local model..." }));
+    expect(onImportModel).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open models folder" }));
+    expect(onOpenModelsFolder).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,21 +4,28 @@ import { HybridNotesCanvas } from "@/features/hybrid-notes";
 import { KnowledgeBaseView } from "@/features/knowledge-base";
 import { LiveQaPanel } from "@/features/live-qa";
 import { MeetingHistoryView } from "@/features/meeting-history";
-import { MeetingHeaderControls, TranscriptBar } from "@/features/meeting-live";
+import {
+  MeetingHeaderControls,
+  SaveMeetingModal,
+  TranscriptBar,
+} from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
   addKbSource,
   askQa,
   cancelQa,
+  createDraftMeeting,
+  deleteMeeting,
   deleteMeetingAudio,
   deleteShorthandBlock,
   dismissContextCard,
   enhanceNotesNow,
-  exportNotesMarkdown,
   getHardwareProbe,
   getMeetingDetail,
   getModelsStatus,
   getSettings,
+  importLocalModelFile,
+  installLocalModel,
   listContextCards,
   listInstalledModels,
   listKbSources,
@@ -27,15 +34,22 @@ import {
   onAudioLevels,
   onContextCard,
   onKbIndexProgress,
+  onModelInstallProgress,
   onModelsStatus,
   onNotesEnhanced,
   onQaComplete,
   onQaError,
   onQaToken,
   onTranscriptSegment,
+  openMeetingAudioFolder,
+  openModelsFolder,
+  pickKbPath,
   pinContextCard,
   reindexKbSource,
   removeKbSource,
+  renameMeeting,
+  revealSavedMarkdownFile,
+  saveNotesMarkdownFile,
   searchHistory,
   searchKb,
   selectHardwareProfile,
@@ -57,6 +71,8 @@ import type {
   MeetingDetailPayload,
   MeetingSearchHit,
   MeetingSummary,
+  ModelInstallProgress,
+  ModelInstallTarget,
   QaAnswer,
   QaScope,
   RankedChunkHit,
@@ -66,6 +82,8 @@ import type {
   TranscriptSegment,
   UserSettings,
 } from "@/shared/api/types";
+import { formatDefaultMeetingTitle } from "@/shared/lib/format-timestamp";
+import { Button } from "@/shared/ui/Button";
 import { WorkspaceLayout, type NavSection } from "./WorkspaceLayout";
 
 export function App() {
@@ -80,6 +98,9 @@ export function App() {
   );
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [activeMeeting, setActiveMeeting] = useState<MeetingSummary | null>(null);
+  const activeMeetingRef = useRef<MeetingSummary | null>(null);
+  const [pendingSaveMeeting, setPendingSaveMeeting] = useState<MeetingSummary | null>(null);
+  const [savedToast, setSavedToast] = useState<{ filename: string; path: string } | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [levels, setLevels] = useState<AudioLevels>({
@@ -115,7 +136,13 @@ export function App() {
   const [probe, setProbe] = useState<HardwareProfileProbe | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [installedModels, setInstalledModels] = useState<InstalledModel[]>([]);
+  const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null);
+  const [isInstallingModel, setIsInstallingModel] = useState(false);
   const enhanceTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    activeMeetingRef.current = activeMeeting;
+  }, [activeMeeting]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
@@ -187,7 +214,7 @@ export function App() {
 
     track(
       onTranscriptSegment((payload) => {
-        if (!active) return;
+        if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
         setSegments((prev) =>
           prev.some((s) => s.id === payload.segment.id)
             ? prev.map((s) => (s.id === payload.segment.id ? payload.segment : s))
@@ -198,7 +225,7 @@ export function App() {
 
     track(
       onNotesEnhanced((payload) => {
-        if (!active) return;
+        if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
         setEnhanced((prev) => [...prev, payload.enhancedBlock]);
         setIsEnhancing(false);
       }),
@@ -206,7 +233,7 @@ export function App() {
 
     track(
       onAudioLevels((payload) => {
-        if (!active) return;
+        if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
         setLevels({
           micRms: payload.micRms,
           systemRms: payload.systemRms,
@@ -219,6 +246,13 @@ export function App() {
       onModelsStatus((status) => {
         if (!active) return;
         setRuntimeStatus(status);
+      }),
+    );
+
+    track(
+      onModelInstallProgress((progress) => {
+        if (!active) return;
+        setInstallProgress(progress);
       }),
     );
 
@@ -237,7 +271,7 @@ export function App() {
 
     track(
       onContextCard((payload) => {
-        if (!active) return;
+        if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
         setCards((prev) =>
           prev.some((c) => c.id === payload.card.id) ? prev : [payload.card, ...prev],
         );
@@ -280,12 +314,25 @@ export function App() {
     };
   }, []);
 
+  const handleOpenModelsSettings = () => {
+    setSection("settings");
+    window.setTimeout(() => {
+      document.getElementById("local-models-section")?.scrollIntoView({ behavior: "smooth" });
+    }, 60);
+  };
+
   const handleStart = async () => {
     setCaptureError(null);
+    setShorthand([]);
+    setEnhanced([]);
+    setSegments([]);
+    setCards([]);
+    setElapsedMs(0);
     try {
       const created = await startMeeting({ title, captureMode });
+      activeMeetingRef.current = created;
       setActiveMeeting(created);
-      setElapsedMs(0);
+      setSection("live");
       setSegments(await listTranscript(created.id));
       setCards(await listContextCards(created.id));
       setMeetings(await listMeetings());
@@ -297,7 +344,19 @@ export function App() {
   const handleStop = async () => {
     if (!activeMeeting) return;
     const stopped = await stopMeeting(activeMeeting.id);
+    activeMeetingRef.current = stopped;
     setActiveMeeting(stopped);
+    setMeetings(await listMeetings());
+    setPendingSaveMeeting(stopped);
+  };
+
+  const handleCommitStopTitle = async (chosenTitle: string) => {
+    if (!pendingSaveMeeting) return;
+    const targetId = pendingSaveMeeting.id;
+    setPendingSaveMeeting(null);
+    const updated = await renameMeeting(targetId, chosenTitle);
+    setTitle(updated.title);
+    setActiveMeeting((prev) => (prev && prev.id === targetId ? { ...prev, title: updated.title } : prev));
     setMeetings(await listMeetings());
   };
 
@@ -313,20 +372,20 @@ export function App() {
   };
 
   const handleAddShorthand = async (text: string) => {
-    const meetingId = activeMeeting?.id ?? (await startMeeting({ title, captureMode: "replay" })).id;
-    if (!activeMeeting) {
-      const list = await listMeetings();
-      setMeetings(list);
-      const created = list.find((m) => m.id === meetingId) ?? null;
-      setActiveMeeting(created);
+    let targetMeeting = activeMeeting;
+    if (!targetMeeting) {
+      targetMeeting = await createDraftMeeting(title);
+      activeMeetingRef.current = targetMeeting;
+      setActiveMeeting(targetMeeting);
+      setMeetings(await listMeetings());
     }
     const block = await upsertShorthandBlock({
-      meetingId,
+      meetingId: targetMeeting.id,
       text,
       orderIndex: shorthand.length,
     });
     setShorthand((prev) => [...prev, block]);
-    scheduleAutoEnhance(meetingId);
+    scheduleAutoEnhance(targetMeeting.id);
   };
 
   const handleDeleteShorthand = async (blockId: string) => {
@@ -348,11 +407,44 @@ export function App() {
   const handleExportMarkdown = async (meetingId?: string) => {
     const targetId = meetingId ?? activeMeeting?.id;
     if (!targetId) return;
-    await exportNotesMarkdown(targetId);
+    try {
+      const res = await saveNotesMarkdownFile(targetId);
+      setSavedToast({ filename: res.filename, path: res.savedPath });
+    } catch (err) {
+      setCaptureError(err instanceof Error ? err.message : "Could not export markdown file.");
+    }
   };
 
   const handleSelectMeeting = async (meetingId: string) => {
     setSelectedDetail(await getMeetingDetail(meetingId));
+  };
+
+  const handleRenameMeeting = async (meetingId: string, newTitle: string) => {
+    const updated = await renameMeeting(meetingId, newTitle);
+    setMeetings(await listMeetings());
+    if (selectedDetail?.meeting.id === meetingId) {
+      setSelectedDetail(await getMeetingDetail(meetingId));
+    }
+    if (activeMeeting?.id === meetingId) {
+      setTitle(updated.title);
+      setActiveMeeting((prev) => (prev ? { ...prev, title: updated.title } : null));
+    }
+  };
+
+  const handleDeleteMeeting = async (meetingId: string) => {
+    await deleteMeeting(meetingId, true);
+    if (selectedDetail?.meeting.id === meetingId) {
+      setSelectedDetail(null);
+    }
+    if (activeMeeting?.id === meetingId) {
+      activeMeetingRef.current = null;
+      setActiveMeeting(null);
+      setShorthand([]);
+      setEnhanced([]);
+      setSegments([]);
+      setCards([]);
+    }
+    setMeetings(await listMeetings());
   };
 
   const handleDeleteAudio = async (meetingId: string) => {
@@ -360,6 +452,14 @@ export function App() {
     setMeetings(await listMeetings());
     if (selectedDetail?.meeting.id === meetingId) {
       setSelectedDetail(await getMeetingDetail(meetingId));
+    }
+  };
+
+  const handleOpenAudioFolder = async (meetingId: string) => {
+    try {
+      await openMeetingAudioFolder(meetingId);
+    } catch (err) {
+      setCaptureError(err instanceof Error ? err.message : "Could not open audio folder.");
     }
   };
 
@@ -452,6 +552,63 @@ export function App() {
     setRuntimeStatus(await getModelsStatus());
   };
 
+  const handleInstallModel = async (target: ModelInstallTarget) => {
+    setIsInstallingModel(true);
+    setInstallProgress({
+      target,
+      stage: "starting",
+      message: "Preparing local model installation...",
+    });
+    try {
+      const res = await installLocalModel(target);
+      setInstallProgress({ target, stage: "done", message: res.message });
+      setInstalledModels(await listInstalledModels());
+      setRuntimeStatus(await getModelsStatus());
+      setSettings(await getSettings());
+    } catch (err) {
+      setInstallProgress({
+        target,
+        stage: "error",
+        message: "",
+        error: err instanceof Error ? err.message : "Model installation failed.",
+      });
+    } finally {
+      setIsInstallingModel(false);
+    }
+  };
+
+  const handleImportModel = async () => {
+    try {
+      const res = await importLocalModelFile();
+      if (res.imported) {
+        setInstalledModels(res.models);
+        setRuntimeStatus(await getModelsStatus());
+        setInstallProgress({
+          target: "import",
+          stage: "done",
+          message: `Imported ${res.filename ?? "local model"}.`,
+        });
+      }
+    } catch (err) {
+      setInstallProgress({
+        target: "import",
+        stage: "error",
+        message: "",
+        error: err instanceof Error ? err.message : "Could not import model file.",
+      });
+    }
+  };
+
+  const isRecording = activeMeeting?.state === "recording";
+  const showModelWarning = Boolean(
+    runtimeStatus && (!runtimeStatus.sttReady || runtimeStatus.activeBackend === "mock-local"),
+  );
+  const defaultStopTitle = pendingSaveMeeting
+    ? pendingSaveMeeting.title && pendingSaveMeeting.title !== "Untitled Meeting"
+      ? pendingSaveMeeting.title
+      : formatDefaultMeetingTitle(pendingSaveMeeting.startedAtMs)
+    : "";
+
   const visibleCards = cards.filter((c) => !c.dismissed && c.citations.length > 0);
   const rightRailContent =
     qaOpen || visibleCards.length > 0 ? (
@@ -484,23 +641,32 @@ export function App() {
       topBar={
         <MeetingHeaderControls
           title={title}
-          isRecording={activeMeeting?.state === "recording"}
+          activeSection={section}
+          isRecording={isRecording}
           elapsedMs={elapsedMs}
           captureMode={captureMode}
+          showModelWarning={showModelWarning}
           onCaptureModeChange={setCaptureMode}
           onTitleChange={setTitle}
           onStart={() => void handleStart()}
           onStop={() => void handleStop()}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onOpenModelsSettings={handleOpenModelsSettings}
+          onToggleQa={() => setQaOpen((v) => !v)}
         />
       }
       bottomBar={
-        <TranscriptBar
-          segments={segments}
-          levels={levels}
-          isOpen={transcriptOpen}
-          onToggle={() => setTranscriptOpen((v) => !v)}
-        />
+        section === "live" || isRecording ? (
+          <TranscriptBar
+            segments={segments}
+            levels={levels}
+            isOpen={transcriptOpen}
+            sttReady={runtimeStatus?.sttReady ?? true}
+            isRecording={isRecording}
+            onToggle={() => setTranscriptOpen((v) => !v)}
+            onOpenSettings={handleOpenModelsSettings}
+          />
+        ) : null
       }
     >
       {captureError && (
@@ -538,7 +704,10 @@ export function App() {
           onSearch={(q) => void searchHistory(q).then(setSearchHits)}
           onSelectMeeting={(id) => void handleSelectMeeting(id)}
           onCloseDetail={() => setSelectedDetail(null)}
+          onRenameMeeting={(id, nextTitle) => void handleRenameMeeting(id, nextTitle)}
+          onDeleteMeeting={(id) => void handleDeleteMeeting(id)}
           onDeleteAudio={(id) => void handleDeleteAudio(id)}
+          onOpenAudioFolder={(id) => void handleOpenAudioFolder(id)}
           onExportMarkdown={(id) => void handleExportMarkdown(id)}
         />
       )}
@@ -548,6 +717,7 @@ export function App() {
           searchHits={kbHits}
           errorMessage={kbError}
           onAddSource={(path, label) => void handleAddKbSource(path, label)}
+          onBrowsePath={async () => (await pickKbPath()).path}
           onReindexSource={(id) => void handleReindexKbSource(id)}
           onRemoveSource={(id) => void handleRemoveKbSource(id)}
           onSearch={(q) => void searchKb(q).then(setKbHits)}
@@ -559,10 +729,46 @@ export function App() {
           probe={probe}
           runtimeStatus={runtimeStatus}
           installedModels={installedModels}
+          installProgress={installProgress}
+          isInstallingModel={isInstallingModel}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
           onSaveEndpoint={(url) => void handleSaveEndpoint(url)}
+          onInstallModel={(target) => void handleInstallModel(target)}
+          onImportModel={() => void handleImportModel()}
+          onOpenModelsFolder={() => void openModelsFolder()}
         />
+      )}
+
+      {pendingSaveMeeting && (
+        <SaveMeetingModal
+          defaultTitle={defaultStopTitle}
+          onSave={(chosen) => void handleCommitStopTitle(chosen)}
+          onSkip={() =>
+            void handleCommitStopTitle(formatDefaultMeetingTitle(pendingSaveMeeting.startedAtMs))
+          }
+        />
+      )}
+
+      {savedToast && (
+        <div className="khairn-toast" role="status">
+          <span>Saved {savedToast.filename}</span>
+          <Button
+            variant="quiet"
+            style={{ minHeight: 28, padding: "2px 8px" }}
+            onClick={() => void revealSavedMarkdownFile(savedToast.path)}
+          >
+            Show in Finder
+          </Button>
+          <Button
+            variant="quiet"
+            aria-label="Dismiss notification"
+            style={{ minHeight: 28, padding: "2px 8px" }}
+            onClick={() => setSavedToast(null)}
+          >
+            ×
+          </Button>
+        </div>
       )}
     </WorkspaceLayout>
   );

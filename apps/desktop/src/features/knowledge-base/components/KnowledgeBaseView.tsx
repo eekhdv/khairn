@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KnowledgeSource, RankedChunkHit } from "@/shared/api/types";
 import { Button } from "@/shared/ui/Button";
 
@@ -7,6 +7,7 @@ interface KnowledgeBaseViewProps {
   searchHits: RankedChunkHit[];
   errorMessage?: string | null;
   onAddSource: (path: string, label?: string) => void;
+  onBrowsePath?: () => Promise<string | null>;
   onReindexSource: (sourceId: string) => void;
   onRemoveSource: (sourceId: string) => void;
   onSearch: (query: string) => void;
@@ -17,6 +18,7 @@ export function KnowledgeBaseView({
   searchHits,
   errorMessage,
   onAddSource,
+  onBrowsePath,
   onReindexSource,
   onRemoveSource,
   onSearch,
@@ -25,6 +27,15 @@ export function KnowledgeBaseView({
   const [labelInput, setLabelInput] = useState("");
   const [queryInput, setQueryInput] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
+  const searchTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleLink = () => {
     const trimmed = pathInput.trim();
@@ -38,24 +49,58 @@ export function KnowledgeBaseView({
     setLabelInput("");
   };
 
+  const handleBrowse = async () => {
+    if (!onBrowsePath) return;
+    const picked = await onBrowsePath();
+    if (picked) {
+      setPathInput(picked);
+      setValidationError(null);
+    }
+  };
+
+  const handleSearchChange = (next: string) => {
+    setQueryInput(next);
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current);
+    }
+    searchTimerRef.current = window.setTimeout(() => {
+      searchTimerRef.current = null;
+      onSearch(next);
+    }, 200);
+  };
+
   return (
     <section className="khairn-sanctuary-inner" aria-label="Knowledge base">
       <h1 style={{ fontSize: 20, fontWeight: 600, marginTop: 0 }}>Knowledge</h1>
-      <p style={{ color: "var(--ink-secondary)", fontSize: 14 }}>
+      <p style={{ color: "var(--ink-secondary)", fontSize: 14, marginBottom: "var(--space-6)" }}>
         Link local folders, documents (Markdown, TXT, PDF, DOCX, HTML, ICS), slides (PPTX, ODP),
         and images (PNG, JPEG, WEBP, SVG) to ground Context Cards and Q&amp;A entirely on-device.
       </p>
 
-      <div style={{ display: "grid", gap: "var(--space-2)", marginBottom: "var(--space-5)" }}>
-        <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+      <div
+        style={{
+          display: "grid",
+          gap: "var(--space-3)",
+          paddingBottom: "var(--space-6)",
+          marginBottom: "var(--space-6)",
+          borderBottom: "1px solid var(--border-hairline)",
+        }}
+      >
+        <div style={{ fontSize: 13, fontWeight: 500, color: "var(--ink-secondary)" }}>
+          Link a local source
+        </div>
+        <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap", alignItems: "center" }}>
           <input
             className="khairn-input"
             aria-label="Local source path"
-            placeholder="/home/you/Documents/notes"
+            placeholder="~/Documents/notes"
             value={pathInput}
             onChange={(e) => setPathInput(e.target.value)}
-            style={{ flex: 2, minWidth: 220 }}
+            style={{ flex: 2, minWidth: 200 }}
           />
+          {onBrowsePath && (
+            <Button onClick={() => void handleBrowse()}>Browse...</Button>
+          )}
           <input
             className="khairn-input"
             aria-label="Source label"
@@ -75,17 +120,16 @@ export function KnowledgeBaseView({
         )}
       </div>
 
-      <div style={{ display: "grid", gap: "var(--space-2)", marginBottom: "var(--space-5)" }}>
+      <div style={{ display: "grid", gap: "var(--space-3)", marginBottom: "var(--space-6)" }}>
+        <div style={{ fontSize: 13, fontWeight: 500, color: "var(--ink-secondary)" }}>
+          Search indexed knowledge
+        </div>
         <input
           className="khairn-input"
           aria-label="Search knowledge"
           placeholder="Search indexed knowledge..."
           value={queryInput}
-          onChange={(e) => {
-            const next = e.target.value;
-            setQueryInput(next);
-            onSearch(next);
-          }}
+          onChange={(e) => handleSearchChange(e.target.value)}
         />
         {searchHits.length > 0 && (
           <ul
