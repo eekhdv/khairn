@@ -56,7 +56,7 @@ fn given_replay_meeting_when_enhanced_then_layer0_shorthand_is_byte_for_byte_unc
     assert_eq!(persisted_layer0.len(), 1);
     assert_eq!(persisted_layer0[0].text, original_text);
 
-    let md = export_meeting_markdown(&meeting, &persisted_layer0, &[enhanced], &[]);
+    let md = export_meeting_markdown(&meeting, &persisted_layer0, &[enhanced], &segments, &[]);
     assert!(md.contains("# Quarterly Review"));
     assert!(md.contains(original_text));
 }
@@ -260,6 +260,6 @@ fn given_loopback_ollama_server_when_enhanced_twice_then_revisions_increment_and
     let persisted = db.list_shorthand(&meeting.id).expect("layer0");
     assert_eq!(persisted[0].text, original_text);
 
-    let md = export_meeting_markdown(&meeting, &persisted, &rev2, &[]);
+    let md = export_meeting_markdown(&meeting, &persisted, &rev2, &[], &[]);
     assert!(md.contains("confirmed June 15 by Alex"));
 }

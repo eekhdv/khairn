@@ -486,4 +486,33 @@ mod tests {
         let updated_fallback = db.update_settings(&settings);
         assert!(matches!(updated_fallback, Ok(ref s) if s.stt_language == "auto"));
     }
+
+    #[test]
+    fn given_saved_meeting_when_summary_set_then_persists_and_returns_not_found_for_missing() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(meeting) =
+            db.create_meeting("Summary Test", CaptureMode::Dual, 100, "balanced", None)
+        else {
+            panic!("create meeting failed");
+        };
+        assert_eq!(meeting.summary, None);
+
+        let updated = db.set_meeting_summary(&meeting.id, "  Agreed to ship Friday.  ");
+        assert!(matches!(
+            updated,
+            Ok(ref m) if m.summary.as_deref() == Some("Agreed to ship Friday.")
+        ));
+        assert!(matches!(
+            db.get_meeting(&meeting.id),
+            Ok(ref m) if m.summary.as_deref() == Some("Agreed to ship Friday.")
+        ));
+
+        let missing_id = khairn_domain::MeetingId::try_from_str("mtg-missing").unwrap_or_default();
+        assert!(matches!(
+            db.set_meeting_summary(&missing_id, "Ghost"),
+            Err(khairn_domain::StorageError::NotFound(_))
+        ));
+    }
 }

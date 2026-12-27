@@ -101,6 +101,8 @@ pub struct Meeting {
     pub audio_retained: bool,
     pub audio_path: Option<String>,
     pub profile_used: String,
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

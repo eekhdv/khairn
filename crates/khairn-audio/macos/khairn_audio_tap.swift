@@ -69,6 +69,109 @@ private func flushAccumulatedFrames() {
     }
 }
 
+private final class MonoResampler {
+    private let sourceRate: Double
+    private let targetRate: Double
+    private let inputFormat: AVAudioFormat?
+    private let outputFormat: AVAudioFormat?
+    private let converter: AVAudioConverter?
+
+    init(sourceRate: Double, targetRate: Double) {
+        self.sourceRate = sourceRate
+        self.targetRate = targetRate
+        if abs(sourceRate - targetRate) >= 1.0,
+           let inFmt = AVAudioFormat(
+               commonFormat: .pcmFormatFloat32,
+               sampleRate: sourceRate,
+               channels: 1,
+               interleaved: false
+           ),
+           let outFmt = AVAudioFormat(
+               commonFormat: .pcmFormatInt16,
+               sampleRate: targetRate,
+               channels: 1,
+               interleaved: true
+           ),
+           let conv = AVAudioConverter(from: inFmt, to: outFmt) {
+            conv.sampleRateConverterQuality = .max
+            self.inputFormat = inFmt
+            self.outputFormat = outFmt
+            self.converter = conv
+        } else {
+            self.inputFormat = nil
+            self.outputFormat = nil
+            self.converter = nil
+        }
+    }
+
+    func convert(samples: [Float]) -> [Int16] {
+        guard !samples.isEmpty, sourceRate > 0 else { return [] }
+        if abs(sourceRate - targetRate) < 1.0 {
+            return floatMonoToResampledPcm16(
+                samples: samples,
+                sourceRate: sourceRate,
+                targetRate: targetRate
+            )
+        }
+        guard let inFmt = inputFormat,
+              let outFmt = outputFormat,
+              let conv = converter,
+              let inBuf = AVAudioPCMBuffer(
+                  pcmFormat: inFmt,
+                  frameCapacity: AVAudioFrameCount(samples.count)
+              ) else {
+            return floatMonoToResampledPcm16(
+                samples: samples,
+                sourceRate: sourceRate,
+                targetRate: targetRate
+            )
+        }
+        inBuf.frameLength = AVAudioFrameCount(samples.count)
+        if let dst = inBuf.floatChannelData?[0] {
+            for i in 0..<samples.count {
+                dst[i] = samples[i]
+            }
+        }
+        let ratio = targetRate / sourceRate
+        let outCap = AVAudioFrameCount(max(16, Int(ceil(Double(samples.count) * ratio)) + 16))
+        guard let outBuf = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: outCap) else {
+            return floatMonoToResampledPcm16(
+                samples: samples,
+                sourceRate: sourceRate,
+                targetRate: targetRate
+            )
+        }
+        var consumed = false
+        var convErr: NSError?
+        let status = conv.convert(to: outBuf, error: &convErr) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return inBuf
+        }
+        if status == .error || convErr != nil || outBuf.frameLength == 0 {
+            return floatMonoToResampledPcm16(
+                samples: samples,
+                sourceRate: sourceRate,
+                targetRate: targetRate
+            )
+        }
+        let count = Int(outBuf.frameLength)
+        guard let int16Ptr = outBuf.int16ChannelData?[0] else {
+            return []
+        }
+        var result = [Int16]()
+        result.reserveCapacity(count)
+        for i in 0..<count {
+            result.append(int16Ptr[i])
+        }
+        return result
+    }
+}
+
 private func floatMonoToResampledPcm16(
     samples: [Float],
     sourceRate: Double,
@@ -211,6 +314,7 @@ private func startMicCapture(engine: AVAudioEngine) throws {
         )
     }
 
+    let micResampler = MonoResampler(sourceRate: format.sampleRate, targetRate: TARGET_SAMPLE_RATE)
     input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
         let frames = Int(buffer.frameLength)
         guard frames > 0, let channels = buffer.floatChannelData else { return }
@@ -224,11 +328,7 @@ private func startMicCapture(engine: AVAudioEngine) throws {
         }
         let inv = 1.0 / Float(max(1, chCount))
         for i in 0..<frames { mono[i] *= inv }
-        let pcm16 = floatMonoToResampledPcm16(
-            samples: mono,
-            sourceRate: buffer.format.sampleRate,
-            targetRate: TARGET_SAMPLE_RATE
-        )
+        let pcm16 = micResampler.convert(samples: mono)
         emitFrame(channel: 0, pcm16: pcm16)
     }
 
@@ -326,6 +426,7 @@ private func startSystemTap() throws -> SystemTapHandle {
     handle.aggregateDeviceID = aggID
 
     let sourceRate = getDeviceSampleRate(aggID)
+    let sysResampler = MonoResampler(sourceRate: sourceRate, targetRate: TARGET_SAMPLE_RATE)
     var ioProcID: AudioDeviceIOProcID?
     let procStatus = AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggID, handle.queue) { _, inInputData, _, _, _ in
         let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
@@ -373,11 +474,7 @@ private func startSystemTap() throws -> SystemTapHandle {
         let inv = 1.0 / Float(totalChannels)
         for i in 0..<frameCount { mono[i] *= inv }
 
-        let pcm16 = floatMonoToResampledPcm16(
-            samples: mono,
-            sourceRate: sourceRate,
-            targetRate: TARGET_SAMPLE_RATE
-        )
+        let pcm16 = sysResampler.convert(samples: mono)
         emitFrame(channel: 1, pcm16: pcm16)
     }
 

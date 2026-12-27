@@ -6,7 +6,7 @@ use khairn_domain::{
     ShorthandBlock, ShorthandBlockId,
 };
 use khairn_inference::resolve_llm_engine_with_models_dir;
-use khairn_notes::{export_meeting_markdown, synthesize_meeting_notes};
+use khairn_notes::{export_meeting_markdown, synthesize_meeting_notes, synthesize_meeting_summary};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
@@ -232,9 +232,27 @@ pub fn notes_export_markdown(
         message: e.to_string(),
         retryable: false,
     })?;
-    let meeting = state.db.get_meeting(&meeting_id)?;
+    let mut meeting = state.db.get_meeting(&meeting_id)?;
     let shorthand = state.db.list_shorthand(&meeting_id)?;
     let enhanced = state.db.list_enhanced_blocks(&meeting_id)?;
+    let segments = state.db.list_segments(&meeting_id)?;
+    if meeting.summary.is_none() && (!segments.is_empty() || !shorthand.is_empty()) {
+        if let Ok(settings) = state.db.get_settings() {
+            if let Ok(llm) =
+                resolve_llm_engine_with_models_dir(&settings, &state.paths.models_dir, None)
+            {
+                if let Ok(Some(summary)) =
+                    synthesize_meeting_summary(&meeting.title, &segments, &shorthand, llm.as_ref())
+                {
+                    if let Ok(updated) = state.db.set_meeting_summary(&meeting_id, &summary) {
+                        meeting = updated;
+                    } else {
+                        meeting.summary = Some(summary);
+                    }
+                }
+            }
+        }
+    }
     let citations: Vec<_> = state
         .db
         .list_context_cards(&meeting_id)
@@ -243,7 +261,7 @@ pub fn notes_export_markdown(
         .filter(|card| !card.dismissed)
         .flat_map(|card| card.citations)
         .collect();
-    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &citations);
+    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &segments, &citations);
     let slug = sanitize_filename_slug(&meeting.title);
     Ok(ExportMarkdownResponse {
         markdown,
@@ -261,9 +279,27 @@ pub fn notes_save_markdown_file(
         message: e.to_string(),
         retryable: false,
     })?;
-    let meeting = state.db.get_meeting(&meeting_id)?;
+    let mut meeting = state.db.get_meeting(&meeting_id)?;
     let shorthand = state.db.list_shorthand(&meeting_id)?;
     let enhanced = state.db.list_enhanced_blocks(&meeting_id)?;
+    let segments = state.db.list_segments(&meeting_id)?;
+    if meeting.summary.is_none() && (!segments.is_empty() || !shorthand.is_empty()) {
+        if let Ok(settings) = state.db.get_settings() {
+            if let Ok(llm) =
+                resolve_llm_engine_with_models_dir(&settings, &state.paths.models_dir, None)
+            {
+                if let Ok(Some(summary)) =
+                    synthesize_meeting_summary(&meeting.title, &segments, &shorthand, llm.as_ref())
+                {
+                    if let Ok(updated) = state.db.set_meeting_summary(&meeting_id, &summary) {
+                        meeting = updated;
+                    } else {
+                        meeting.summary = Some(summary);
+                    }
+                }
+            }
+        }
+    }
     let citations: Vec<_> = state
         .db
         .list_context_cards(&meeting_id)
@@ -272,7 +308,7 @@ pub fn notes_save_markdown_file(
         .filter(|card| !card.dismissed)
         .flat_map(|card| card.citations)
         .collect();
-    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &citations);
+    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &segments, &citations);
 
     let dir = exports_dir(&state);
     std::fs::create_dir_all(&dir).map_err(|err| IpcError {

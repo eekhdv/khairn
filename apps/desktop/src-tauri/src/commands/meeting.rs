@@ -12,7 +12,8 @@ use khairn_domain::{
     MeetingId, MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock,
     Speaker, SttEngine, TranscriptSegment,
 };
-use khairn_inference::resolve_embedding_engine;
+use khairn_inference::{resolve_embedding_engine, resolve_llm_engine_with_models_dir};
+use khairn_notes::synthesize_meeting_summary;
 use khairn_rag::ContextCardGate;
 use khairn_stt::{
     discover_whisper_runtime_for_profile, TranscriptStabilizer, VadGate, WhisperCppEngine,
@@ -22,7 +23,8 @@ use tauri::{AppHandle, State};
 
 use crate::app_state::{ActiveRecordingSession, AppState};
 use crate::events::{
-    emit_audio_levels, emit_context_card, emit_meeting_state, emit_transcript_segment,
+    emit_audio_levels, emit_context_card, emit_meeting_state, emit_meeting_summary,
+    emit_transcript_segment,
 };
 use crate::ipc_error::IpcError;
 
@@ -96,15 +98,17 @@ pub struct OpenedResponse {
 
 const PRE_ROLL_SAMPLES: usize = 4_800; // 300ms @ 16 kHz
 const LIVE_MIN_FLUSH_SAMPLES: usize = 4_000; // 250ms @ 16 kHz
-const LIVE_MAX_BUFFER_SAMPLES: usize = 144_000; // 9s @ 16 kHz
-const LIVE_OVERLAP_SAMPLES: usize = 4_000; // 250ms overlap on hard max split
-const LIVE_SILENCE_HANGOVER_MS: i64 = 550;
+const LIVE_SOFT_SPLIT_SAMPLES: usize = 128_000; // 8s @ 16 kHz (split at quiet dip)
+const LIVE_MAX_BUFFER_SAMPLES: usize = 224_000; // 14s @ 16 kHz hard cap
+const LIVE_OVERLAP_SAMPLES: usize = 4_800; // 300ms overlap on hard cap split
+const LIVE_DIP_SILENCE_MS: i64 = 180; // brief gap between words after >= 8s
+const LIVE_SILENCE_HANGOVER_MS: i64 = 1_000; // preserve natural thinking pauses
 const VAD_ONSET_RMS: f32 = 0.0055;
 const VAD_RELEASE_RMS: f32 = 0.0035;
 
-/// Buffers conversational utterances per speaker with a 300ms pre-roll ring buffer,
-/// hysteresis VAD gating, trailing silence hangover, and 9s soft-window overlap so
-/// word boundaries are never clipped.
+/// Buffers conversational utterances per speaker with a warm 300ms pre-roll ring buffer,
+/// hysteresis VAD gating, natural 1s thinking-pause hangover, and 8s-14s energy-dip splitting
+/// so sentences stay intact and word boundaries are never clipped.
 struct SpeakerUtteranceBuffer {
     speaker: Speaker,
     sample_rate_hz: u32,
@@ -137,9 +141,18 @@ impl SpeakerUtteranceBuffer {
         }
     }
 
+    fn seed_pre_roll_from_tail(&mut self, flushed: &[f32]) {
+        self.pre_roll.clear();
+        let start = flushed.len().saturating_sub(PRE_ROLL_SAMPLES);
+        for &s in &flushed[start..] {
+            self.pre_roll.push_back(s);
+        }
+    }
+
     fn take_frame(&mut self, keep_overlap: bool) -> Option<AudioFrame> {
         if self.samples.len() < LIVE_MIN_FLUSH_SAMPLES {
-            self.samples.clear();
+            let leftover = std::mem::take(&mut self.samples);
+            self.seed_pre_roll_from_tail(&leftover);
             self.in_speech = false;
             return None;
         }
@@ -150,12 +163,13 @@ impl SpeakerUtteranceBuffer {
             self.samples.extend_from_slice(tail);
             let overlap_ms =
                 i64::try_from(LIVE_OVERLAP_SAMPLES as u64 * 1000 / u64::from(self.sample_rate_hz))
-                    .unwrap_or(250);
+                    .unwrap_or(300);
             self.start_ms = self.last_speech_ms.saturating_sub(overlap_ms);
             self.in_speech = true;
         } else {
+            // Keep pre-roll warm from the flushed tail so the next sentence never clips its onset.
+            self.seed_pre_roll_from_tail(&samples);
             self.in_speech = false;
-            self.pre_roll.clear();
         }
         Some(AudioFrame {
             speaker: self.speaker,
@@ -197,12 +211,17 @@ impl SpeakerUtteranceBuffer {
             self.last_speech_ms = frame.start_ms;
         }
 
+        let silence_ms = frame.start_ms.saturating_sub(self.last_speech_ms);
         if self.samples.len() >= LIVE_MAX_BUFFER_SAMPLES {
             return self.take_frame(true);
         }
-        if !active_speech
-            && frame.start_ms.saturating_sub(self.last_speech_ms) >= LIVE_SILENCE_HANGOVER_MS
+        if self.samples.len() >= LIVE_SOFT_SPLIT_SAMPLES
+            && !active_speech
+            && silence_ms >= LIVE_DIP_SILENCE_MS
         {
+            return self.take_frame(false);
+        }
+        if !active_speech && silence_ms >= LIVE_SILENCE_HANGOVER_MS {
             return self.take_frame(false);
         }
         None
@@ -231,29 +250,56 @@ fn resolve_live_stt_engine(
     Some(Box::new(engine))
 }
 
-fn commit_live_buffer(
-    stt: &dyn SttEngine,
-    frame: &AudioFrame,
-    meeting_id: &MeetingId,
-    db: &khairn_storage::StorageDb,
-    app: &AppHandle,
-    gate: &mut ContextCardGate,
-    embedder: Option<&dyn khairn_domain::EmbeddingEngine>,
-) {
-    match stt.transcribe_frame(meeting_id, frame) {
+fn append_rolling_prompt(rolling: &mut String, segment_text: &str) {
+    let trimmed = segment_text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !rolling.is_empty() {
+        rolling.push(' ');
+    }
+    rolling.push_str(trimmed);
+    let char_count = rolling.chars().count();
+    if char_count > 180 {
+        let kept: String = rolling
+            .chars()
+            .rev()
+            .take(180)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        *rolling = kept.trim_start().to_owned();
+    }
+}
+
+struct LiveCommitContext<'a> {
+    meeting_id: &'a MeetingId,
+    db: &'a khairn_storage::StorageDb,
+    app: &'a AppHandle,
+    gate: &'a mut ContextCardGate,
+    embedder: Option<&'a dyn khairn_domain::EmbeddingEngine>,
+    rolling_prompt: &'a mut String,
+}
+
+fn commit_live_buffer(stt: &dyn SttEngine, frame: &AudioFrame, ctx: &mut LiveCommitContext<'_>) {
+    let prompt_opt = (!ctx.rolling_prompt.is_empty()).then_some(ctx.rolling_prompt.as_str());
+    match stt.transcribe_frame_with_prompt(ctx.meeting_id, frame, prompt_opt) {
         Ok(Some(seg)) if !seg.text.trim().is_empty() => {
-            if let Err(err) = db.append_segment(&seg) {
+            if let Err(err) = ctx.db.append_segment(&seg) {
                 tracing::warn!("failed persisting live segment: {err}");
                 return;
             }
-            emit_transcript_segment(app, meeting_id.clone(), seg);
-            if let Some(emb) = embedder {
-                if let Ok(segs) = db.list_segments(meeting_id) {
+            append_rolling_prompt(ctx.rolling_prompt, &seg.text);
+            emit_transcript_segment(ctx.app, ctx.meeting_id.clone(), seg);
+            if let Some(emb) = ctx.embedder {
+                if let Ok(segs) = ctx.db.list_segments(ctx.meeting_id) {
                     if let Ok(Some(card)) =
-                        gate.evaluate_window(meeting_id, &segs, now_ms(), db, emb)
+                        ctx.gate
+                            .evaluate_window(ctx.meeting_id, &segs, now_ms(), ctx.db, emb)
                     {
-                        if db.save_context_card(&card).is_ok() {
-                            emit_context_card(app, meeting_id.clone(), card);
+                        if ctx.db.save_context_card(&card).is_ok() {
+                            emit_context_card(ctx.app, ctx.meeting_id.clone(), card);
                         }
                     }
                 }
@@ -355,6 +401,16 @@ pub fn meeting_start(
                     let mut remote_buf = SpeakerUtteranceBuffer::new(Speaker::RemoteParticipants);
                     let mut gate = ContextCardGate::default();
                     let embedder = resolve_embedding_engine(&stt_settings).ok();
+                    let mut rolling_prompt = String::new();
+
+                    let mut commit_ctx = LiveCommitContext {
+                        meeting_id: &stt_mid,
+                        db: &stt_db,
+                        app: &stt_app,
+                        gate: &mut gate,
+                        embedder: embedder.as_deref(),
+                        rolling_prompt: &mut rolling_prompt,
+                    };
 
                     while let Ok(frame) = rx.recv() {
                         let ready = match frame.speaker {
@@ -362,15 +418,7 @@ pub fn meeting_start(
                             Speaker::RemoteParticipants => remote_buf.ingest(&frame),
                         };
                         if let Some(buf_frame) = ready {
-                            commit_live_buffer(
-                                stt.as_ref(),
-                                &buf_frame,
-                                &stt_mid,
-                                &stt_db,
-                                &stt_app,
-                                &mut gate,
-                                embedder.as_deref(),
-                            );
+                            commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
                         }
                     }
 
@@ -378,15 +426,7 @@ pub fn meeting_start(
                         .into_iter()
                         .flatten()
                     {
-                        commit_live_buffer(
-                            stt.as_ref(),
-                            &buf_frame,
-                            &stt_mid,
-                            &stt_db,
-                            &stt_app,
-                            &mut gate,
-                            embedder.as_deref(),
-                        );
+                        commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
                     }
                 });
                 (Some(tx), Some(jh))
@@ -533,6 +573,48 @@ pub fn meeting_stop(
         MeetingState::Stopped,
         ended_ms.saturating_sub(meeting.started_at_ms),
     );
+
+    if seg_count > 0 || sh_count > 0 {
+        let sum_app = app.clone();
+        let sum_db = state.db.clone();
+        let sum_models_dir = state.paths.models_dir.clone();
+        let sum_meeting_id = meeting.id.clone();
+        let sum_title = meeting.title.clone();
+        emit_meeting_summary(&sum_app, sum_meeting_id.clone(), None, "generating");
+        thread::spawn(move || {
+            let outcome = (|| -> Result<Option<String>, String> {
+                let settings = sum_db.get_settings().map_err(|e| e.to_string())?;
+                let segments = sum_db
+                    .list_segments(&sum_meeting_id)
+                    .map_err(|e| e.to_string())?;
+                let shorthand = sum_db
+                    .list_shorthand(&sum_meeting_id)
+                    .map_err(|e| e.to_string())?;
+                let llm = resolve_llm_engine_with_models_dir(&settings, &sum_models_dir, None)
+                    .map_err(|e| e.to_string())?;
+                let summary_opt =
+                    synthesize_meeting_summary(&sum_title, &segments, &shorthand, llm.as_ref())
+                        .map_err(|e| e.to_string())?;
+                if let Some(ref text) = summary_opt {
+                    let _ = sum_db
+                        .set_meeting_summary(&sum_meeting_id, text)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(summary_opt)
+            })();
+            match outcome {
+                Ok(Some(text)) => {
+                    emit_meeting_summary(&sum_app, sum_meeting_id, Some(text), "ready")
+                }
+                Ok(None) => emit_meeting_summary(&sum_app, sum_meeting_id, None, "ready"),
+                Err(err) => {
+                    tracing::warn!("automatic meeting summary failed: {err}");
+                    emit_meeting_summary(&sum_app, sum_meeting_id, None, "error");
+                }
+            }
+        });
+    }
+
     Ok(MeetingSummary {
         id: meeting.id,
         title: meeting.title,

@@ -6,15 +6,19 @@ use khairn_domain::{HardwareProfile, InferenceError, LlmEngine, LlmRequest, LlmR
 /// Returns the default self-contained GGUF LLM filename for a hardware profile.
 pub fn default_gguf_filename(profile: HardwareProfile) -> &'static str {
     match profile {
-        HardwareProfile::Lite => "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-        HardwareProfile::Balanced => "qwen2.5-3b-instruct-q4_k_m.gguf",
-        HardwareProfile::Pro => "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+        HardwareProfile::Lite => "Qwen3-1.7B-Q4_K_M.gguf",
+        HardwareProfile::Balanced => "Qwen3.5-4B-Q4_K_M.gguf",
+        HardwareProfile::Pro => "Qwen3-8B-Q4_K_M.gguf",
     }
 }
 
-/// Discovers a local `llama-cli` binary in common macOS/Linux locations or `PATH`.
+/// Discovers a local `llama-completion` binary (preferred for clean non-interactive stdout)
+/// or falls back to `llama-cli`.
 pub fn find_llama_binary() -> Option<PathBuf> {
     for candidate in [
+        "/opt/homebrew/bin/llama-completion",
+        "/usr/local/bin/llama-completion",
+        "/usr/bin/llama-completion",
         "/opt/homebrew/bin/llama-cli",
         "/usr/local/bin/llama-cli",
         "/usr/bin/llama-cli",
@@ -25,10 +29,12 @@ pub fn find_llama_binary() -> Option<PathBuf> {
         }
     }
     if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join("llama-cli");
-            if candidate.is_file() {
-                return Some(candidate);
+        for name in ["llama-completion", "llama-cli"] {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -69,7 +75,8 @@ pub fn find_gguf_model_for_profile(models_dir: &Path, profile: HardwareProfile) 
     candidates.into_iter().next()
 }
 
-/// Builds explicit argv arguments for `llama-cli` without any shell interpolation.
+/// Builds explicit argv arguments for `llama-completion` with ChatML formatting,
+/// Qwen3 thinking disabled, and quantized `q4_0` KV cache to reduce memory usage.
 pub fn build_llama_args(
     model_path: &Path,
     profile: HardwareProfile,
@@ -77,37 +84,64 @@ pub fn build_llama_args(
 ) -> Vec<String> {
     let gpu_layers = match profile {
         HardwareProfile::Lite => "0",
-        HardwareProfile::Balanced => "24",
+        HardwareProfile::Balanced => "99",
         HardwareProfile::Pro => "99",
     };
 
-    let mut prompt = String::new();
-    prompt.push_str(request.system_prompt.trim());
+    let mut user_body = String::new();
     if let Some(anchor) = &request.shorthand_anchor {
-        prompt.push_str("\n\nAnchor: ");
-        prompt.push_str(anchor.trim());
+        user_body.push_str("Anchor: ");
+        user_body.push_str(anchor.trim());
+        user_body.push_str("\n\n");
     }
-    prompt.push_str("\n\n");
-    prompt.push_str(request.user_prompt.trim());
+    user_body.push_str(request.user_prompt.trim());
+
+    let chatml_prompt = format!(
+        "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+        request.system_prompt.trim(),
+        user_body,
+    );
 
     vec![
         "-m".to_owned(),
         model_path.to_string_lossy().into_owned(),
         "-ngl".to_owned(),
         gpu_layers.to_owned(),
+        "-c".to_owned(),
+        "4096".to_owned(),
+        "-ctk".to_owned(),
+        "q4_0".to_owned(),
+        "-ctv".to_owned(),
+        "q4_0".to_owned(),
         "-n".to_owned(),
         request.max_tokens.max(16).to_string(),
-        "-st".to_owned(),
+        "-no-cnv".to_owned(),
         "--no-display-prompt".to_owned(),
         "-p".to_owned(),
-        prompt,
+        chatml_prompt,
     ]
 }
 
-/// Cleans `llama.cpp` stdout by trimming end-of-text / turn markers.
+fn strip_think_blocks(raw: &str) -> String {
+    let mut out = raw.to_owned();
+    while let Some(start) = out.find("<think>") {
+        if let Some(rel_end) = out[start..].find("</think>") {
+            let end = start + rel_end + "</think>".len();
+            out.replace_range(start..end, "");
+        } else {
+            out.truncate(start);
+            break;
+        }
+    }
+    out
+}
+
+/// Cleans `llama.cpp` stdout by stripping `<think>` blocks and end-of-text / turn markers.
 pub fn parse_llama_cpp_stdout(raw: &str) -> Result<String, InferenceError> {
-    let cleaned = raw
+    let no_think = strip_think_blocks(raw);
+    let cleaned = no_think
         .replace("[end of text]", "")
+        .replace("<|im_end|>", "")
         .replace("<end_of_turn>", "")
         .replace("<eos>", "");
     let trimmed = cleaned.trim();
@@ -129,7 +163,7 @@ pub struct LlamaCppEngine {
 }
 
 impl LlamaCppEngine {
-    /// Validates that both local `llama-cli` binary and `.gguf` weights exist on disk.
+    /// Validates that both local `llama-completion`/`llama-cli` binary and `.gguf` weights exist.
     pub fn new(
         binary_path: PathBuf,
         model_path: PathBuf,
@@ -198,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn given_profiles_when_building_llama_args_then_tunes_gpu_layers_and_uses_single_turn() {
+    fn given_profiles_when_building_llama_args_then_uses_kv_q4_and_disables_thinking() {
         let req = LlmRequest {
             priority: InferencePriority::P2Notes,
             system_prompt: "System".to_owned(),
@@ -206,36 +240,34 @@ mod tests {
             shorthand_anchor: None,
             max_tokens: 192,
         };
-        let lite = build_llama_args(Path::new("/models/gemma.gguf"), HardwareProfile::Lite, &req);
-        let pro = build_llama_args(Path::new("/models/gemma.gguf"), HardwareProfile::Pro, &req);
+        let lite = build_llama_args(Path::new("/models/qwen3.gguf"), HardwareProfile::Lite, &req);
+        let pro = build_llama_args(Path::new("/models/qwen3.gguf"), HardwareProfile::Pro, &req);
 
         assert!(lite.windows(2).any(|w| w == ["-ngl", "0"]));
         assert!(pro.windows(2).any(|w| w == ["-ngl", "99"]));
-        assert!(pro.windows(2).any(|w| w == ["-m", "/models/gemma.gguf"]));
+        assert!(pro.windows(2).any(|w| w == ["-m", "/models/qwen3.gguf"]));
+        assert!(pro.windows(2).any(|w| w == ["-ctk", "q4_0"]));
+        assert!(pro.windows(2).any(|w| w == ["-ctv", "q4_0"]));
         assert!(pro.windows(2).any(|w| w == ["-n", "192"]));
-        assert!(pro.iter().any(|a| a == "-st"));
+        assert!(pro.iter().any(|a| a == "-no-cnv"));
+        assert!(pro.iter().any(|a| a.contains("<think>\n\n</think>")));
     }
 
     #[test]
-    fn given_models_dir_when_selected_by_profile_then_prefers_matching_gguf_and_ignores_embeddings()
-    {
+    fn given_models_dir_when_selected_by_profile_then_prefers_matching_qwen3_gguf() {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("tempdir failed");
         };
         assert!(std::fs::write(dir.path().join("embedding-model.gguf"), b"emb").is_ok());
-        assert!(std::fs::write(
-            dir.path().join("qwen2.5-1.5b-instruct-q4_k_m.gguf"),
-            b"1.5b"
-        )
-        .is_ok());
-        assert!(std::fs::write(dir.path().join("qwen2.5-3b-instruct-q4_k_m.gguf"), b"3b").is_ok());
+        assert!(std::fs::write(dir.path().join("Qwen3-1.7B-Q4_K_M.gguf"), b"1.7b").is_ok());
+        assert!(std::fs::write(dir.path().join("Qwen3.5-4B-Q4_K_M.gguf"), b"4b").is_ok());
 
         let lite = find_gguf_model_for_profile(dir.path(), HardwareProfile::Lite);
         assert_eq!(
             lite.as_deref()
                 .and_then(|p| p.file_name())
                 .and_then(|n| n.to_str()),
-            Some("qwen2.5-1.5b-instruct-q4_k_m.gguf")
+            Some("Qwen3-1.7B-Q4_K_M.gguf")
         );
 
         let balanced = find_gguf_model_for_profile(dir.path(), HardwareProfile::Balanced);
@@ -244,18 +276,20 @@ mod tests {
                 .as_deref()
                 .and_then(|p| p.file_name())
                 .and_then(|n| n.to_str()),
-            Some("qwen2.5-3b-instruct-q4_k_m.gguf")
+            Some("Qwen3.5-4B-Q4_K_M.gguf")
         );
     }
 
     #[test]
-    fn given_end_markers_when_parsed_then_strips_eos_tokens() {
+    fn given_think_blocks_and_end_markers_when_parsed_then_strips_cleanly() {
         assert_eq!(
-            parse_llama_cpp_stdout("Confirmed June 15. [end of text]\n"),
+            parse_llama_cpp_stdout(
+                "<think>internal reasoning</think>\nConfirmed June 15. [end of text]\n"
+            ),
             Ok("Confirmed June 15.".to_owned())
         );
         assert_eq!(
-            parse_llama_cpp_stdout("Alpha beta<end_of_turn>"),
+            parse_llama_cpp_stdout("Alpha beta<|im_end|>"),
             Ok("Alpha beta".to_owned())
         );
     }
@@ -263,7 +297,7 @@ mod tests {
     #[test]
     fn given_missing_gguf_when_constructed_then_returns_model_not_installed() {
         let res = LlamaCppEngine::new(
-            PathBuf::from("/nonexistent/llama-cli"),
+            PathBuf::from("/nonexistent/llama-completion"),
             PathBuf::from("/nonexistent/model.gguf"),
             HardwareProfile::Balanced,
         );

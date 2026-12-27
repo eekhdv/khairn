@@ -65,6 +65,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `meeting_open_audio_folder(input: { meetingId: string }) -> { opened: true }` *(reveals recording in Finder or file manager)*
 - Events:
   - `khairn://meeting/state-changed` — `{ meetingId, state, elapsedMs }`
+  - `khairn://meeting/summary` — `{ meetingId, summary, status: "generating" | "ready" | "error" }`
   - `khairn://meeting/audio-levels` — `{ meetingId, micRms, systemRms, echoRisk }`
 
 ### Domain: `history` (meeting archive & cross-meeting search)

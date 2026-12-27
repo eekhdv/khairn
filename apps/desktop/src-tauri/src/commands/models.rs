@@ -28,25 +28,29 @@ const WHISPER_BASE_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
 const WHISPER_BASE_BYTES: u64 = 147_951_465;
 
+const WHISPER_BALANCED_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+const WHISPER_BALANCED_BYTES: u64 = 574_041_195;
+
+const WHISPER_PRO_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin";
+const WHISPER_PRO_BYTES: u64 = 874_188_075;
+
 const WHISPER_SMALL_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
 const WHISPER_SMALL_BYTES: u64 = 487_601_967;
 
-const WHISPER_PRO_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
-const WHISPER_PRO_BYTES: u64 = 574_041_195;
-
 const GGUF_LITE_URL: &str =
-    "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf";
-const GGUF_LITE_BYTES: u64 = 1_117_320_736;
+    "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf";
+const GGUF_LITE_BYTES: u64 = 1_282_439_264;
 
 const GGUF_BALANCED_URL: &str =
-    "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf";
-const GGUF_BALANCED_BYTES: u64 = 2_104_932_768;
+    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf";
+const GGUF_BALANCED_BYTES: u64 = 2_740_937_888;
 
 const GGUF_PRO_URL: &str =
-    "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf";
-const GGUF_PRO_BYTES: u64 = 4_683_074_240;
+    "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf";
+const GGUF_PRO_BYTES: u64 = 5_027_783_488;
 
 const MIN_VALID_WHISPER_BYTES: u64 = 10_000_000;
 const MIN_VALID_GGUF_BYTES: u64 = 50_000_000;
@@ -76,29 +80,29 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
             llm_filename: default_gguf_filename(HardwareProfile::Lite),
             llm_url: GGUF_LITE_URL,
             llm_bytes: GGUF_LITE_BYTES,
-            llm_size_mb: 1066,
+            llm_size_mb: 1223,
         },
         HardwareProfile::Balanced => ProfilePackSpec {
             profile,
             stt_filename: default_whisper_filename(HardwareProfile::Balanced),
-            stt_url: WHISPER_SMALL_URL,
-            stt_bytes: WHISPER_SMALL_BYTES,
-            stt_size_mb: 465,
+            stt_url: WHISPER_BALANCED_URL,
+            stt_bytes: WHISPER_BALANCED_BYTES,
+            stt_size_mb: 547,
             llm_filename: default_gguf_filename(HardwareProfile::Balanced),
             llm_url: GGUF_BALANCED_URL,
             llm_bytes: GGUF_BALANCED_BYTES,
-            llm_size_mb: 2007,
+            llm_size_mb: 2614,
         },
         HardwareProfile::Pro => ProfilePackSpec {
             profile,
             stt_filename: default_whisper_filename(HardwareProfile::Pro),
             stt_url: WHISPER_PRO_URL,
             stt_bytes: WHISPER_PRO_BYTES,
-            stt_size_mb: 547,
+            stt_size_mb: 834,
             llm_filename: default_gguf_filename(HardwareProfile::Pro),
             llm_url: GGUF_PRO_URL,
             llm_bytes: GGUF_PRO_BYTES,
-            llm_size_mb: 4466,
+            llm_size_mb: 4795,
         },
     }
 }
@@ -372,11 +376,14 @@ fn ensure_llama_binary(app: &AppHandle, target_key: &str) -> Result<(), IpcError
         "llama.cpp",
         "llama.cpp",
         &[
+            "/opt/homebrew/bin/llama-completion",
+            "/usr/local/bin/llama-completion",
+            "/usr/bin/llama-completion",
             "/opt/homebrew/bin/llama-cli",
             "/usr/local/bin/llama-cli",
             "/usr/bin/llama-cli",
         ],
-        &["llama-cli"],
+        &["llama-completion", "llama-cli"],
     )
 }
 

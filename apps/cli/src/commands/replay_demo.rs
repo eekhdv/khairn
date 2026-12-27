@@ -59,7 +59,7 @@ pub fn run(endpoint: Option<&str>, model: Option<&str>) -> Result<()> {
     }
 
     let stopped = db.stop_meeting(&meeting.id, 1_766_770_815_000)?;
-    let md = export_meeting_markdown(&stopped, &[shorthand], &enhanced_blocks, &[]);
+    let md = export_meeting_markdown(&stopped, &[shorthand], &enhanced_blocks, &segments, &[]);
     println!("{md}");
     Ok(())
 }

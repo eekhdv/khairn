@@ -87,6 +87,7 @@ impl MeetingRepository for StorageDb {
             audio_retained: retain_audio.0,
             audio_path: retain_audio.1,
             profile_used: profile_used.to_owned(),
+            summary: None,
         })
     }
 
@@ -136,12 +137,38 @@ impl MeetingRepository for StorageDb {
         self.get_meeting(meeting_id)
     }
 
+    fn set_meeting_summary(
+        &self,
+        meeting_id: &MeetingId,
+        summary: &str,
+    ) -> Result<Meeting, StorageError> {
+        let trimmed = summary.trim();
+        let value = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self.with_conn(|conn| {
+            let affected = conn
+                .execute(
+                    "UPDATE meetings SET summary = ?1 WHERE id = ?2",
+                    params![value, meeting_id.as_str()],
+                )
+                .map_err(|err| StorageError::Database(format!("set meeting summary: {err}")))?;
+            if affected == 0 {
+                return Err(StorageError::NotFound(meeting_id.to_string()));
+            }
+            Ok(())
+        })?;
+        self.get_meeting(meeting_id)
+    }
+
     fn get_meeting(&self, meeting_id: &MeetingId) -> Result<Meeting, StorageError> {
         self.with_conn(|conn| {
             let row = conn
                 .query_row(
                     "SELECT id, title, state, capture_mode, started_at_ms, ended_at_ms,
-                            audio_retained, audio_path, profile_used
+                            audio_retained, audio_path, profile_used, summary
                      FROM meetings WHERE id = ?1",
                     params![meeting_id.as_str()],
                     |row| {
@@ -154,6 +181,7 @@ impl MeetingRepository for StorageDb {
                         let audio_retained: i64 = row.get(6)?;
                         let audio_path: Option<String> = row.get(7)?;
                         let profile_used: String = row.get(8)?;
+                        let summary: Option<String> = row.get(9)?;
                         Ok(Meeting {
                             id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
                             title,
@@ -164,6 +192,7 @@ impl MeetingRepository for StorageDb {
                             audio_retained: audio_retained != 0,
                             audio_path,
                             profile_used,
+                            summary,
                         })
                     },
                 )

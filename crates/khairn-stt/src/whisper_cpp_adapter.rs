@@ -20,8 +20,8 @@ pub struct WhisperRuntimeConfig {
 pub fn default_whisper_filename(profile: HardwareProfile) -> &'static str {
     match profile {
         HardwareProfile::Lite => "ggml-base.bin",
-        HardwareProfile::Balanced => "ggml-small.bin",
-        HardwareProfile::Pro => "ggml-large-v3-turbo-q5_0.bin",
+        HardwareProfile::Balanced => "ggml-large-v3-turbo-q5_0.bin",
+        HardwareProfile::Pro => "ggml-large-v3-turbo-q8_0.bin",
     }
 }
 
@@ -222,9 +222,9 @@ impl WhisperCppEngine {
         &self.language
     }
 
-    /// Builds the explicit argv passed to `whisper-cli`.
-    pub fn build_cli_args(&self, wav_path: &Path) -> Vec<String> {
-        vec![
+    /// Builds the explicit argv passed to `whisper-cli`, optionally carrying prior transcript text.
+    pub fn build_cli_args_with_prompt(&self, wav_path: &Path, prompt: Option<&str>) -> Vec<String> {
+        let mut args = vec![
             "-m".to_owned(),
             self.model_path.to_string_lossy().into_owned(),
             "-f".to_owned(),
@@ -236,7 +236,28 @@ impl WhisperCppEngine {
             "-sns".to_owned(),
             "-nt".to_owned(),
             "-np".to_owned(),
-        ]
+        ];
+        if let Some(raw_prompt) = prompt {
+            let trimmed = raw_prompt.trim();
+            if !trimmed.is_empty() {
+                let tail: String = trimmed
+                    .chars()
+                    .rev()
+                    .take(180)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                args.push("--prompt".to_owned());
+                args.push(tail.trim_start().to_owned());
+            }
+        }
+        args
+    }
+
+    /// Builds the explicit argv passed to `whisper-cli`.
+    pub fn build_cli_args(&self, wav_path: &Path) -> Vec<String> {
+        self.build_cli_args_with_prompt(wav_path, None)
     }
 }
 
@@ -275,6 +296,16 @@ impl SttEngine for WhisperCppEngine {
         meeting_id: &MeetingId,
         frame: &AudioFrame,
     ) -> Result<Option<TranscriptSegment>, SttError> {
+        self.transcribe_frame_with_prompt(meeting_id, frame, None)
+    }
+
+    #[tracing::instrument(skip(self, frame, prompt), fields(meeting_id = %meeting_id, speaker = frame.speaker.as_str(), lang = %self.language))]
+    fn transcribe_frame_with_prompt(
+        &self,
+        meeting_id: &MeetingId,
+        frame: &AudioFrame,
+        prompt: Option<&str>,
+    ) -> Result<Option<TranscriptSegment>, SttError> {
         let mut temp_wav = tempfile::Builder::new()
             .suffix(".wav")
             .tempfile()
@@ -282,7 +313,7 @@ impl SttEngine for WhisperCppEngine {
         let normalized = normalize_pcm_for_stt(&frame.samples);
         write_mono_pcm16_wav(&mut temp_wav, frame.sample_rate_hz, &normalized)?;
 
-        let args = self.build_cli_args(temp_wav.path());
+        let args = self.build_cli_args_with_prompt(temp_wav.path(), prompt);
         let output = Command::new(&self.binary_path)
             .args(&args)
             .output()
@@ -372,7 +403,7 @@ mod tests {
         };
         assert!(std::fs::write(dir.path().join("README.md"), b"ignore").is_ok());
         assert!(std::fs::write(dir.path().join("ggml-base.bin"), b"base").is_ok());
-        assert!(std::fs::write(dir.path().join("ggml-small.bin"), b"small").is_ok());
+        assert!(std::fs::write(dir.path().join("ggml-large-v3-turbo-q5_0.bin"), b"turbo").is_ok());
 
         let lite = find_whisper_model_for_profile(dir.path(), HardwareProfile::Lite);
         assert_eq!(
@@ -388,7 +419,7 @@ mod tests {
                 .as_deref()
                 .and_then(|p| p.file_name())
                 .and_then(|n| n.to_str()),
-            Some("ggml-small.bin")
+            Some("ggml-large-v3-turbo-q5_0.bin")
         );
 
         let pro_fallback = find_whisper_model_for_profile(dir.path(), HardwareProfile::Pro);
@@ -419,7 +450,11 @@ mod tests {
         assert!(default_args.iter().any(|a| a == "-sns"));
 
         let ru_engine = engine.with_language("ru");
-        let ru_args = ru_engine.build_cli_args(Path::new("/tmp/a.wav"));
+        let ru_args =
+            ru_engine.build_cli_args_with_prompt(Path::new("/tmp/a.wav"), Some("prior sentence"));
         assert!(ru_args.windows(2).any(|w| w == ["-l", "ru"]));
+        assert!(ru_args
+            .windows(2)
+            .any(|w| w == ["--prompt", "prior sentence"]));
     }
 }

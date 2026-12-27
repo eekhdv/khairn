@@ -6,6 +6,62 @@ use khairn_domain::{
 use crate::diff_ops::compute_inline_diff;
 
 const SYSTEM_PROMPT: &str = include_str!("prompts/shorthand_enhance_prompt.md");
+const SUMMARY_SYSTEM_PROMPT: &str = include_str!("prompts/meeting_summary_prompt.md");
+
+/// Synthesizes a concise, grounded summary for a finished meeting from its transcript
+/// and optional manual shorthand notes.
+#[tracing::instrument(skip(segments, shorthand, llm), fields(segment_count = segments.len(), note_count = shorthand.len()))]
+pub fn synthesize_meeting_summary(
+    meeting_title: &str,
+    segments: &[TranscriptSegment],
+    shorthand: &[ShorthandBlock],
+    llm: &dyn LlmEngine,
+) -> Result<Option<String>, NotesError> {
+    if segments.is_empty() && shorthand.is_empty() {
+        return Ok(None);
+    }
+
+    let mut prompt = String::new();
+    prompt.push_str(&format!("Meeting: {meeting_title}\n"));
+    if !shorthand.is_empty() {
+        prompt.push_str("\nManual notes:\n");
+        for note in shorthand {
+            let trimmed = note.text.trim();
+            if !trimmed.is_empty() {
+                prompt.push_str(&format!("- {trimmed}\n"));
+            }
+        }
+    }
+    if !segments.is_empty() {
+        prompt.push_str("\nTranscript:\n");
+        for seg in segments {
+            let mins = seg.start_ms.max(0) / 60_000;
+            let secs = (seg.start_ms.max(0) / 1_000) % 60;
+            prompt.push_str(&format!(
+                "[{mins:02}:{secs:02}] {}: {}\n",
+                seg.speaker.display_label(),
+                seg.text.trim()
+            ));
+        }
+    }
+
+    let response = llm
+        .generate(&LlmRequest {
+            priority: InferencePriority::P2Notes,
+            system_prompt: SUMMARY_SYSTEM_PROMPT.to_owned(),
+            user_prompt: prompt,
+            shorthand_anchor: None,
+            max_tokens: 420,
+        })
+        .map_err(|err| NotesError::SynthesisFailed(err.to_string()))?;
+
+    let trimmed = response.text.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed.to_owned()))
+    }
+}
 
 /// Computes the next revision number for a shorthand block's Layer 1 expansion (`0 -> 1 -> 2`).
 pub fn next_revision(existing: &[EnhancedBlock], shorthand_block_id: &ShorthandBlockId) -> u32 {
@@ -204,5 +260,24 @@ mod tests {
             );
             assert!(matches!(cancelled, Ok(ref v) if v.len() == 1 && v[0].revision == 2));
         }
+    }
+
+    #[test]
+    fn given_empty_meeting_when_summarized_then_returns_none_and_non_empty_calls_llm() {
+        let empty = synthesize_meeting_summary("Empty", &[], &[], &TestLlm);
+        assert!(matches!(empty, Ok(None)));
+
+        let meeting_id = MeetingId::new();
+        let segs = vec![TranscriptSegment {
+            id: SegmentId::new(),
+            meeting_id,
+            speaker: Speaker::SelfUser,
+            text: "Create the website design first, then schedule a follow-up call.".to_owned(),
+            start_ms: 5_000,
+            end_ms: 10_000,
+            is_final: true,
+        }];
+        let res = synthesize_meeting_summary("Design Sync", &segs, &[], &TestLlm);
+        assert!(matches!(res, Ok(Some(ref text)) if !text.is_empty()));
     }
 }

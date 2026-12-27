@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter};
 use crate::ipc_error::IpcError;
 
 pub const EVENT_MEETING_STATE_CHANGED: &str = "khairn://meeting/state-changed";
+pub const EVENT_MEETING_SUMMARY: &str = "khairn://meeting/summary";
 pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
@@ -27,6 +28,14 @@ pub struct MeetingStatePayload {
     pub meeting_id: MeetingId,
     pub state: MeetingState,
     pub elapsed_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingSummaryPayload {
+    pub meeting_id: MeetingId,
+    pub summary: Option<String>,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,6 +77,24 @@ pub fn emit_meeting_state(
         },
     ) {
         tracing::warn!("failed to emit meeting state event: {err}");
+    }
+}
+
+pub fn emit_meeting_summary(
+    app: &AppHandle,
+    meeting_id: MeetingId,
+    summary: Option<String>,
+    status: &str,
+) {
+    if let Err(err) = app.emit(
+        EVENT_MEETING_SUMMARY,
+        MeetingSummaryPayload {
+            meeting_id,
+            summary,
+            status: status.to_owned(),
+        },
+    ) {
+        tracing::warn!("failed to emit meeting summary event: {err}");
     }
 }
 
