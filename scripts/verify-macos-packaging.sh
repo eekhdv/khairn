@@ -13,8 +13,9 @@ TAURI_PLIST="apps/desktop/src-tauri/Info.plist"
 ENTITLEMENTS="packaging/macos/Entitlements.plist"
 ICNS="apps/desktop/src-tauri/icons/icon.icns"
 SWIFT_TAP="crates/khairn-audio/macos/khairn_audio_tap.swift"
+DMG_BG_SCRIPT="scripts/generate-macos-dmg-bg.py"
 
-for req in "$PLIST" "$TAURI_PLIST" "$ENTITLEMENTS" "$ICNS" "$SWIFT_TAP"; do
+for req in "$PLIST" "$TAURI_PLIST" "$ENTITLEMENTS" "$ICNS" "$SWIFT_TAP" "$DMG_BG_SCRIPT"; do
   if [[ ! -f "$req" ]]; then
     echo "FAIL: missing macOS packaging file $req"
     fail=1
@@ -54,6 +55,15 @@ fi
 
 if [[ -f "$SWIFT_TAP" ]]; then
   echo "PASS: CoreAudio Process Tap sidecar source present"
+fi
+
+if [[ -f "$DMG_BG_SCRIPT" ]]; then
+  if python3 -m py_compile "$DMG_BG_SCRIPT"; then
+    echo "PASS: DMG installer background generator valid"
+  else
+    echo "FAIL: DMG installer background generator syntax error"
+    fail=1
+  fi
 fi
 
 exit "$fail"

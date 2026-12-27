@@ -13,5 +13,6 @@ Repository automation, verification, and packaging helper scripts.
 - `./scripts/verify-linux-packaging.sh` — Validates `.desktop`, AppStream MetaInfo XML, and least-privilege Flatpak manifest (enforces zero network share).
 - `./scripts/build-linux-packages.sh` — Builds `.deb` and `AppImage` artifacts on a Linux host using `pnpm` and Tauri v2.
 - `./scripts/build-macos-audio-tap.sh` — Compiles the macOS 14.2+ CoreAudio Process Tap (`CATapDescription`) + `AVAudioEngine` Swift sidecar.
-- `./scripts/verify-macos-packaging.sh` — Validates macOS `Info.plist`, `Entitlements.plist`, `icon.icns`, and Swift sidecar source.
-- `./scripts/build-macos-packages.sh` — Assembles, ad-hoc signs, and archives `Khairn.app`, `.dmg`, and `khairn-cli` on macOS.
+- `./scripts/generate-macos-dmg-bg.py` — Generates the Chrome-inspired `@2x` macOS DMG installer background using Khairn's Cairn palette.
+- `./scripts/verify-macos-packaging.sh` — Validates macOS `Info.plist`, `Entitlements.plist`, `icon.icns`, Swift sidecar source, and DMG background generator.
+- `./scripts/build-macos-packages.sh` — Assembles, ad-hoc signs, and archives `Khairn.app`, styled `.dmg`, and `khairn-cli` on macOS.
