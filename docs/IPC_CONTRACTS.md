@@ -56,10 +56,13 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 - Commands:
   - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string }) -> MeetingSummary`
   - `meeting_stop(input: { meetingId: string }) -> MeetingSummary`
+  - `meeting_create_draft(input: { title?: string }) -> MeetingSummary` *(creates a stopped notes-only meeting without starting demo replay)*
+  - `meeting_rename(input: { meetingId: string, title: string, detectedApp?: string }) -> Meeting`
   - `meeting_list(input: { limit?: number, cursor?: string }) -> MeetingListPage`
   - `meeting_get(input: { meetingId: string }) -> { meeting: MeetingDetail, segments: TranscriptSegment[], shorthand: ShorthandBlock[], enhanced: EnhancedBlock[] }`
   - `meeting_delete(input: { meetingId: string, deleteAudio: boolean }) -> { deleted: true }`
   - `meeting_delete_audio(input: { meetingId: string }) -> MeetingSummary` *(deletes saved local recording while keeping transcript & notes)*
+  - `meeting_open_audio_folder(input: { meetingId: string }) -> { opened: true }` *(reveals recording in Finder or file manager)*
 - Events:
   - `khairn://meeting/state-changed` — `{ meetingId, state, elapsedMs }`
   - `khairn://meeting/audio-levels` — `{ meetingId, micRms, systemRms, echoRisk }`
@@ -80,6 +83,8 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `notes_delete_shorthand(input: { meetingId: string, blockId: string }) -> { deleted: true }`
   - `notes_enhance_now(input: { meetingId: string, blockId?: string }) -> { queuedJobId: string }`
   - `notes_export_markdown(input: { meetingId: string }) -> { markdown: string, suggestedFilename: string }`
+  - `notes_save_markdown_file(input: { meetingId: string }) -> { savedPath: string, filename: string, markdown: string }`
+  - `notes_reveal_file(input: { path: string }) -> { opened: true }`
 - Events:
   - `khairn://notes/enhanced` — `{ meetingId, enhancedBlock: EnhancedBlock, diffOps: DiffOp[] }`
 
@@ -107,6 +112,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `kb_list_sources() -> KnowledgeSource[]`
   - `kb_reindex_source(input: { sourceId: string }) -> { queued: true }`
   - `kb_search(input: { query: string, limit?: number }) -> SearchHit[]`
+  - `kb_pick_path() -> { path: string | null }`
 - Events:
   - `khairn://kb/index-progress` — `{ sourceId, status, processedFiles, totalFiles, errorMessage? }`
 
@@ -117,8 +123,12 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `models_list() -> InstalledModel[]`
   - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> UserSettings`
   - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
+  - `models_open_folder() -> { opened: true }`
+  - `models_import_local_file() -> { imported: boolean, filename: string | null, models: InstalledModel[] }`
+  - `models_install_local(input: { target: "whisperBase" | "whisperSmall" | "ollamaRecommended" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }`
 - Events:
   - `khairn://models/status` — `{ activeProfile, activeBackend, sttReady, llmReady, embedderReady, schedulerDepth, scheduler }`
+  - `khairn://models/install-progress` — `{ target, stage, message, error? }`
 
 ### Domain: `settings`
 - Commands:

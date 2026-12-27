@@ -23,6 +23,8 @@ pub trait MeetingRepository: Send + Sync {
         ended_at_ms: i64,
     ) -> Result<Meeting, StorageError>;
 
+    fn rename_meeting(&self, meeting_id: &MeetingId, title: &str) -> Result<Meeting, StorageError>;
+
     fn get_meeting(&self, meeting_id: &MeetingId) -> Result<Meeting, StorageError>;
 
     fn list_meetings(&self, limit: usize) -> Result<Vec<MeetingSummary>, StorageError>;

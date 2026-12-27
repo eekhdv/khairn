@@ -425,4 +425,40 @@ mod tests {
             Err(khairn_domain::StorageError::NotFound(_))
         ));
     }
+
+    #[test]
+    fn given_saved_meeting_when_renamed_then_persists_title_and_rejects_empty_or_missing() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(meeting) =
+            db.create_meeting("Untitled Meeting", CaptureMode::MicOnly, 100, "lite", None)
+        else {
+            panic!("create meeting failed");
+        };
+
+        let renamed = db.rename_meeting(&meeting.id, "  Q1 Roadmap Sync  ");
+        assert!(matches!(
+            renamed,
+            Ok(ref m) if m.title == "Q1 Roadmap Sync"
+        ));
+        let reloaded = db.get_meeting(&meeting.id);
+        assert!(matches!(
+            reloaded,
+            Ok(ref m) if m.title == "Q1 Roadmap Sync"
+        ));
+
+        let empty_res = db.rename_meeting(&meeting.id, "   ");
+        assert!(matches!(
+            empty_res,
+            Err(khairn_domain::StorageError::Database(_))
+        ));
+
+        let missing_id = khairn_domain::MeetingId::try_from_str("mtg-missing").unwrap_or_default();
+        let missing_res = db.rename_meeting(&missing_id, "Ghost");
+        assert!(matches!(
+            missing_res,
+            Err(khairn_domain::StorageError::NotFound(_))
+        ));
+    }
 }

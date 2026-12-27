@@ -60,6 +60,12 @@ pub struct ReindexQueuedResponse {
     pub queued: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedPathResponse {
+    pub path: Option<String>,
+}
+
 #[tauri::command]
 pub fn kb_add_source(
     app: AppHandle,
@@ -140,4 +146,80 @@ pub fn kb_search(
         &input.query,
         &cfg,
     )?)
+}
+
+#[tauri::command]
+pub fn kb_pick_path() -> Result<PickedPathResponse, IpcError> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "POSIX path of (choose folder with prompt \"Select a local folder for Khairn\")",
+            ])
+            .output()
+            .map_err(|err| IpcError {
+                code: "STORAGE_IO_ERROR".to_owned(),
+                message: format!("Unable to open folder picker: {err}"),
+                retryable: false,
+            })?;
+        if !output.status.success() {
+            return Ok(PickedPathResponse { path: None });
+        }
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let cleaned = if chosen.len() > 1 {
+            chosen.trim_end_matches('/').to_owned()
+        } else {
+            chosen
+        };
+        Ok(PickedPathResponse {
+            path: if cleaned.is_empty() {
+                None
+            } else {
+                Some(cleaned)
+            },
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let zenity = std::process::Command::new("zenity")
+            .args(["--file-selection", "--directory", "--title=Select folder"])
+            .output();
+        if let Ok(output) = zenity {
+            if output.status.success() {
+                let chosen = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                return Ok(PickedPathResponse {
+                    path: if chosen.is_empty() {
+                        None
+                    } else {
+                        Some(chosen)
+                    },
+                });
+            }
+            return Ok(PickedPathResponse { path: None });
+        }
+        let kdialog = std::process::Command::new("kdialog")
+            .args(["--getexistingdirectory"])
+            .output();
+        if let Ok(output) = kdialog {
+            if output.status.success() {
+                let chosen = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                return Ok(PickedPathResponse {
+                    path: if chosen.is_empty() {
+                        None
+                    } else {
+                        Some(chosen)
+                    },
+                });
+            }
+            return Ok(PickedPathResponse { path: None });
+        }
+        Ok(PickedPathResponse { path: None })
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Ok(PickedPathResponse { path: None })
+    }
 }

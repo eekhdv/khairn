@@ -114,6 +114,28 @@ impl MeetingRepository for StorageDb {
         self.get_meeting(meeting_id)
     }
 
+    fn rename_meeting(&self, meeting_id: &MeetingId, title: &str) -> Result<Meeting, StorageError> {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Err(StorageError::Database(
+                "Meeting title must not be empty.".to_owned(),
+            ));
+        }
+        self.with_conn(|conn| {
+            let affected = conn
+                .execute(
+                    "UPDATE meetings SET title = ?1 WHERE id = ?2",
+                    params![trimmed, meeting_id.as_str()],
+                )
+                .map_err(|err| StorageError::Database(format!("rename meeting: {err}")))?;
+            if affected == 0 {
+                return Err(StorageError::NotFound(meeting_id.to_string()));
+            }
+            Ok(())
+        })?;
+        self.get_meeting(meeting_id)
+    }
+
     fn get_meeting(&self, meeting_id: &MeetingId) -> Result<Meeting, StorageError> {
         self.with_conn(|conn| {
             let row = conn

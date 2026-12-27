@@ -7,15 +7,13 @@ use khairn_audio::{
     safe_recording_path, start_live_capture, WavRecordingWriter, WavReplayAudioAdapter,
 };
 use khairn_domain::{
-    AudioCapturePort, CaptureMode, ContextCardRepository, EnhancedBlock, Meeting, MeetingId,
-    MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock, SttEngine,
-    TranscriptSegment,
+    AudioCapturePort, AudioFrame, CaptureMode, ContextCardRepository, EnhancedBlock, Meeting,
+    MeetingId, MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock,
+    Speaker, SttEngine, TranscriptSegment,
 };
 use khairn_inference::resolve_embedding_engine;
 use khairn_rag::ContextCardGate;
-use khairn_stt::{
-    discover_whisper_runtime, MockSttEngine, TranscriptStabilizer, VadGate, WhisperCppEngine,
-};
+use khairn_stt::{discover_whisper_runtime, TranscriptStabilizer, VadGate, WhisperCppEngine};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
@@ -58,6 +56,20 @@ pub struct ListMeetingsInput {
     pub limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDraftMeetingInput {
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameMeetingInput {
+    pub meeting_id: String,
+    pub title: String,
+    pub detected_app: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingDetailPayload {
@@ -73,6 +85,71 @@ pub struct DeletedResponse {
     pub deleted: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedResponse {
+    pub opened: bool,
+}
+
+const LIVE_MIN_FLUSH_SAMPLES: usize = 4_000;
+const LIVE_MAX_BUFFER_SAMPLES: usize = 40_000;
+const LIVE_SILENCE_HANGOVER_MS: i64 = 600;
+
+struct SpeakerPcmBuffer {
+    speaker: Speaker,
+    sample_rate_hz: u32,
+    start_ms: i64,
+    last_speech_ms: i64,
+    samples: Vec<f32>,
+}
+
+impl SpeakerPcmBuffer {
+    fn new(speaker: Speaker) -> Self {
+        Self {
+            speaker,
+            sample_rate_hz: 16_000,
+            start_ms: 0,
+            last_speech_ms: 0,
+            samples: Vec::new(),
+        }
+    }
+
+    fn take_frame(&mut self) -> Option<AudioFrame> {
+        if self.samples.len() < LIVE_MIN_FLUSH_SAMPLES {
+            self.samples.clear();
+            return None;
+        }
+        let samples = std::mem::take(&mut self.samples);
+        Some(AudioFrame {
+            speaker: self.speaker,
+            sample_rate_hz: self.sample_rate_hz,
+            start_ms: self.start_ms,
+            samples,
+        })
+    }
+
+    fn ingest(&mut self, frame: &AudioFrame, is_speech: bool) -> Option<AudioFrame> {
+        if is_speech {
+            if self.samples.is_empty() {
+                self.start_ms = frame.start_ms;
+                self.sample_rate_hz = frame.sample_rate_hz;
+            }
+            self.last_speech_ms = frame.start_ms;
+            self.samples.extend_from_slice(&frame.samples);
+            if self.samples.len() >= LIVE_MAX_BUFFER_SAMPLES {
+                return self.take_frame();
+            }
+            return None;
+        }
+        if !self.samples.is_empty()
+            && frame.start_ms.saturating_sub(self.last_speech_ms) >= LIVE_SILENCE_HANGOVER_MS
+        {
+            return self.take_frame();
+        }
+        None
+    }
+}
+
 fn parse_meeting_id(raw: &str) -> Result<MeetingId, IpcError> {
     MeetingId::try_from_str(raw).map_err(|e| IpcError {
         code: "VALIDATION_ERROR".to_owned(),
@@ -81,13 +158,57 @@ fn parse_meeting_id(raw: &str) -> Result<MeetingId, IpcError> {
     })
 }
 
-fn resolve_stt_engine(models_dir: &std::path::Path) -> Box<dyn SttEngine> {
-    if let Some(cfg) = discover_whisper_runtime(models_dir) {
-        if let Ok(engine) = WhisperCppEngine::new(cfg.binary_path, cfg.model_path) {
-            return Box::new(engine);
+/// Returns a real local STT engine when installed. Never falls back to mock
+/// demo transcripts during live microphone or system-audio capture.
+fn resolve_live_stt_engine(models_dir: &std::path::Path) -> Option<Box<dyn SttEngine>> {
+    let cfg = discover_whisper_runtime(models_dir)?;
+    let engine = WhisperCppEngine::new(cfg.binary_path, cfg.model_path).ok()?;
+    Some(Box::new(engine))
+}
+
+fn commit_live_buffer(
+    stt: &dyn SttEngine,
+    frame: &AudioFrame,
+    meeting_id: &MeetingId,
+    db: &khairn_storage::StorageDb,
+    app: &AppHandle,
+    gate: &mut ContextCardGate,
+    embedder: Option<&dyn khairn_domain::EmbeddingEngine>,
+) {
+    match stt.transcribe_frame(meeting_id, frame) {
+        Ok(Some(seg)) if !seg.text.trim().is_empty() => {
+            if let Err(err) = db.append_segment(&seg) {
+                tracing::warn!("failed persisting live segment: {err}");
+                return;
+            }
+            emit_transcript_segment(app, meeting_id.clone(), seg);
+            if let Some(emb) = embedder {
+                if let Ok(segs) = db.list_segments(meeting_id) {
+                    if let Ok(Some(card)) =
+                        gate.evaluate_window(meeting_id, &segs, now_ms(), db, emb)
+                    {
+                        if db.save_context_card(&card).is_ok() {
+                            emit_context_card(app, meeting_id.clone(), card);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!("local whisper transcription failed: {err}");
         }
     }
-    Box::new(MockSttEngine::new())
+}
+
+fn format_title_with_app(title: &str, detected_app: Option<&str>) -> String {
+    let clean = title.trim();
+    if let Some(app_name) = detected_app.map(str::trim).filter(|s| !s.is_empty()) {
+        if !clean.to_lowercase().contains(&app_name.to_lowercase()) {
+            return format!("{clean} · {app_name}");
+        }
+    }
+    clean.to_owned()
 }
 
 #[tauri::command]
@@ -151,8 +272,15 @@ pub fn meeting_start(
         let worker_settings = settings.clone();
 
         let handle = thread::spawn(move || {
-            let stt = resolve_stt_engine(&worker_models_dir);
-            let mut stabilizer = TranscriptStabilizer::new(VadGate::default(), 600, 8_000);
+            let live_stt = resolve_live_stt_engine(&worker_models_dir);
+            if live_stt.is_none() {
+                tracing::info!(
+                    "no local whisper model installed; recording audio without live transcription"
+                );
+            }
+            let vad = VadGate::default();
+            let mut self_buf = SpeakerPcmBuffer::new(Speaker::SelfUser);
+            let mut remote_buf = SpeakerPcmBuffer::new(Speaker::RemoteParticipants);
             let mut gate = ContextCardGate::default();
             let embedder = resolve_embedding_engine(&worker_settings).ok();
             let mut last_level_emit = Instant::now();
@@ -170,44 +298,22 @@ pub fn meeting_start(
                         emit_audio_levels(&worker_app, worker_meeting_id.clone(), adapter.levels());
                         last_level_emit = Instant::now();
                     }
-                    if let Ok(Some(hyp)) = stt.transcribe_frame(&worker_meeting_id, &frame) {
-                        let mut committed_any = false;
-                        for seg in stabilizer.ingest(
-                            &worker_meeting_id,
-                            frame.speaker,
-                            frame.start_ms,
-                            &frame.samples,
-                            &hyp.text,
-                        ) {
-                            if seg.is_final {
-                                if let Err(err) = worker_db.append_segment(&seg) {
-                                    tracing::warn!("failed persisting live segment: {err}");
-                                } else {
-                                    committed_any = true;
-                                }
-                            }
-                            emit_transcript_segment(&worker_app, worker_meeting_id.clone(), seg);
-                        }
-                        if committed_any {
-                            if let Some(ref emb) = embedder {
-                                if let Ok(segs) = worker_db.list_segments(&worker_meeting_id) {
-                                    if let Ok(Some(card)) = gate.evaluate_window(
-                                        &worker_meeting_id,
-                                        &segs,
-                                        now_ms(),
-                                        &worker_db,
-                                        emb.as_ref(),
-                                    ) {
-                                        if worker_db.save_context_card(&card).is_ok() {
-                                            emit_context_card(
-                                                &worker_app,
-                                                worker_meeting_id.clone(),
-                                                card,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
+                    if let Some(ref stt) = live_stt {
+                        let is_speech = vad.is_speech(&frame.samples);
+                        let ready_frame = match frame.speaker {
+                            Speaker::SelfUser => self_buf.ingest(&frame, is_speech),
+                            Speaker::RemoteParticipants => remote_buf.ingest(&frame, is_speech),
+                        };
+                        if let Some(buf_frame) = ready_frame {
+                            commit_live_buffer(
+                                stt.as_ref(),
+                                &buf_frame,
+                                &worker_meeting_id,
+                                &worker_db,
+                                &worker_app,
+                                &mut gate,
+                                embedder.as_deref(),
+                            );
                         }
                     }
                 }
@@ -216,11 +322,21 @@ pub fn meeting_start(
                 }
             }
 
-            for committed in stabilizer.flush(&worker_meeting_id) {
-                if let Err(err) = worker_db.append_segment(&committed) {
-                    tracing::warn!("failed flushing final segment: {err}");
+            if let Some(ref stt) = live_stt {
+                for buf_frame in [self_buf.take_frame(), remote_buf.take_frame()]
+                    .into_iter()
+                    .flatten()
+                {
+                    commit_live_buffer(
+                        stt.as_ref(),
+                        &buf_frame,
+                        &worker_meeting_id,
+                        &worker_db,
+                        &worker_app,
+                        &mut gate,
+                        embedder.as_deref(),
+                    );
                 }
-                emit_transcript_segment(&worker_app, worker_meeting_id.clone(), committed);
             }
             if let Some(wav) = writer {
                 if let Err(err) = wav.finish() {
@@ -380,4 +496,133 @@ pub fn meeting_delete_audio(
 ) -> Result<Meeting, IpcError> {
     let id = parse_meeting_id(&input.meeting_id)?;
     Ok(state.db.delete_meeting_audio(&id)?)
+}
+
+#[tauri::command]
+pub fn meeting_create_draft(
+    state: State<'_, AppState>,
+    input: CreateDraftMeetingInput,
+) -> Result<MeetingSummary, IpcError> {
+    let settings = state.db.get_settings()?;
+    let title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Untitled Notes");
+    let ts = now_ms();
+    let created = state.db.create_meeting(
+        title,
+        CaptureMode::MicOnly,
+        ts,
+        settings.active_profile.as_str(),
+        None,
+    )?;
+    let stopped = state.db.stop_meeting(&created.id, ts)?;
+    Ok(MeetingSummary {
+        id: stopped.id,
+        title: stopped.title,
+        state: stopped.state,
+        capture_mode: stopped.capture_mode,
+        started_at_ms: stopped.started_at_ms,
+        ended_at_ms: stopped.ended_at_ms,
+        audio_retained: false,
+        segment_count: 0,
+        shorthand_count: 0,
+    })
+}
+
+#[tauri::command]
+pub fn meeting_rename(
+    state: State<'_, AppState>,
+    input: RenameMeetingInput,
+) -> Result<Meeting, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    let trimmed = input.title.trim();
+    if trimmed.is_empty() {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_owned(),
+            message: "Meeting title must not be empty.".to_owned(),
+            retryable: false,
+        });
+    }
+    let final_title = format_title_with_app(trimmed, input.detected_app.as_deref());
+    Ok(state.db.rename_meeting(&id, &final_title)?)
+}
+
+#[tauri::command]
+pub fn meeting_open_audio_folder(
+    state: State<'_, AppState>,
+    input: MeetingIdInput,
+) -> Result<OpenedResponse, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    let meeting = state.db.get_meeting(&id)?;
+    let Some(raw_audio_path) = meeting.audio_path else {
+        return Err(IpcError {
+            code: "NOT_FOUND".to_owned(),
+            message: "No saved audio recording exists for this meeting.".to_owned(),
+            retryable: false,
+        });
+    };
+    let canonical_root = state
+        .paths
+        .recordings_dir
+        .canonicalize()
+        .map_err(|err| IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("Unable to access recordings folder: {err}"),
+            retryable: false,
+        })?;
+    let target = std::path::Path::new(&raw_audio_path);
+    if !target.exists() {
+        return Err(IpcError {
+            code: "NOT_FOUND".to_owned(),
+            message: "The saved audio file could not be found on disk.".to_owned(),
+            retryable: false,
+        });
+    }
+    let canonical_target = target.canonicalize().map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to resolve audio file path: {err}"),
+        retryable: false,
+    })?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_owned(),
+            message: "Refusing to open a path outside the recordings folder.".to_owned(),
+            retryable: false,
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(&canonical_target)
+        .status();
+
+    #[cfg(target_os = "linux")]
+    let status = {
+        let dir = canonical_target.parent().unwrap_or(&canonical_root);
+        std::process::Command::new("xdg-open").arg(dir).status()
+    };
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let status: std::io::Result<std::process::ExitStatus> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "opening folders is not supported on this OS",
+    ));
+
+    match status {
+        Ok(exit) if exit.success() => Ok(OpenedResponse { opened: true }),
+        Ok(exit) => Err(IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("File manager exited with status {exit}."),
+            retryable: false,
+        }),
+        Err(err) => Err(IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("Unable to open recordings folder: {err}"),
+            retryable: false,
+        }),
+    }
 }

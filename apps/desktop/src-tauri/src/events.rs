@@ -14,6 +14,7 @@ pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
 pub const EVENT_MODELS_STATUS: &str = "khairn://models/status";
+pub const EVENT_MODELS_INSTALL_PROGRESS: &str = "khairn://models/install-progress";
 pub const EVENT_KB_INDEX_PROGRESS: &str = "khairn://kb/index-progress";
 pub const EVENT_CONTEXT_CARD: &str = "khairn://context/card";
 pub const EVENT_QA_TOKEN: &str = "khairn://qa/token";
@@ -140,9 +141,24 @@ pub struct QaErrorPayload {
     pub error: IpcError,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInstallProgressPayload {
+    pub target: String,
+    pub stage: String,
+    pub message: String,
+    pub error: Option<String>,
+}
+
 pub fn emit_models_status(app: &AppHandle, status: RuntimeStatus) {
     if let Err(err) = app.emit(EVENT_MODELS_STATUS, status) {
         tracing::warn!("failed to emit models status event: {err}");
+    }
+}
+
+pub fn emit_models_install_progress(app: &AppHandle, payload: ModelInstallProgressPayload) {
+    if let Err(err) = app.emit(EVENT_MODELS_INSTALL_PROGRESS, payload) {
+        tracing::warn!("failed to emit models install progress event: {err}");
     }
 }
 

@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use khairn_domain::{
@@ -60,6 +61,67 @@ pub struct DeletedShorthandResponse {
 pub struct ExportMarkdownResponse {
     pub markdown: String,
     pub suggested_filename: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedMarkdownResponse {
+    pub saved_path: String,
+    pub filename: String,
+    pub markdown: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevealFileInput {
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevealFileResponse {
+    pub opened: bool,
+}
+
+fn sanitize_filename_slug(title: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 64 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "khairn-meeting".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn exports_dir(state: &AppState) -> PathBuf {
+    if let Some(home) = std::env::var_os("HOME") {
+        let downloads = PathBuf::from(home).join("Downloads");
+        if downloads.is_dir() {
+            return downloads;
+        }
+    }
+    state.paths.data_dir.join("exports")
+}
+
+fn allowed_export_roots(state: &AppState) -> Vec<PathBuf> {
+    let mut roots = vec![state.paths.data_dir.join("exports")];
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join("Downloads"));
+    }
+    roots
 }
 
 #[tauri::command]
@@ -198,8 +260,131 @@ pub fn notes_export_markdown(
         .flat_map(|card| card.citations)
         .collect();
     let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &citations);
+    let slug = sanitize_filename_slug(&meeting.title);
     Ok(ExportMarkdownResponse {
         markdown,
-        suggested_filename: format!("{}.md", meeting.id.as_str()),
+        suggested_filename: format!("{slug}.md"),
     })
+}
+
+#[tauri::command]
+pub fn notes_save_markdown_file(
+    state: State<'_, AppState>,
+    input: EnhanceInput,
+) -> Result<SavedMarkdownResponse, IpcError> {
+    let meeting_id = MeetingId::try_from_str(&input.meeting_id).map_err(|e| IpcError {
+        code: "VALIDATION_ERROR".to_owned(),
+        message: e.to_string(),
+        retryable: false,
+    })?;
+    let meeting = state.db.get_meeting(&meeting_id)?;
+    let shorthand = state.db.list_shorthand(&meeting_id)?;
+    let enhanced = state.db.list_enhanced_blocks(&meeting_id)?;
+    let citations: Vec<_> = state
+        .db
+        .list_context_cards(&meeting_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|card| !card.dismissed)
+        .flat_map(|card| card.citations)
+        .collect();
+    let markdown = export_meeting_markdown(&meeting, &shorthand, &enhanced, &citations);
+
+    let dir = exports_dir(&state);
+    std::fs::create_dir_all(&dir).map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to create export directory: {err}"),
+        retryable: false,
+    })?;
+
+    let base = sanitize_filename_slug(&meeting.title);
+    let mut filename = format!("{base}.md");
+    let mut dest = dir.join(&filename);
+    if dest.exists() {
+        for idx in 2..=99 {
+            let candidate_name = format!("{base}-{idx}.md");
+            let candidate = dir.join(&candidate_name);
+            if !candidate.exists() {
+                filename = candidate_name;
+                dest = candidate;
+                break;
+            }
+        }
+    }
+
+    std::fs::write(&dest, markdown.as_bytes()).map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to save markdown export: {err}"),
+        retryable: false,
+    })?;
+
+    Ok(SavedMarkdownResponse {
+        saved_path: dest.to_string_lossy().into_owned(),
+        filename,
+        markdown,
+    })
+}
+
+#[tauri::command]
+pub fn notes_reveal_file(
+    state: State<'_, AppState>,
+    input: RevealFileInput,
+) -> Result<RevealFileResponse, IpcError> {
+    let target = Path::new(input.path.trim());
+    if !target.exists() {
+        return Err(IpcError {
+            code: "NOT_FOUND".to_owned(),
+            message: "The exported file no longer exists.".to_owned(),
+            retryable: false,
+        });
+    }
+    let canonical_target = target.canonicalize().map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to resolve export file path: {err}"),
+        retryable: false,
+    })?;
+    let in_allowed_root = allowed_export_roots(&state).into_iter().any(|root| {
+        root.canonicalize()
+            .map(|r| canonical_target.starts_with(&r))
+            .unwrap_or(false)
+    });
+    if !in_allowed_root {
+        return Err(IpcError {
+            code: "VALIDATION_ERROR".to_owned(),
+            message: "Refusing to reveal a file outside Downloads or Khairn exports.".to_owned(),
+            retryable: false,
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(&canonical_target)
+        .status();
+
+    #[cfg(target_os = "linux")]
+    let status = {
+        let dir = canonical_target.parent().unwrap_or(target);
+        std::process::Command::new("xdg-open").arg(dir).status()
+    };
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let status: std::io::Result<std::process::ExitStatus> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "revealing files is not supported on this OS",
+    ));
+
+    match status {
+        Ok(exit) if exit.success() => Ok(RevealFileResponse { opened: true }),
+        Ok(exit) => Err(IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("File manager exited with status {exit}."),
+            retryable: false,
+        }),
+        Err(err) => Err(IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("Unable to reveal file: {err}"),
+            retryable: false,
+        }),
+    }
 }
