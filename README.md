@@ -1,206 +1,150 @@
 <div align="center">
-  <img src="docs/assets/khairn-logo.png" width="136" alt="Khairn logo" />
+  <img src="docs/assets/khairn-logo.png" width="124" alt="Khairn logo" />
   <h1>Khairn</h1>
-  <p>A local meeting and knowledge companion for Linux and macOS. Captures dual-channel audio, writes transcripts, expands shorthand notes, and answers questions from your files without sending data off your machine.</p>
+  <p>A local meeting and knowledge companion for Linux and macOS.<br />Records dual-channel audio, transcribes speech, writes summaries, and searches your files on your own hardware.</p>
 
   <p>
-    <img src="https://img.shields.io/badge/Rust-1.88%2B-3a3a3a?style=flat-square&logo=rust" alt="Rust 1.88+" />
-    <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri" alt="Tauri v2" />
-    <img src="https://img.shields.io/badge/OS-Linux%20%7C%20macOS%2014.2%2B-5c7c66?style=flat-square" alt="Linux and macOS 14.2+" />
-    <img src="https://img.shields.io/badge/Network-Local%20only-4f6356?style=flat-square" alt="Local only" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/macOS-14.2%2B%20Apple%20Silicon-7C8CE8?style=flat-square&labelColor=5B5852" alt="macOS 14.2+ Apple Silicon" />
+    <img src="https://img.shields.io/badge/Linux-PipeWire%20x86__64-78C7A8?style=flat-square&labelColor=5B5852" alt="Linux PipeWire x86_64" />
+    <img src="https://img.shields.io/badge/Inference-100%25%20local-4E6E63?style=flat-square&labelColor=5B5852" alt="100% local inference" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-C4B5FD?style=flat-square&labelColor=5B5852" alt="MIT License" /></a>
   </p>
 
   <p>
-    <a href="#quick-start">Quick start</a> &middot;
+    <a href="#install">Install</a> &middot;
     <a href="#what-it-does">What it does</a> &middot;
-    <a href="#downloads-and-packaging">Downloads</a> &middot;
-    <a href="#local-runtimes">Local runtimes</a> &middot;
-    <a href="#cli">CLI</a> &middot;
-    <a href="#architecture">Architecture</a> &middot;
-    <a href="#contributing">Contributing</a>
+    <a href="#local-models">Local models</a> &middot;
+    <a href="#roadmap">Roadmap</a> &middot;
+    <a href="#development">Development</a>
   </p>
 </div>
 
-## Why Khairn exists
+Khairn records directly from your microphone and system playback without joining calls as a bot or uploading audio to a server. The name combines `kh` (from Khadiev) and `cairn`, a stack of trail stones.
 
-Most meeting note apps expect you to invite a bot into your call or upload private audio to a cloud server, and very few care about Linux desktop audio or driver-free macOS capture. Khairn records directly from PipeWire on Linux or CoreAudio Process Tap (`CATapDescription`) on macOS 14.2+, runs speech recognition and language models on your own hardware, and keeps every citation tied to a real transcript line or local file.
+## Install
 
-The name combines `kh` (from Khadiev) with `cairn`, the small stack of stones people leave along a trail. The app follows the same idea: quiet when you do not need it, grounded in real sources when you do.
+Download the latest release from GitHub Releases:
 
-## What it does
+- **macOS 14.2+ (Apple Silicon)**: `Khairn_<version>_macos_arm64.dmg`
+- **Linux (`x86_64`)**: `khairn_<version>_amd64.deb` or `khairn_<version>_amd64.AppImage`
 
-| Area | Behavior |
-| --- | --- |
-| Dual-channel audio | Manual start and stop with PipeWire on Linux and CoreAudio Process Tap plus `AVAudioEngine` on macOS 14.2+, separating your microphone (`SelfUser`) from system playback (`RemoteParticipants`). Recordings save locally under your OS data directory (`$XDG_DATA_HOME/khairn/recordings/` or `~/Library/Application Support/dev.khairn.khairn/recordings/`) by default, can be turned off globally, and can be deleted per meeting without removing transcripts or notes. |
-| Layered notes | Your shorthand stays untouched in its own layer. Local AI writes expanded drafts and word-level inline diffs into a separate layer, so nothing overwrites what you typed. |
-| Local multimodal search | Indexes Markdown, TXT, PDF, DOCX, HTML, `.ics` calendars, PPTX/ODP slides, and PNG/JPEG/WEBP/SVG images inside one SQLite WAL database using `FTS5` lexical search plus dense vector cosine similarity fused with Reciprocal Rank Fusion. |
-| Proactive Context Cards and Q&A | Context Cards appear in a collapsible right rail only when the conversation shifts onto something present in your files. Live Q&A cites exact spans (`L1-L4`, `Slide 3`, `Image`, `00:42`) and returns `"Not found in the current transcript or linked sources."` instead of guessing when nothing matches. |
-| Meeting history | Dedicated archive view with cross-meeting full-text search, transcript review, Markdown export, and per-meeting audio deletion. |
-| OS key storage | Stores optional secrets via Secret Service (`secret-tool` stdin) on Linux and Keychain (`/usr/bin/security -i` stdin) on macOS so values never appear in command arguments. |
-| Zero-cloud policy | Remote model URLs are rejected by a loopback validator. Only `127.0.0.1`, `::1`, or local `unix:///` endpoints pass. The Flatpak manifest omits network sharing altogether. |
+Open **Settings** (bottom of the left menu, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**. Khairn downloads the matching speech and text models into your local app data folder and skips files you already have.
 
-## Downloads and packaging
+<details>
+<summary>First launch on macOS (ad-hoc signed pre-release)</summary>
 
-GitHub Actions builds downloadable binaries on every push (`ci.yml`) and attaches versioned assets plus `SHA256SUMS.txt` on every `v*` tag (`release.yml`):
+<br />
 
-| Platform | Artifacts |
-| --- | --- |
-| macOS 14.2+ (Apple Silicon) | `Khairn_<version>_macos_arm64.dmg`, `Khairn_<version>_macos_arm64.app.tar.gz`, `khairn-cli_<version>_macos_arm64.tar.gz` |
-| Linux (`x86_64`) | `khairn_<version>_amd64.deb`, `khairn_<version>_amd64.AppImage`, `khairn-cli_<version>_linux_x86_64.tar.gz` |
-
-On macOS, pre-release builds are ad-hoc signed. If Gatekeeper blocks first launch, right-click `Khairn.app` and pick Open, or run:
+If Gatekeeper warns on first launch, right-click `Khairn.app` and pick **Open**, or run:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Khairn.app
 ```
 
-When you start a dual-channel recording on macOS 14.2+, the system prompts for Microphone and System Audio Recording access. Khairn does not request Screen Recording permission.
+When you start your first dual-channel recording, macOS asks for Microphone and System Audio Recording permissions. Khairn does not ask for Screen Recording.
 
-To build packages locally:
+</details>
+
+## What it does
+
+- **Dual-channel audio**: Separates your mic (`You`) from system playback (`Remote`) using PipeWire on Linux or CoreAudio Process Tap (`CATapDescription`) on macOS 14.2+. Recordings stay on disk under your OS data folder and can be deleted per meeting without losing transcripts or notes.
+- **Live transcript and automatic summary**: Buffers speech locally with `whisper.cpp` (auto-detect, English, or Russian). Stopping a meeting generates a concise summary in the background with no manual click needed.
+- **Layered notes**: Bullets you type stay untouched in their own layer. Local AI writes expanded drafts alongside them as separate revisions.
+- **Full Markdown export**: Export saves Summary, Notes, Sources, and the timestamped Transcript to a `.md` file in `~/Downloads` (or your app exports folder).
+- **Local file grounding**: Links Markdown, TXT, PDF, DOCX, HTML, `.ics`, PPTX/ODP slides, and images inside one SQLite WAL database (`FTS5` plus vector similarity).
+- **Loopback only**: Remote inference endpoints are rejected by code. Only `127.0.0.1`, `::1`, or `unix:///` URLs are accepted.
+
+## Local models
+
+Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF model run through `llama-completion` (thinking disabled, `q4_0` KV cache). Custom loopback Ollama endpoints remain available under **Settings > Advanced**.
+
+| Mode | Speech model | Text model | Download | Best for |
+| --- | --- | --- | --- | --- |
+| **Lite** | `ggml-base.bin` | `Qwen3-1.7B` (`Q4_K_M`) | ~1.3 GB | 8 GB RAM and fast downloads |
+| **Balanced** | `ggml-large-v3-turbo-q5_0.bin` | `Qwen3.5-4B` (`Q4_K_M`) | ~3.1 GB | Everyday EN/RU accuracy |
+| **Pro** | `ggml-large-v3-turbo-q8_0.bin` | `Qwen3-8B` (`Q4_K_M`) | ~5.5 GB | Highest local quality |
+
+## Roadmap
+
+<details>
+<summary><img src="https://img.shields.io/badge/Roadmap-3%20tracks-7C8CE8?style=flat-square&labelColor=5B5852" alt="Roadmap" /> Click to expand upcoming milestones</summary>
+
+<br />
+
+<table>
+  <tr>
+    <th align="left">Stage</th>
+    <th align="left">Milestone</th>
+    <th align="left">Goal</th>
+  </tr>
+  <tr>
+    <td><img src="https://img.shields.io/badge/NEXT-78C7A8?style=flat-square&labelColor=4E6E63" alt="Next" /></td>
+    <td><strong>Native local embeddings</strong></td>
+    <td>Add <code>llama-embedding</code> with <code>EmbeddingGemma</code> (<code>Q8_0</code>) so RAG Context Cards and Q&amp;A work natively without Ollama.</td>
+  </tr>
+  <tr>
+    <td><img src="https://img.shields.io/badge/SPEED-C4B5FD?style=flat-square&labelColor=5B5852" alt="Speed" /></td>
+    <td><strong>Parakeet TDT 0.6B v3 benchmark</strong></td>
+    <td>Benchmark <code>Parakeet TDT 0.6B v3</code> (via <code>sherpa-onnx</code> or Core ML on Mac) as a fast EN/RU speech backend alongside Whisper.</td>
+  </tr>
+  <tr>
+    <td><img src="https://img.shields.io/badge/LATER-7C8CE8?style=flat-square&labelColor=5B5852" alt="Later" /></td>
+    <td><strong>Auto-detection and speakers</strong></td>
+    <td>Prompt when a call starts, split multiple remote speakers, and add optional local calendar sync.</td>
+  </tr>
+</table>
+
+</details>
+
+## Development
+
+<details>
+<summary>Build from source, CLI, and architecture docs</summary>
+
+<br />
+
+Requires Rust stable (1.88+), Node.js 22+, and `pnpm`. macOS 14.2+ needs Xcode Command Line Tools (`swiftc`). Linux needs `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, and `pkg-config`.
 
 ```bash
-# macOS (builds Khairn.app, .app.tar.gz, .dmg, and khairn-cli)
-./scripts/build-macos-packages.sh 0.1.0
-
-# Linux (builds .deb and .AppImage)
-./scripts/build-linux-packages.sh
-```
-
-Validate packaging manifests on either OS:
-
-```bash
-./scripts/verify-linux-packaging.sh
-./scripts/verify-macos-packaging.sh
-```
-
-The Flatpak manifest at `packaging/linux/flatpak/dev.khairn.App.yml` grants PipeWire (`xdg-run/pipewire-0`) and Secret Service (`org.freedesktop.secrets`) access while omitting network sharing.
-
-## Quick start
-
-You need Rust stable (`rustup`, 1.88+), Node.js 22+, and `pnpm` (enabled via Corepack).
-
-- On macOS 14.2+, Xcode Command Line Tools provide `swiftc` for the CoreAudio Process Tap helper.
-- On Linux, desktop builds need `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`, and `pkg-config`.
-
-All tests and offline CLI demos run without a microphone, GPU, or model weights.
-
-### 1. Clone and check workspace invariants
-
-```bash
-git clone <your-repo-url>
-cd khairn
 ./scripts/check-boundaries.sh
 ./scripts/verify-linux-packaging.sh
 ./scripts/verify-macos-packaging.sh
-```
-
-### 2. Run tests
-
-```bash
 cargo test --workspace
 
 cd apps/desktop
 corepack enable
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test && pnpm build
-cd ../..
-```
-
-### 3. Build the macOS audio helper and try the CLI
-
-```bash
-# macOS only (builds target/khairn-audio-tap)
-./scripts/build-macos-audio-tap.sh
-
-cargo run -p khairn-cli -- probe
-cargo run -p khairn-cli -- probe-audio
-cargo run -p khairn-cli -- models
-cargo run -p khairn-cli -- check-loopback http://127.0.0.1:11434
-cargo run -p khairn-cli -- rag-demo tests/fixtures/rag-golden "What is the enterprise SLA uptime target?"
-cargo run -p khairn-cli -- replay-demo
-```
-
-### 4. Launch the desktop app
-
-```bash
-cd apps/desktop
 pnpm tauri dev
 ```
 
-### 5. Connect local speech-to-text and models (optional)
-
-On macOS with Homebrew, install `whisper-cpp` and `ollama`, then place a `ggml-*.bin` model inside `~/Library/Application Support/dev.khairn.khairn/models/`:
+Build release packages locally:
 
 ```bash
-brew install whisper-cpp ollama
-ollama pull gemma4:e2b
-ollama pull embeddinggemma
-ollama serve
+./scripts/build-macos-packages.sh 0.1.0   # macOS .dmg, .app.tar.gz, khairn-cli
+./scripts/build-linux-packages.sh         # Linux .deb, .AppImage
 ```
 
-In Settings, enter `http://127.0.0.1:11434` under Local model endpoint. On Linux, put `ggml-*.bin`, `.litertlm`, or `.gguf` files in `$XDG_DATA_HOME/khairn/models/` and run `khairn models` to confirm detection.
+CLI commands (`cargo run -p khairn-cli -- <command>`):
 
-## Local runtimes
+- `probe`: OS, CPU, RAM, GPU backend, and recommended mode
+- `probe-audio`: Linux PipeWire or macOS CoreAudio Process Tap check
+- `models`: List installed local model files with BLAKE3 prefixes
+- `check-loopback <url>`: Test an endpoint against the local-only guard
+- `rag-demo <path> <question>`: Run local hybrid search and print citations
+- `replay-demo`: Run synthetic audio through transcript, notes, and Markdown export
 
-| Runtime | Use case | Notes |
-| --- | --- | --- |
-| Built-in mock engines | Offline tests, CI, and UI preview | Deterministic replay, feature-hashed embeddings, no weights needed |
-| Loopback Ollama | Fast local development | Socket-level loopback guard, 4 MiB response cap, zero DNS or TLS |
-| `llama.cpp` | Local GGUF models | Explicit argv subprocess across Metal, CUDA, ROCm, Vulkan, or CPU |
-| `LiteRT-LM` | Local `Gemma 4` and `EmbeddingGemma 2` bundles | Discovers `.litertlm` files in your Khairn `models/` directory |
+Docs:
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): crate graph and data model
+- [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md): color tokens, spacing, motion
+- [`docs/IPC_CONTRACTS.md`](docs/IPC_CONTRACTS.md): Tauri commands and `khairn://` events
+- [`docs/FILE_PLACEMENT.md`](docs/FILE_PLACEMENT.md): where new files belong
+- [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md): Rust, TypeScript, and SQL conventions
+- [`docs/STATUS.md`](docs/STATUS.md): roadmap and removed concepts
+- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0007`)
 
-Khairn probes CPUs, RAM, and GPU drivers (`metal`, `cuda`, `rocm`, `vulkan`, or `cpu`) to recommend a hardware profile:
-
-| Profile | Typical machine | Default Ollama tag | Default LiteRT-LM file |
-| --- | --- | --- | --- |
-| Lite | 8 GB Apple Silicon Mac, or under 6 CPUs / 12 GB RAM | `gemma4:e2b` | `gemma-4-e2b-it.litertlm` |
-| Balanced | 16 GB Apple Silicon Mac, or 6+ CPUs with 12 GB+ RAM | `gemma4:e4b` | `gemma-4-e4b-it.litertlm` |
-| Pro | 12+ CPUs, or 24 GB+ RAM with GPU (`metal`, `cuda`, `rocm`, `vulkan`) | `gemma4:12b` | `gemma-4-12b-it.litertlm` |
-
-## CLI
-
-`khairn-cli` builds the `khairn` binary for headless testing and scripting:
-
-- `khairn probe` prints host OS, architecture, CPU count, RAM, GPU backend, and recommended profile.
-- `khairn probe-audio` inspects Linux PipeWire/PulseAudio sources or macOS CoreAudio Process Tap support.
-- `khairn models [--dir <path>]` lists installed `.litertlm`, `.gguf`, and `whisper` model files with BLAKE3 prefixes.
-- `khairn check-loopback <url>` verifies whether an inference endpoint passes the zero-cloud guard.
-- `khairn rag-demo <path> <question>` indexes a local file or directory into an in-memory SQLite store and prints grounded citations.
-- `khairn replay-demo [--endpoint <url>] [--model <tag>]` runs the synthetic audio to transcript to notes to Markdown flow.
-
-## Architecture
-
-Khairn uses a hexagonal Rust Cargo workspace paired with a Feature-Sliced Design React frontend (`apps/desktop/src`, managed with `pnpm`):
-
-| Document | Contents |
-| --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | System boundaries, crate dependency graph, data model |
-| [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Layout zones, color tokens, typography, motion rules |
-| [`docs/IPC_CONTRACTS.md`](docs/IPC_CONTRACTS.md) | Tauri commands, `khairn://` events, error envelope |
-| [`docs/FILE_PLACEMENT.md`](docs/FILE_PLACEMENT.md) | Routing table for where every new file belongs |
-| [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md) | Rust, TypeScript, React, `pnpm`, and SQL conventions |
-| [`docs/STATUS.md`](docs/STATUS.md) | Current status, roadmap, and removed concepts |
-| [`docs/adr/README.md`](docs/adr/README.md) | Architecture decision records (`0001` through `0007`) |
-| [`AGENTS.md`](AGENTS.md) | Shared contributor rules read by AI coding tools |
-
-## Contributing
-
-Read [`docs/FILE_PLACEMENT.md`](docs/FILE_PLACEMENT.md) and [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md) before opening a pull request. The workspace enforces `#![forbid(unsafe_code)]`, bans `.unwrap()` and `.expect()` in Rust, isolates `@tauri-apps/api` inside `apps/desktop/src/shared/api/`, and uses `pnpm` as its only JavaScript package manager.
-
-Before pushing, run:
-
-```bash
-./scripts/check-boundaries.sh
-./scripts/verify-linux-packaging.sh
-./scripts/verify-macos-packaging.sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
-
-Live hardware testing on Linux PipeWire and macOS 14.2+ CoreAudio Process Tap is welcome in Issues.
+</details>
 
 ## License
 
-MIT License. See [`LICENSE`](LICENSE) for details.
+MIT. See [`LICENSE`](LICENSE).
