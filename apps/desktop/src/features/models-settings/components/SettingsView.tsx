@@ -394,7 +394,7 @@ export function SettingsView({
                 Appearance
               </label>
               <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
-                Follow system or choose light / dark stone theme.
+                Follow system or choose light / dark neutral theme.
               </div>
             </div>
             <select

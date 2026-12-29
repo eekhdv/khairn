@@ -2,7 +2,7 @@
 
 > **Role**: Canonical UX, layout, typography, token, and anti-pattern specification for **Khairn** (`apps/desktop/src/`). Every AI coding agent and human contributor touching React components or CSS MUST read this file alongside [`../AGENTS.md`](../AGENTS.md).
 >
-> **Decision Record**: [`adr/0006-calm-minimalist-hig-design-system.md`](adr/0006-calm-minimalist-hig-design-system.md)
+> **Decision Record**: [`adr/0008-pure-neutral-lavender-sage-hero-stage.md`](adr/0008-pure-neutral-lavender-sage-hero-stage.md) (superseding palette & Meeting trigger layout from [`adr/0006`](adr/0006-calm-minimalist-hig-design-system.md))
 
 ---
 
@@ -20,9 +20,11 @@ Our UI draws directly from two traditions:
 
 ## 2. The 4 Core UX Rules
 
-### Rule 1 — Deference to Writing
-- The **Hybrid Notes canvas** owns the screen by default.
-- The top bar contains at most **one primary action**: the calm **`Start` / `Stop`** pill (plus the editable meeting title and a single subtle sidebar toggle).
+### Rule 1 — Deference to Writing & Calm Hero Capture
+- On the **Meeting** tab, a single persistent layout anchors the **Hero Recording Stage** (`76px` circular Record/Stop button, `⌘R` / `Ctrl+R` shortcut keycap, live waveform when recording, and compact sage-mint `[ ● Mic + System ⌄ ]` audio source popover) above the **Unified Meeting Canvas** (borderless editable title, `1px` neutral divider, auto-expanding multiline notes synced non-destructively to Layer 0 `shorthand_blocks`, and in-card `"Transcribing live · N segments"` footer while recording) and a quiet **Last meeting** preview card below.
+- While recording, a tiny muted coral-rose dot marks the active **Meeting** item in the left sidebar. The global top bar stays quiet (`khairn | Meeting ... Ask`) on the **Meeting** tab and reveals a compact **`● mm:ss Stop`** pill only when browsing **History** or **Knowledge** mid-call.
+- Stopping a meeting responds immediately (< 50 ms audio stop), opens the quick `"Name this meeting"` prompt, resets the **Meeting** tab cleanly, and routes directly to the finished meeting's review in **History**.
+- Clicking **`Export .md`** while a local summary is still generating never freezes the UI: it queues non-blockingly (*"Exporting once summary finishes…"*) with an inline **`Export now`** option to save immediately without waiting.
 - Zero multi-row rich-text formatting ribbons — rely on natural Markdown shortcuts (`#`, `-`, `[]`, `**`, `Cmd/Ctrl + B/I`).
 
 ### Rule 2 — Progressive Disclosure (3-Zone Adaptive Layout)
@@ -68,25 +70,29 @@ Our UI draws directly from two traditions:
 
 All colors, spacing, radii, and motion tokens MUST live as CSS custom properties in `apps/desktop/src/styles/tokens.css`. Never hardcode hex values inside feature components.
 
-### Color Palette (Warm Stone Light & Obsidian Slate Dark)
+### Color Palette (Pure Neutral Light & Graphite Dark — Zero Blue Tint)
 
-| Token | Light Theme (Alabaster / Stone) | Dark Theme (Warm Obsidian) | Usage |
+| Token | Light Theme (Pure Neutral) | Dark Theme (Pure Neutral Graphite) | Usage |
 |---|---|---|---|
-| `--bg-canvas` | `#FAF9F7` | `#121211` | Primary note canvas & sanctuary |
-| `--bg-sidebar` | `#F3F1ED` | `#181816` | Collapsible left rail & quiet bottom bar |
-| `--bg-elevated` | `#FFFFFF` | `#1F1E1C` | Context Cards, popovers, transcript drawer |
-| `--ink-primary` | `#1C1B18` | `#F2F0EC` | Titles, notes, primary labels |
-| `--ink-secondary` | `#5B5852` | `#B5B1A8` | Transcript metadata, card excerpts |
-| `--ink-muted` | `#6E6A62` | `#938F86` | Hints, timestamps, subtle icons (`≥ 4.77:1` AA) |
-| `--ink-on-accent` | `#FAF9F7` | `#121211` | Foreground text on solid accent/danger fills (`≥ 5.34:1` AA) |
-| `--border-hairline` | `rgba(28, 27, 24, 0.08)` | `rgba(242, 240, 236, 0.09)` | Crisp `1px` structural dividers |
-| `--border-control` | `rgba(28, 27, 24, 0.48)` | `rgba(242, 240, 236, 0.42)` | Accessible `3:1+` input, button & switch boundaries |
-| `--accent-cairn` | `#4E6E63` *(muted moss/sage)* | `#7FA395` | Primary focus rings, active nav, primary CTA fill |
-| `--diff-added-wash` | `rgba(78, 110, 99, 0.12)` | `rgba(127, 163, 149, 0.16)` | Soft settling highlight for AI note expansions |
-| `--signal-recording` | `#B83731` *(warm vermilion)* | `#F07D77` | Live recording dot inside `Stop` pill |
-| `--signal-live` | `#26734D` *(calm moss-green)* | `#63C795` | Active recording indicator dot & status in floating Quick Notes |
-| `--signal-error` | `#B83731` | `#F07D77` | Destructive actions & inline validation errors |
-| `--signal-warning` | `#925806` | `#D99B38` | Calm echo-risk / headphone hint (`≥ 5.14:1` AA) |
+| `--bg-canvas` | `#FAFAFA` | `#141415` | Main content background (zero blue/olive cast) |
+| `--bg-sidebar` | `#F3F3F4` | `#1A1A1B` | Left navigation sidebar & top bar |
+| `--bg-surface` | `#FFFFFF` | `#202022` | Unified meeting canvas, modals, & Last Meeting card |
+| `--bg-active-pill` | `#E6E6E8` | `#2A2A2D` | Active sidebar nav pill & hover states |
+| `--bg-keycap` | `#ECECEE` | `#2A2A2D` | Keyboard shortcut badge (`⌘R` / `Ctrl+R`) |
+| `--border-hairline` | `#E6E6E8` | `#2E2E30` | Subtle `1px` card, sidebar & divider borders |
+| `--accent-primary` | `#6E61D6` *(soft lavender)* | `#8B7CE8` | Hero Record button fill (idle), focus rings, waveform accent |
+| `--accent-primary-halo` | `#ECE8FD` | `#2A2A2D` | Outer halo ring around idle hero Record button |
+| `--accent-sage` | `#3F9E7E` *(sage-mint)* | `#75C1A6` | Audio-ready dot, live transcribing dot, waveform accent |
+| `--accent-sage-soft` | `#E6F5EF` | `#1C2925` | `Mic + System` pill chip background |
+| `--accent-sage-text` | `#2B755C` *(AA `≥ 4.9:1`)* | `#75C1A6` | `Mic + System` chip label & `View in History →` link |
+| `--status-recording` | `#D96574` *(coral-rose)* | `#DF6877` *(AA 1.4.11)* | Active Stop button fill, timer dot, sidebar live dot |
+| `--status-recording-halo` | `#FBECEF` | `#2D1E22` | Soft breathing halo ring around active Stop button |
+| `--text-primary` | `#18181B` | `#F4F4F5` | Headings, active nav labels, primary copy, timer |
+| `--text-muted` | `#686870` *(AA `≥ 4.68:1`)* | `#9A9AA0` | Metadata, placeholders, inactive nav items, secondary labels |
+| `--signal-warning` | `#925806` | `#D99B38` | Calm echo-risk / headphone hint |
+| `--signal-error` | `#C23B4A` | `#F07D8B` | Destructive actions & inline validation errors |
+
+Legacy variable names (`--bg-elevated`, `--ink-primary`, `--ink-muted`, `--accent-cairn`, `--signal-recording`, `--signal-live`) remain aliased to these tokens inside `tokens.css`.
 
 ### Scale Tokens
 - **Spacing**: `4px` base unit (`--space-1: 4px`, `--space-2: 8px`, `--space-3: 12px`, `--space-4: 16px`, `--space-6: 24px`, `--space-8: 32px`, `--space-12: 48px`).
