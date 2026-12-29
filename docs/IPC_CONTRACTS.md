@@ -128,12 +128,12 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `models_get_hardware_probe() -> HardwareProfileProbe`
   - `models_get_status() -> RuntimeStatus`
   - `models_list() -> InstalledModel[]`
-  - `models_get_packs() -> ProfilePackStatus[]`
+  - `models_get_packs() -> ProfilePackStatus[]` *(includes `sttInstalled`, `llmInstalled`, `embeddingInstalled`, `fullyInstalled`, `totalSizeMb`, and `missingSizeMb`)*
   - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> UserSettings`
   - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
   - `models_open_folder() -> { opened: true }`
   - `models_import_local_file() -> { imported: boolean, filename: string | null, models: InstalledModel[] }`
-  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(installs both Whisper STT and matched `llama.cpp` GGUF, skipping already-installed files and resuming partial downloads)*
+  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(installs Whisper STT, matched `llama.cpp` GGUF, and shared `embeddinggemma-300M-Q8_0.gguf`, skipping already-installed files, resuming partial downloads, and starting a background KB vector reindex when the embedding model changes)*
   - `models_cancel_install() -> { cancelled: boolean }` *(pauses active download and preserves `.part` file for resume)*
   - `models_install_local(input: { target: "whisperBase" | "whisperSmall" | "ollamaRecommended" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }`
 - Events:

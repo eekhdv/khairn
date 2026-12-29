@@ -2,6 +2,24 @@
 
 Release notes for Khairn. Every version is also published under GitHub Releases.
 
+## [0.4.0] - 2026-12-29
+
+Local semantic search now runs through `llama-embedding` and `EmbeddingGemma` (`Q8_0`) with no Ollama server needed. Existing knowledge chunks reindex in the background whenever the embedding model changes.
+
+### Added
+
+- `LlamaCppEmbeddingEngine` adapter in `khairn-inference` backed by `llama-embedding` (`#1`). Looks up `KHAIRN_LLAMA_EMBEDDING_BIN`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and `PATH`. Passes explicit argv flags with `LLAMA_ARG_OFFLINE=1`, `--no-warmup`, `--no-escape`, `-c/-b/-ub 2048`, and a custom `--embd-separator` so multi-line chunks produce one L2-normalized 768-dimension vector.
+- `embeddinggemma-300M-Q8_0.gguf` (318 MiB) bundled into Lite (~1.6 GB), Balanced (~3.4 GB), and Pro (~5.8 GB) packs (`#2`). All three modes share this single file, so switching modes avoids downloading it again.
+- Automatic background vector re-indexing when the active embedding model or dimension changes (`#3`). Stored `document_chunks` and `document_chunks_fts` rows stay untouched, `FTS5` keyword search answers queries during the rebuild, and the `P3Ambient` worker yields whenever `P1` or `P2` tasks run. Aborted rebuilds resume from remaining chunks and drop stale vector blobs after completion.
+- Optional `--models-dir` flag on `khairn rag-demo`, plus `embeddingModelId`, `embeddingDim`, and `llmModelId` fields in its JSON output.
+- Plain note in Settings and README explaining that Khairn runs offline at runtime and uses the internet only when you click **Install** in **Settings** to download local model files.
+
+### Fixed
+
+- Upgrading from v0.3.0 marks mode packs incomplete until `embeddinggemma-300M-Q8_0.gguf` and `llama-embedding` are present, asks only for the missing 318 MiB file, and hides the fallback-model warning when speech and notes models are already installed.
+- `classify_model` now classifies `embeddinggemma`, `bge-`, `nomic-embed`, and `mxbai-embed` GGUF files as embeddings and Whisper GGUF files as speech.
+- Deduplicated same-model background reindex triggers so calling search, Q&A, or meeting start does not restart an active rebuild.
+
 ## [0.3.0] - 2026-12-29
 
 A calmer Meeting screen, a floating notes window that stays on top of your call, and a Stop button that responds right away.

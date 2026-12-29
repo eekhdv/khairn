@@ -29,7 +29,7 @@ Download the latest release from GitHub Releases:
 - **macOS 14.2+ (Apple Silicon)**: `Khairn_<version>_macos_arm64.dmg`
 - **Linux (`x86_64`)**: `khairn_<version>_amd64.deb` or `khairn_<version>_amd64.AppImage`
 
-Open **Settings** (bottom of the left menu, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**. Khairn downloads the matching speech and text models into your local app data folder and skips files you already have.
+Open **Settings** (bottom of the left menu, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**. Khairn downloads the matching speech, text, and embedding models into your local app data folder and skips files you already have. Khairn works offline after setup: the internet is only used when you click **Install** in **Settings**. If you already have model files on disk, import them offline under **Settings > Advanced > Import local model…**.
 
 <details>
 <summary>First launch on macOS (ad-hoc signed pre-release)</summary>
@@ -52,18 +52,20 @@ When you start your first dual-channel recording, macOS asks for Microphone and 
 - **Live transcript and automatic summary**: Buffers speech locally with `whisper.cpp` (auto-detect, English, or Russian). Stopping a meeting generates a concise summary in the background with no manual click needed.
 - **Layered notes**: Bullets you type stay untouched in their own layer. Local AI writes expanded drafts alongside them as separate revisions.
 - **Full Markdown export**: Export saves Summary, Notes, Sources, and the timestamped Transcript to a `.md` file in `~/Downloads` (or your app exports folder).
-- **Local file grounding**: Links Markdown, TXT, PDF, DOCX, HTML, `.ics`, PPTX/ODP slides, and images inside one SQLite WAL database (`FTS5` plus vector similarity).
-- **Loopback only**: Remote inference endpoints are rejected by code. Only `127.0.0.1`, `::1`, or `unix:///` URLs are accepted.
+- **Local file grounding**: Links Markdown, TXT, PDF, DOCX, HTML, `.ics`, PPTX/ODP slides, and images inside one SQLite WAL database (`FTS5` plus dense `EmbeddingGemma` cosine similarity).
+- **Offline at runtime**: Khairn sends zero audio, transcripts, notes, or files to any server. The only outbound network request happens when you click **Install** in **Settings** to download local model files. Custom endpoints are checked at the socket layer and accept only `127.0.0.1`, `::1`, or `unix:///` URLs.
 
 ## Local models
 
-Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF model run through `llama-completion` (thinking disabled, `q4_0` KV cache). Custom loopback Ollama endpoints remain available under **Settings > Advanced**.
+Each mode pairs a `whisper.cpp` speech model, a `Qwen3` or `Qwen3.5` GGUF text model run through `llama-completion` (thinking disabled, `q4_0` KV cache), and `embeddinggemma-300M-Q8_0.gguf` (318 MiB) run through `llama-embedding`. All three modes share the same embedding file, so switching modes never downloads it twice. Custom loopback Ollama endpoints remain available under **Settings > Advanced**.
 
-| Mode | Speech model | Text model | Download | Best for |
-| --- | --- | --- | --- | --- |
-| **Lite** | `ggml-base.bin` | `Qwen3-1.7B` (`Q4_K_M`) | ~1.3 GB | 8 GB RAM and fast downloads |
-| **Balanced** | `ggml-large-v3-turbo-q5_0.bin` | `Qwen3.5-4B` (`Q4_K_M`) | ~3.1 GB | Everyday EN/RU accuracy |
-| **Pro** | `ggml-large-v3-turbo-q8_0.bin` | `Qwen3-8B` (`Q4_K_M`) | ~5.5 GB | Highest local quality |
+| Mode | Speech model | Text model | Embedding model | Download | Best for |
+| --- | --- | --- | --- | --- | --- |
+| **Lite** | `ggml-base.bin` | `Qwen3-1.7B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~1.6 GB | 8 GB RAM and fast downloads |
+| **Balanced** | `ggml-large-v3-turbo-q5_0.bin` | `Qwen3.5-4B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~3.4 GB | Everyday EN/RU accuracy |
+| **Pro** | `ggml-large-v3-turbo-q8_0.bin` | `Qwen3-8B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~5.8 GB | Highest local quality |
+
+When you upgrade from v0.3.0, opening **Settings** prompts only for the 318 MiB embedding file. After it lands on disk, Khairn rebuilds vector rows in the background while keyword search stays usable.
 
 ## Roadmap
 
@@ -79,12 +81,7 @@ Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF mo
     <th align="left">Goal</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.4.0</strong></td>
-    <td><strong>Native local embeddings</strong> (<a href="https://github.com/eekhdv/khairn/issues/1">#1</a>, <a href="https://github.com/eekhdv/khairn/issues/2">#2</a>, <a href="https://github.com/eekhdv/khairn/issues/3">#3</a>)</td>
-    <td>Add <code>llama-embedding</code> with <code>EmbeddingGemma</code> (<code>Q8_0</code>) and auto-reindex on model change so RAG Context Cards and Q&amp;A work natively without Ollama.</td>
-  </tr>
-  <tr>
-    <td><img src="docs/assets/badges/speed.svg" alt="Speed" /> <strong>v0.5.0</strong></td>
+    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.5.0</strong></td>
     <td><strong>Fast EN/RU speech backend</strong> (<a href="https://github.com/eekhdv/khairn/issues/4">#4</a>, <a href="https://github.com/eekhdv/khairn/issues/5">#5</a>)</td>
     <td>Benchmark and integrate <code>Parakeet TDT 0.6B v3</code> (via <code>sherpa-onnx</code> or Core ML on Mac) alongside Whisper for lower latency on English and Russian calls.</td>
   </tr>

@@ -16,7 +16,7 @@
 
 ## 1. System Context & Zero-Cloud Trust Boundary
 
-Everything executes locally inside the user's Linux or macOS (14.2+) machine. External meeting apps (Zoom, Meet, Teams, etc.) are observed passively via PipeWire loopback audio (Linux) or CoreAudio Process Tap (`CATapDescription`, macOS 14.2+) with intentional **manual Start / Stop** — never via bots or network interception.
+Everything executes locally inside the user's Linux or macOS (14.2+) machine. External meeting apps (Zoom, Meet, Teams, etc.) are observed passively via PipeWire loopback audio (Linux) or CoreAudio Process Tap (`CATapDescription`, macOS 14.2+) with intentional **manual Start / Stop**, never via bots or network interception. Runtime operation is 100% offline. The only outbound network request in the desktop app occurs when the user clicks **Install** in **Settings** to download local model files (users can also import local model files offline under **Settings > Advanced > Import local model…**).
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,7 @@ flowchart TD
         subgraph LocalRuntimes["Local AI Runtimes (In-Process or Loopback Only)"]
             STT["whisper.cpp / Streaming ASR"]
             Ollama["Loopback Ollama (127.0.0.1 dev loop)"]
-            Llama["llama.cpp (GGUF Vulkan/CUDA/ROCm/CPU)"]
+            Llama["llama.cpp (llama-completion + llama-embedding GGUF)"]
             LiteRT["LiteRT-LM (Gemma 4 + EmbeddingGemma 2)"]
         end
     end
@@ -70,7 +70,7 @@ flowchart LR
     subgraph Adapters["Concrete Adapters & Orchestration Crates"]
         Audio["khairn-audio (PipeWire, Pulse, WAV Replay)"]
         STT["khairn-stt (VAD, whisper.cpp, Mock)"]
-        Inf["khairn-inference (Scheduler, Ollama, llama.cpp, LiteRT-LM)"]
+        Inf["khairn-inference (Scheduler, Ollama, llama.cpp, llama-embedding, LiteRT-LM)"]
         Rag["khairn-rag (inotify, Parsers, Chunker, RRF)"]
         Notes["khairn-notes (Layered AST, Diffs, Prompts)"]
         Storage["khairn-storage (SQLite WAL, FTS5, sqlite-vec, XDG)"]
@@ -169,7 +169,9 @@ flowchart TD
     P3 -->|"Runs when P1 & P2 queues empty"| GPU
 ```
 
-**Inference adapter rollout order**: `Mock*Engine` (offline CI/tests) -> loopback-only **`Ollama`** (`127.0.0.1`) -> **`llama.cpp`** (GGUF Vulkan/CUDA/ROCm/CPU) -> **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`).
+**Inference adapter rollout order**: `Mock*Engine` (offline CI/tests) -> loopback-only **`Ollama`** (`127.0.0.1`) -> **`llama.cpp`** (`llama-completion` + `llama-embedding` with `EmbeddingGemma` `Q8_0` GGUF) -> **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`).
+
+When the active embedding model or vector dimension changes, `khairn-rag` and `khairn-storage` keep `document_chunks` and `document_chunks_fts` intact. Retrieval serves `FTS5` lexical hits while a deduplicated `P3Ambient` worker in `apps/desktop/src-tauri` runs `rebuild_embeddings_for_active_model` against missing chunks, purges stale vectors once complete, and updates `embedding_index_meta`.
 
 ---
 
