@@ -70,6 +70,13 @@ describe("SettingsView", () => {
     fireEvent.change(screen.getByLabelText("Transcription language"), { target: { value: "ru" } });
     expect(onUpdateSettings).toHaveBeenCalledWith({ sttLanguage: "ru" });
 
+    const quickNotesSwitch = screen.getByRole("switch", {
+      name: "Open floating notes window on record",
+    });
+    expect(quickNotesSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(quickNotesSwitch);
+    expect(onUpdateSettings).toHaveBeenCalledWith({ openQuickNotesOnRecord: false });
+
     fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -134,10 +141,13 @@ describe("SettingsView", () => {
     );
 
     fireEvent.click(screen.getByText("Advanced"));
-    fireEvent.change(screen.getByLabelText("Loopback endpoint"), {
+    const endpointInput = screen.getByLabelText("Custom loopback endpoint (Ollama)");
+    fireEvent.change(endpointInput, {
       target: { value: "https://api.openai.com/v1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(endpointInput).toHaveAttribute("aria-invalid", "true");
+    expect(endpointInput).toHaveFocus();
     expect(screen.getByRole("alert")).toHaveTextContent(/loopback/i);
     expect(onSaveEndpoint).not.toHaveBeenCalled();
   });

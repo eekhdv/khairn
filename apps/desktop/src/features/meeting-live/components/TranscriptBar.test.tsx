@@ -37,6 +37,11 @@ describe("TranscriptBar", () => {
     expect(finalEl).not.toHaveAttribute("data-partial", "true");
     expect(partialEl).toHaveAttribute("data-partial", "true");
     expect(screen.getByText("Headphones recommended")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Live transcript" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
+    expect(screen.getAllByText("(audio detected)")).toHaveLength(2);
   });
 
   it("hides echo hint when echoRisk is false", () => {

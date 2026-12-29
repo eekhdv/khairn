@@ -47,7 +47,9 @@ describe("LiveQaPanel", () => {
     );
 
     expect(screen.getByText("Target uptime is 99.9%.")).toBeInTheDocument();
-    expect(screen.getByText("L2-L3")).toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: /L2-L3/ });
+    fireEvent.click(chip);
+    expect(screen.getByText("99.9% uptime")).toBeInTheDocument();
 
     const onCancel = vi.fn();
     rerender(

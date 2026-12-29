@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   HardwareProfile,
   HardwareProfileProbe,
@@ -12,6 +12,8 @@ import type {
 } from "@/shared/api/types";
 import { isLoopbackEndpoint } from "@/shared/lib/validate-loopback-url";
 import { Button } from "@/shared/ui/Button";
+import { ModalDialog } from "@/shared/ui/ModalDialog";
+import { Switch } from "@/shared/ui/Switch";
 
 interface SettingsViewProps {
   settings: UserSettings;
@@ -25,6 +27,7 @@ interface SettingsViewProps {
     retainAudioByDefault?: boolean;
     theme?: ThemePreference;
     sttLanguage?: SttLanguage;
+    openQuickNotesOnRecord?: boolean;
   }) => void;
   onSelectProfile?: (profile: HardwareProfile) => void;
   onInstallProfile?: (profile: HardwareProfile) => void;
@@ -72,22 +75,21 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [endpointDraft, setEndpointDraft] = useState(settings.loopbackEndpoint ?? "");
   const [endpointError, setEndpointError] = useState<string | null>(null);
+  const endpointInputRef = useRef<HTMLInputElement | null>(null);
+
+  const titleId = useId();
+  const quickNotesLabelId = useId();
+  const quickNotesDescId = useId();
+  const retainAudioLabelId = useId();
+  const retainAudioDescId = useId();
+  const languageId = useId();
+  const themeId = useId();
+  const endpointId = useId();
+  const endpointErrorId = useId();
 
   useEffect(() => {
     setEndpointDraft(settings.loopbackEndpoint ?? "");
   }, [settings.loopbackEndpoint]);
-
-  useEffect(() => {
-    if (!onClose) return;
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
 
   const handleSaveEndpoint = () => {
     const trimmed = endpointDraft.trim();
@@ -97,7 +99,8 @@ export function SettingsView({
       return;
     }
     if (!isLoopbackEndpoint(trimmed)) {
-      setEndpointError("Only loopback endpoints (127.0.0.1, ::1, or unix:///) are allowed.");
+      setEndpointError("Enter a loopback URL using 127.0.0.1, ::1, or unix:///.");
+      endpointInputRef.current?.focus();
       return;
     }
     setEndpointError(null);
@@ -113,6 +116,7 @@ export function SettingsView({
     !activeReady && runtimeStatus?.sttReady && runtimeStatus?.llmReady,
   );
   const sttLanguage: SttLanguage = settings.sttLanguage ?? "auto";
+  const openQuickNotesOnRecord = settings.openQuickNotesOnRecord ?? true;
 
   const statusCaption = (() => {
     if (!activePack) return "Installs speech and notes models locally on this device.";
@@ -152,20 +156,20 @@ export function SettingsView({
   })();
 
   const content = (
-    <div
-      className={onClose ? "khairn-settings-modal" : "khairn-sanctuary-inner"}
-      role={onClose ? "dialog" : undefined}
-      aria-modal={onClose ? "true" : undefined}
-      aria-label="Settings"
-      onClick={(e) => e.stopPropagation()}
-    >
+    <div className={onClose ? "khairn-settings-modal" : "khairn-sanctuary-inner"}>
       <div className={onClose ? "khairn-settings-header" : undefined}>
-        <h1 style={{ fontSize: 17, fontWeight: 600, margin: 0 }}>Settings</h1>
+        <h1
+          id={titleId}
+          style={{ fontSize: "var(--text-lg)", fontWeight: 600, margin: 0 }}
+        >
+          Settings
+        </h1>
         {onClose && (
           <button
             type="button"
             className="khairn-icon-btn"
             aria-label="Close settings"
+            data-autofocus
             onClick={onClose}
           >
             ×
@@ -178,10 +182,10 @@ export function SettingsView({
         style={!onClose ? { display: "grid", gap: "var(--space-5)", marginTop: "var(--space-5)" } : undefined}
       >
         <div id="local-models-section" style={{ display: "grid", gap: "var(--space-3)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "var(--space-2)" }}>
             <div style={{ fontWeight: 500 }}>Local AI mode</div>
             {probe && (
-              <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
                 {probe.totalMemoryMb ? `${Math.round(probe.totalMemoryMb / 1024)} GB RAM · ` : ""}
                 {probe.acceleration ?? probe.arch}
               </span>
@@ -204,7 +208,7 @@ export function SettingsView({
                   onClick={() => onSelectProfile?.(mode.id)}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <span style={{ fontWeight: 600, fontSize: 14 }}>{mode.label}</span>
+                    <span style={{ fontWeight: 600, fontSize: "var(--text-md)" }}>{mode.label}</span>
                     {isRecommended && (
                       <span className="khairn-badge khairn-badge-rec">Recommended</span>
                     )}
@@ -212,7 +216,7 @@ export function SettingsView({
                       <span className="khairn-badge khairn-badge-ready">Installed</span>
                     )}
                   </div>
-                  <span style={{ fontSize: 12, color: "var(--ink-secondary)" }}>{mode.desc}</span>
+                  <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>{mode.desc}</span>
                 </button>
               );
             })}
@@ -224,8 +228,8 @@ export function SettingsView({
                 display: "flex",
                 alignItems: "center",
                 gap: "var(--space-2)",
-                fontSize: 13,
-                color: "var(--accent-cairn)",
+                fontSize: "var(--text-sm)",
+                color: "var(--signal-live)",
                 fontWeight: 500,
               }}
             >
@@ -238,6 +242,7 @@ export function SettingsView({
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: "var(--space-3)",
                   padding: "var(--space-3)",
                   border: "1px solid var(--border-hairline)",
@@ -245,7 +250,9 @@ export function SettingsView({
                   background: "var(--bg-canvas)",
                 }}
               >
-                <span style={{ fontSize: 13, color: "var(--ink-secondary)" }}>{statusCaption}</span>
+                <span style={{ fontSize: "var(--text-sm)", color: "var(--ink-secondary)", minWidth: 0, flex: "1 1 12rem" }}>
+                  {statusCaption}
+                </span>
                 {isInstallingModel && onCancelInstall ? (
                   <Button
                     variant="default"
@@ -261,7 +268,7 @@ export function SettingsView({
                     onClick={() => onInstallProfile?.(settings.activeProfile)}
                     style={{ flexShrink: 0 }}
                   >
-                    {isInstallingModel ? "Installing..." : "Install"}
+                    {isInstallingModel ? "Installing…" : "Install"}
                   </Button>
                 )}
               </div>
@@ -269,7 +276,7 @@ export function SettingsView({
           )}
 
           {usingFallback && !isInstallingModel && (
-            <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+            <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
               Using installed fallback models until this mode is downloaded.
             </div>
           )}
@@ -290,16 +297,27 @@ export function SettingsView({
             </div>
           )}
 
-          {progressDetails && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="tabular-nums"
+            style={{
+              fontSize: "var(--text-xs)",
+              color: "var(--ink-secondary)",
+              minHeight: progressDetails && !installProgress?.error ? undefined : 0,
+            }}
+          >
+            {installProgress && !installProgress.error ? progressDetails : ""}
+          </div>
+          {installProgress?.error && (
             <div
-              className="tabular-nums"
-              role={installProgress?.error ? "alert" : "status"}
+              role="alert"
               style={{
-                fontSize: 12,
-                color: installProgress?.error ? "var(--signal-recording)" : "var(--ink-secondary)",
+                fontSize: "var(--text-xs)",
+                color: "var(--signal-error)",
               }}
             >
-              {progressDetails}
+              {installProgress.error}
             </div>
           )}
         </div>
@@ -313,16 +331,54 @@ export function SettingsView({
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 14 }}>Transcription language</div>
-              <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+            <div style={{ minWidth: 0 }}>
+              <div id={quickNotesLabelId} style={{ fontWeight: 500, fontSize: "var(--text-md)" }}>
+                Open floating notes window on record
+              </div>
+              <div id={quickNotesDescId} style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
+                Pin a compact quick-notes window above other apps when recording starts, if supported by your window manager.
+              </div>
+            </div>
+            <Switch
+              id="setting-quick-notes"
+              checked={openQuickNotesOnRecord}
+              aria-labelledby={quickNotesLabelId}
+              aria-describedby={quickNotesDescId}
+              onChange={(next) => onUpdateSettings({ openQuickNotesOnRecord: next })}
+            />
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
+            <div style={{ minWidth: 0 }}>
+              <div id={retainAudioLabelId} style={{ fontWeight: 500, fontSize: "var(--text-md)" }}>
+                Save audio locally by default
+              </div>
+              <div id={retainAudioDescId} style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
+                Recordings stay on your machine and can be deleted per meeting.
+              </div>
+            </div>
+            <Switch
+              id="setting-retain-audio"
+              checked={settings.retainAudioByDefault}
+              aria-labelledby={retainAudioLabelId}
+              aria-describedby={retainAudioDescId}
+              onChange={(next) => onUpdateSettings({ retainAudioByDefault: next })}
+            />
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "var(--space-4)" }}>
+            <div style={{ minWidth: 0 }}>
+              <label htmlFor={languageId} style={{ fontWeight: 500, fontSize: "var(--text-md)", display: "block" }}>
+                Transcription language
+              </label>
+              <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
                 Choose Auto-detect or lock speech recognition to one language.
               </div>
             </div>
             <select
+              id={languageId}
               className="khairn-input"
-              style={{ width: 150 }}
-              aria-label="Transcription language"
+              style={{ width: 156 }}
               value={sttLanguage}
               onChange={(e) => onUpdateSettings({ sttLanguage: e.target.value as SttLanguage })}
             >
@@ -332,31 +388,19 @@ export function SettingsView({
             </select>
           </div>
 
-          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 14 }}>Save audio locally by default</div>
-              <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-                Recordings stay on your machine and can be deleted per meeting.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={settings.retainAudioByDefault}
-              onChange={(e) => onUpdateSettings({ retainAudioByDefault: e.target.checked })}
-            />
-          </label>
-
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "var(--space-4)" }}>
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 14 }}>Appearance</div>
-              <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "var(--space-4)" }}>
+            <div style={{ minWidth: 0 }}>
+              <label htmlFor={themeId} style={{ fontWeight: 500, fontSize: "var(--text-md)", display: "block" }}>
+                Appearance
+              </label>
+              <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-secondary)" }}>
                 Follow system or choose light / dark stone theme.
               </div>
             </div>
             <select
+              id={themeId}
               className="khairn-input"
-              style={{ width: 150 }}
-              aria-label="Theme preference"
+              style={{ width: 156 }}
               value={settings.theme}
               onChange={(e) => onUpdateSettings({ theme: e.target.value as ThemePreference })}
             >
@@ -371,7 +415,7 @@ export function SettingsView({
           style={{
             paddingTop: "var(--space-3)",
             borderTop: "1px solid var(--border-hairline)",
-            fontSize: 13,
+            fontSize: "var(--text-sm)",
           }}
         >
           <summary style={{ cursor: "pointer", fontWeight: 500, color: "var(--ink-secondary)" }}>
@@ -380,24 +424,37 @@ export function SettingsView({
 
           <div style={{ display: "grid", gap: "var(--space-4)", marginTop: "var(--space-4)" }}>
             <div style={{ display: "grid", gap: "var(--space-2)" }}>
-              <div style={{ fontWeight: 500 }}>Custom loopback endpoint (Ollama)</div>
-              <div style={{ display: "flex", gap: "var(--space-2)" }}>
+              <label htmlFor={endpointId} style={{ fontWeight: 500 }}>
+                Custom loopback endpoint (Ollama)
+              </label>
+              <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
                 <input
+                  ref={endpointInputRef}
+                  id={endpointId}
                   className="khairn-input"
-                  aria-label="Loopback endpoint"
                   placeholder="http://127.0.0.1:11434"
                   value={endpointDraft}
-                  onChange={(e) => setEndpointDraft(e.target.value)}
+                  aria-invalid={Boolean(endpointError)}
+                  aria-describedby={endpointError ? endpointErrorId : undefined}
+                  onChange={(e) => {
+                    setEndpointDraft(e.target.value);
+                    if (endpointError) setEndpointError(null);
+                  }}
+                  style={{ flex: "1 1 12rem", minWidth: 0 }}
                 />
                 <Button onClick={handleSaveEndpoint}>Save</Button>
               </div>
               {endpointError && (
-                <div role="alert" style={{ fontSize: 12, color: "var(--signal-recording)" }}>
+                <div
+                  id={endpointErrorId}
+                  role="alert"
+                  style={{ fontSize: "var(--text-xs)", color: "var(--signal-error)" }}
+                >
                   {endpointError}
                 </div>
               )}
               {runtimeStatus && (
-                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
                   Active runtime: {runtimeStatus.activeBackend}
                 </div>
               )}
@@ -406,7 +463,7 @@ export function SettingsView({
             <div style={{ display: "grid", gap: "var(--space-2)" }}>
               <div style={{ fontWeight: 500 }}>Installed files</div>
               {installedModels.length === 0 ? (
-                <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
                   No local model files detected yet.
                 </div>
               ) : (
@@ -417,18 +474,19 @@ export function SettingsView({
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
-                        fontSize: 12,
+                        gap: "var(--space-3)",
+                        fontSize: "var(--text-xs)",
                         paddingBottom: "var(--space-1)",
                         borderBottom: "1px solid var(--border-hairline)",
                       }}
                     >
-                      <span>
+                      <span style={{ minWidth: 0, overflowWrap: "break-word" }}>
                         <strong>{model.id}</strong>{" "}
                         <span style={{ color: "var(--ink-muted)" }}>
                           ({model.runtime} · {model.role})
                         </span>
                       </span>
-                      <span className="tabular-nums" style={{ color: "var(--ink-secondary)" }}>
+                      <span className="tabular-nums" style={{ color: "var(--ink-secondary)", flexShrink: 0 }}>
                         {Math.max(1, Math.round(model.sizeBytes / (1024 * 1024)))} MB
                       </span>
                     </li>
@@ -440,7 +498,7 @@ export function SettingsView({
                 <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap", marginTop: "var(--space-1)" }}>
                   {onImportModel && (
                     <Button disabled={isInstallingModel} onClick={onImportModel}>
-                      Import local model...
+                      Import local model…
                     </Button>
                   )}
                   {onOpenModelsFolder && (
@@ -459,9 +517,9 @@ export function SettingsView({
 
   if (onClose) {
     return (
-      <div className="khairn-settings-backdrop" onClick={onClose}>
+      <ModalDialog ariaLabelledBy={titleId} size="wide" onClose={onClose}>
         {content}
-      </div>
+      </ModalDialog>
     );
   }
   return content;

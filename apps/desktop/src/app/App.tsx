@@ -44,9 +44,11 @@ import {
   onQaComplete,
   onQaError,
   onQaToken,
+  onShorthandChanged,
   onTranscriptSegment,
   openMeetingAudioFolder,
   openModelsFolder,
+  parseIpcError,
   pickKbPath,
   pinContextCard,
   reindexKbSource,
@@ -71,6 +73,7 @@ import type {
   HardwareProfile,
   HardwareProfileProbe,
   InstalledModel,
+  IpcErrorInfo,
   KnowledgeSource,
   MeetingDetailPayload,
   MeetingSearchHit,
@@ -91,6 +94,21 @@ import { formatDefaultMeetingTitle } from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
 import { WorkspaceLayout, type NavSection } from "./WorkspaceLayout";
 
+type ToastState =
+  | { kind: "saved"; filename: string; path: string }
+  | { kind: "undoBullet"; block: ShorthandBlock };
+
+function applyThemeWithoutTransition(theme: ThemePreference) {
+  const style = document.createElement("style");
+  style.append(document.createTextNode("*,*::before,*::after{transition:none !important}"));
+  document.head.append(style);
+  document.documentElement.dataset.theme = theme;
+  void document.body.offsetHeight;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => style.remove());
+  });
+}
+
 export function App() {
   const [section, setSection] = useState<NavSection>("live");
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -102,11 +120,11 @@ export function App() {
   const [captureMode, setCaptureMode] = useState<CaptureMode>(() =>
     typeof window !== "undefined" && "__TAURI_INTERNALS__" in window ? "dual" : "replay",
   );
-  const [captureError, setCaptureError] = useState<string | null>(null);
+  const [captureError, setCaptureError] = useState<IpcErrorInfo | null>(null);
   const [activeMeeting, setActiveMeeting] = useState<MeetingSummary | null>(null);
   const activeMeetingRef = useRef<MeetingSummary | null>(null);
   const [pendingSaveMeeting, setPendingSaveMeeting] = useState<MeetingSummary | null>(null);
-  const [savedToast, setSavedToast] = useState<{ filename: string; path: string } | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [levels, setLevels] = useState<AudioLevels>({
@@ -142,6 +160,7 @@ export function App() {
     activeProfile: "balanced",
     loopbackEndpoint: null,
     sttLanguage: "auto",
+    openQuickNotesOnRecord: true,
   });
   const [probe, setProbe] = useState<HardwareProfileProbe | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
@@ -150,6 +169,7 @@ export function App() {
   const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null);
   const [isInstallingModel, setIsInstallingModel] = useState(false);
   const enhanceTimerRef = useRef<number | null>(null);
+  const themeInitializedRef = useRef(false);
 
   const refreshModelState = async () => {
     const [models, packs, status, nextSettings] = await Promise.all([
@@ -169,7 +189,20 @@ export function App() {
   }, [activeMeeting]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = settings.theme;
+    if (!themeInitializedRef.current) {
+      themeInitializedRef.current = true;
+      document.documentElement.dataset.theme = settings.theme;
+      return;
+    }
+    applyThemeWithoutTransition(settings.theme);
+  }, [settings.theme]);
+
+  useEffect(() => {
+    if (settings.theme !== "system" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleOsThemeChange = () => applyThemeWithoutTransition("system");
+    mql.addEventListener("change", handleOsThemeChange);
+    return () => mql.removeEventListener("change", handleOsThemeChange);
   }, [settings.theme]);
 
   useEffect(() => {
@@ -258,6 +291,26 @@ export function App() {
         if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
         setEnhanced((prev) => [...prev, payload.enhancedBlock]);
         setIsEnhancing(false);
+      }),
+    );
+
+    track(
+      onShorthandChanged((payload) => {
+        if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
+        if (payload.action === "upserted" && payload.block) {
+          const incoming = payload.block;
+          setShorthand((prev) => {
+            const exists = prev.some((b) => b.id === incoming.id);
+            const updated = exists
+              ? prev.map((b) => (b.id === incoming.id ? incoming : b))
+              : [...prev, incoming];
+            return [...updated].sort(
+              (a, b) => a.orderIndex - b.orderIndex || a.createdAtMs - b.createdAtMs,
+            );
+          });
+        } else if (payload.action === "deleted") {
+          setShorthand((prev) => prev.filter((b) => b.id !== payload.blockId));
+        }
       }),
     );
 
@@ -379,23 +432,39 @@ export function App() {
 
   const handleStart = async () => {
     setCaptureError(null);
-    setShorthand([]);
-    setEnhanced([]);
-    setMeetingSummary(null);
-    setIsSummarizing(false);
-    setSegments([]);
-    setCards([]);
-    setElapsedMs(0);
+    const current = activeMeetingRef.current;
+    const isUnrecordedDraft = Boolean(
+      current &&
+        current.state === "stopped" &&
+        current.segmentCount === 0 &&
+        segments.length === 0,
+    );
     try {
-      const created = await startMeeting({ title, captureMode });
-      activeMeetingRef.current = created;
-      setActiveMeeting(created);
+      const started = await startMeeting({
+        title,
+        captureMode,
+        resumeDraftMeetingId: isUnrecordedDraft && current ? current.id : undefined,
+      });
+      activeMeetingRef.current = started;
+      setActiveMeeting(started);
       setSection("live");
-      setSegments(await listTranscript(created.id));
-      setCards(await listContextCards(created.id));
+      setElapsedMs(0);
+      setMeetingSummary(null);
+      setIsSummarizing(false);
+      if (!isUnrecordedDraft) {
+        setShorthand([]);
+        setEnhanced([]);
+      }
+      setSegments(await listTranscript(started.id));
+      setCards(await listContextCards(started.id));
       setMeetings(await listMeetings());
     } catch (err) {
-      setCaptureError(formatIpcError(err, "Could not start recording."));
+      setCaptureError(
+        parseIpcError(
+          err,
+          "Unable to start recording. Check microphone and system audio permissions or switch Capture mode and try again.",
+        ),
+      );
     }
   };
 
@@ -414,7 +483,9 @@ export function App() {
     setPendingSaveMeeting(null);
     const updated = await renameMeeting(targetId, chosenTitle);
     setTitle(updated.title);
-    setActiveMeeting((prev) => (prev && prev.id === targetId ? { ...prev, title: updated.title } : prev));
+    setActiveMeeting((prev) =>
+      prev && prev.id === targetId ? { ...prev, title: updated.title } : prev,
+    );
     setMeetings(await listMeetings());
   };
 
@@ -442,14 +513,36 @@ export function App() {
       text,
       orderIndex: shorthand.length,
     });
-    setShorthand((prev) => [...prev, block]);
+    setShorthand((prev) => (prev.some((b) => b.id === block.id) ? prev : [...prev, block]));
     scheduleAutoEnhance(targetMeeting.id);
   };
 
   const handleDeleteShorthand = async (blockId: string) => {
     if (!activeMeeting) return;
+    const snapshot = shorthand.find((b) => b.id === blockId) ?? null;
     await deleteShorthandBlock(activeMeeting.id, blockId);
     setShorthand((prev) => prev.filter((b) => b.id !== blockId));
+    if (snapshot) {
+      setToast({ kind: "undoBullet", block: snapshot });
+    }
+  };
+
+  const handleUndoDeleteShorthand = async () => {
+    if (!toast || toast.kind !== "undoBullet") return;
+    const restore = toast.block;
+    setToast(null);
+    const saved = await upsertShorthandBlock({
+      meetingId: restore.meetingId,
+      blockId: restore.id,
+      text: restore.text,
+      orderIndex: restore.orderIndex,
+    });
+    setShorthand((prev) => {
+      const next = prev.some((b) => b.id === saved.id) ? prev : [...prev, saved];
+      return [...next].sort(
+        (a, b) => a.orderIndex - b.orderIndex || a.createdAtMs - b.createdAtMs,
+      );
+    });
   };
 
   const handleEnhanceNow = async () => {
@@ -457,6 +550,13 @@ export function App() {
     setIsEnhancing(true);
     try {
       await enhanceNotesNow(activeMeeting.id);
+    } catch (err) {
+      setCaptureError(
+        parseIpcError(
+          err,
+          "Unable to enhance notes right now. Verify your local model is ready in Settings and try again.",
+        ),
+      );
     } finally {
       setIsEnhancing(false);
     }
@@ -467,9 +567,14 @@ export function App() {
     if (!targetId) return;
     try {
       const res = await saveNotesMarkdownFile(targetId);
-      setSavedToast({ filename: res.filename, path: res.savedPath });
+      setToast({ kind: "saved", filename: res.filename, path: res.savedPath });
     } catch (err) {
-      setCaptureError(formatIpcError(err, "Could not export markdown file."));
+      setCaptureError(
+        parseIpcError(
+          err,
+          "Unable to export Markdown. Check disk space and folder permissions, then try again.",
+        ),
+      );
     }
   };
 
@@ -517,7 +622,12 @@ export function App() {
     try {
       await openMeetingAudioFolder(meetingId);
     } catch (err) {
-      setCaptureError(formatIpcError(err, "Could not open audio folder."));
+      setCaptureError(
+        parseIpcError(
+          err,
+          "Unable to open the recordings folder. Check that the saved audio file still exists on disk.",
+        ),
+      );
     }
   };
 
@@ -527,7 +637,12 @@ export function App() {
       await addKbSource({ path, label });
       setKbSources(await listKbSources());
     } catch (err) {
-      setKbError(formatIpcError(err, "Failed to link local source."));
+      setKbError(
+        formatIpcError(
+          err,
+          "Unable to link local source. Verify the path exists and is readable, then try again.",
+        ),
+      );
       setKbSources(await listKbSources());
     }
   };
@@ -538,7 +653,12 @@ export function App() {
       await reindexKbSource(sourceId);
       setKbSources(await listKbSources());
     } catch (err) {
-      setKbError(formatIpcError(err, "Failed to reindex local source."));
+      setKbError(
+        formatIpcError(
+          err,
+          "Unable to reindex this source. Confirm the file or folder still exists and try again.",
+        ),
+      );
     }
   };
 
@@ -577,7 +697,12 @@ export function App() {
       });
     } catch (err) {
       if (activeQaRequestRef.current === requestId) {
-        setQaError(formatIpcError(err, "Q&A request failed."));
+        setQaError(
+          formatIpcError(
+            err,
+            "Unable to answer right now. Verify a local model is ready in Settings and try again.",
+          ),
+        );
         setQaLoading(false);
       }
     }
@@ -595,6 +720,7 @@ export function App() {
     retainAudioByDefault?: boolean;
     theme?: ThemePreference;
     sttLanguage?: SttLanguage;
+    openQuickNotesOnRecord?: boolean;
   }) => {
     setSettings(await updateSettings(patch));
   };
@@ -615,7 +741,10 @@ export function App() {
         target: "endpoint",
         stage: "error",
         message: "",
-        error: formatIpcError(err, "Could not save endpoint."),
+        error: formatIpcError(
+          err,
+          "Unable to save endpoint. Enter a local loopback URL (127.0.0.1, ::1, or unix:///) and try again.",
+        ),
       });
     }
   };
@@ -635,7 +764,7 @@ export function App() {
     setInstallProgress({
       target: `profile:${profile}`,
       stage: "starting",
-      message: "Preparing local models...",
+      message: "Preparing local models…",
     });
     try {
       const res = await installProfileModels(profile);
@@ -647,12 +776,11 @@ export function App() {
       });
       await refreshModelState();
     } catch (err) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? (err as { code?: unknown }).code
-          : undefined;
-      const msg = formatIpcError(err, "Model installation failed.");
-      if (code === "CANCELLED" || msg.includes("Download paused")) {
+      const info = parseIpcError(
+        err,
+        "Model installation failed. Check your connection and disk space, then click Install to resume.",
+      );
+      if (info.code === "CANCELLED" || info.message.includes("Download paused")) {
         setInstallProgress({
           target: `profile:${profile}`,
           stage: "cancelled",
@@ -665,7 +793,7 @@ export function App() {
           target: `profile:${profile}`,
           stage: "error",
           message: "",
-          error: msg,
+          error: info.message,
         });
       }
     } finally {
@@ -689,7 +817,10 @@ export function App() {
         target: "import",
         stage: "error",
         message: "",
-        error: formatIpcError(err, "Could not import model file."),
+        error: formatIpcError(
+          err,
+          "Unable to import model file. Confirm the file is readable and in a supported format, then try again.",
+        ),
       });
     }
   };
@@ -768,19 +899,30 @@ export function App() {
       }
     >
       {captureError && (
-        <div
-          role="alert"
-          style={{
-            maxWidth: "68ch",
-            margin: "var(--space-3) auto 0",
-            padding: "var(--space-2) var(--space-3)",
-            fontSize: 13,
-            color: "var(--ink-secondary)",
-            border: "1px solid var(--border-hairline)",
-            borderRadius: "var(--radius-md)",
-          }}
-        >
-          {captureError}
+        <div role="alert" className="khairn-alert-banner">
+          <span style={{ minWidth: 0, flex: "1 1 14rem", overflowWrap: "break-word" }}>
+            {captureError.message}
+          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexShrink: 0 }}>
+            {captureError.code === "MODEL_NOT_INSTALLED" && (
+              <Button variant="default" onClick={handleOpenSettings}>
+                Open Settings
+              </Button>
+            )}
+            {captureError.retryable && (
+              <Button variant="default" onClick={() => void handleStart()}>
+                Try again
+              </Button>
+            )}
+            <Button
+              variant="quiet"
+              aria-label="Dismiss error"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => setCaptureError(null)}
+            >
+              ×
+            </Button>
+          </div>
         </div>
       )}
       {section === "live" && (
@@ -855,26 +997,48 @@ export function App() {
         />
       )}
 
-      {savedToast && (
-        <div className="khairn-toast" role="status">
-          <span>Saved {savedToast.filename}</span>
-          <Button
-            variant="quiet"
-            style={{ minHeight: 28, padding: "2px 8px" }}
-            onClick={() => void revealSavedMarkdownFile(savedToast.path)}
-          >
-            Show in Finder
-          </Button>
-          <Button
-            variant="quiet"
-            aria-label="Dismiss notification"
-            style={{ minHeight: 28, padding: "2px 8px" }}
-            onClick={() => setSavedToast(null)}
-          >
-            ×
-          </Button>
-        </div>
-      )}
+      <div className="khairn-toast-region" role="status" aria-live="polite">
+        {toast?.kind === "saved" && (
+          <div className="khairn-toast">
+            <span>Saved {toast.filename}</span>
+            <Button
+              variant="quiet"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => void revealSavedMarkdownFile(toast.path)}
+            >
+              Reveal in folder
+            </Button>
+            <Button
+              variant="quiet"
+              aria-label="Dismiss notification"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => setToast(null)}
+            >
+              ×
+            </Button>
+          </div>
+        )}
+        {toast?.kind === "undoBullet" && (
+          <div className="khairn-toast">
+            <span>Bullet removed</span>
+            <Button
+              variant="quiet"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => void handleUndoDeleteShorthand()}
+            >
+              Undo
+            </Button>
+            <Button
+              variant="quiet"
+              aria-label="Dismiss notification"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => setToast(null)}
+            >
+              ×
+            </Button>
+          </div>
+        )}
+      </div>
     </WorkspaceLayout>
   );
 }

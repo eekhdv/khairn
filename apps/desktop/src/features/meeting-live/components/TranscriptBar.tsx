@@ -12,6 +12,21 @@ interface TranscriptBarProps {
   onOpenSettings?: () => void;
 }
 
+function EchoWarningIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 2.2L14 13H2L8 2.2Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <line x1="8" y1="6.3" x2="8" y2="9.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="8" cy="11.2" r="0.75" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function TranscriptBar({
   segments,
   levels,
@@ -31,6 +46,7 @@ export function TranscriptBar({
           className="khairn-transcript-drawer"
           aria-label="Live transcript"
           aria-live="polite"
+          tabIndex={0}
         >
           {segments.length === 0 ? (
             <div
@@ -42,7 +58,7 @@ export function TranscriptBar({
                 flexWrap: "wrap",
               }}
             >
-              <p style={{ color: "var(--ink-muted)", fontSize: 13, margin: 0 }}>
+              <p style={{ color: "var(--ink-muted)", fontSize: "var(--text-sm)", margin: 0 }}>
                 {isRecording && !sttReady
                   ? "Recording locally. Install a local Whisper model in Settings to enable live transcription."
                   : "Transcript appears here as you speak or replay a session."}
@@ -56,14 +72,14 @@ export function TranscriptBar({
           ) : (
             <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "8px" }}>
               {segments.map((seg) => (
-                <li key={seg.id} style={{ display: "flex", gap: "12px", fontSize: 14 }}>
+                <li key={seg.id} style={{ display: "flex", gap: "12px", fontSize: "var(--text-md)" }}>
                   <span
                     className="tabular-nums"
-                    style={{ color: "var(--ink-muted)", minWidth: "44px", fontSize: 12 }}
+                    style={{ color: "var(--ink-muted)", minWidth: "44px", fontSize: "var(--text-xs)", flexShrink: 0 }}
                   >
                     {formatElapsed(seg.startMs)}
                   </span>
-                  <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px" }}>
+                  <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px", flexShrink: 0 }}>
                     {seg.speaker === "selfUser" ? "You" : "Remote"}
                   </span>
                   <span
@@ -71,6 +87,8 @@ export function TranscriptBar({
                     style={{
                       color: seg.isFinal ? "var(--ink-primary)" : "var(--ink-muted)",
                       fontStyle: seg.isFinal ? "normal" : "italic",
+                      minWidth: 0,
+                      overflowWrap: "break-word",
                     }}
                   >
                     {seg.text}
@@ -82,16 +100,44 @@ export function TranscriptBar({
         </section>
       )}
       <div className="khairn-bottom-bar">
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-4)" }}>
-          <span style={{ color: micActive ? "var(--accent-cairn)" : "var(--ink-muted)" }}>
-            ● Self
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-4)" }}>
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              color: micActive ? "var(--accent-cairn)" : "var(--ink-muted)",
+            }}
+          >
+            <span aria-hidden="true">{micActive ? "●" : "○"}</span>
+            <span>Self</span>
+            <span className="sr-only">{micActive ? " (audio detected)" : " (silent)"}</span>
           </span>
-          <span style={{ color: remoteActive ? "var(--accent-cairn)" : "var(--ink-muted)" }}>
-            ● Remote
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              color: remoteActive ? "var(--accent-cairn)" : "var(--ink-muted)",
+            }}
+          >
+            <span aria-hidden="true">{remoteActive ? "●" : "○"}</span>
+            <span>Remote</span>
+            <span className="sr-only">{remoteActive ? " (audio detected)" : " (silent)"}</span>
           </span>
           {levels.echoRisk && (
-            <span style={{ color: "var(--signal-warning)", fontSize: 12 }}>
-              Headphones recommended
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                color: "var(--signal-warning)",
+                fontSize: "var(--text-xs)",
+                fontWeight: 500,
+              }}
+            >
+              <EchoWarningIcon />
+              <span>Headphones recommended</span>
             </span>
           )}
         </div>

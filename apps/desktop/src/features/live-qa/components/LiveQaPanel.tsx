@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { QaAnswer, QaScope } from "@/shared/api/types";
 import { Button } from "@/shared/ui/Button";
 
@@ -29,6 +29,8 @@ export function LiveQaPanel({
 }: LiveQaPanelProps) {
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<QaScope>("all");
+  const [expandedCitationId, setExpandedCitationId] = useState<string | null>(null);
+  const inputId = useId();
 
   const handleSubmit = () => {
     const trimmed = question.trim();
@@ -36,44 +38,59 @@ export function LiveQaPanel({
     onAsk(trimmed, scope);
   };
 
+  const activeCitation = activeAnswer?.citations.find((c) => c.id === expandedCitationId) ?? null;
+
   return (
     <div style={{ display: "grid", gap: "var(--space-3)" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <span style={{ fontSize: 13, fontWeight: 600 }}>Ask locally</span>
+        <span style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>Ask locally</span>
         <Button variant="quiet" aria-label="Close Q&A" onClick={onClose}>
           ×
         </Button>
       </div>
 
-      <div role="group" aria-label="Q&A scope" style={{ display: "flex", gap: "var(--space-1)" }}>
-        {SCOPE_OPTIONS.map((opt) => (
-          <Button
-            key={opt.value}
-            variant="quiet"
-            aria-pressed={scope === opt.value}
-            onClick={() => setScope(opt.value)}
-            style={{
-              fontSize: 12,
-              fontWeight: scope === opt.value ? 600 : 400,
-              color: scope === opt.value ? "var(--ink-primary)" : "var(--ink-muted)",
-            }}
-          >
-            {opt.label}
-          </Button>
-        ))}
+      <div
+        role="group"
+        aria-label="Q&A scope"
+        style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-1)" }}
+      >
+        {SCOPE_OPTIONS.map((opt) => {
+          const isSelected = scope === opt.value;
+          return (
+            <Button
+              key={opt.value}
+              variant="quiet"
+              aria-pressed={isSelected}
+              onClick={() => setScope(opt.value)}
+              style={{
+                fontSize: "var(--text-xs)",
+                fontWeight: isSelected ? 600 : 400,
+                background: isSelected ? "var(--accent-cairn-soft)" : "transparent",
+                color: isSelected ? "var(--ink-primary)" : "var(--ink-muted)",
+                minHeight: 30,
+                padding: "4px 10px",
+              }}
+            >
+              {opt.label}
+            </Button>
+          );
+        })}
       </div>
 
       <div style={{ display: "flex", gap: "var(--space-2)" }}>
+        <label htmlFor={inputId} className="sr-only">
+          Ask a question
+        </label>
         <input
+          id={inputId}
           className="khairn-input"
-          aria-label="Ask a question"
-          placeholder="Ask about this meeting or docs..."
+          placeholder="Ask about this meeting or docs…"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") handleSubmit();
           }}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minWidth: 0 }}
         />
         {isLoading ? (
           <Button variant="quiet" onClick={onCancel}>
@@ -87,13 +104,22 @@ export function LiveQaPanel({
       </div>
 
       {errorMessage && (
-        <p role="alert" style={{ fontSize: 12, color: "var(--ink-secondary)", margin: 0 }}>
+        <p role="alert" style={{ fontSize: "var(--text-xs)", color: "var(--signal-error)", margin: 0 }}>
           {errorMessage}
         </p>
       )}
 
       {isLoading && streamingText && (
-        <p style={{ fontSize: 13, color: "var(--ink-secondary)", margin: 0 }}>{streamingText}</p>
+        <p
+          style={{
+            fontSize: "var(--text-sm)",
+            color: "var(--ink-secondary)",
+            margin: 0,
+            overflowWrap: "break-word",
+          }}
+        >
+          {streamingText}
+        </p>
       )}
 
       {activeAnswer && (
@@ -101,27 +127,41 @@ export function LiveQaPanel({
           data-grounded={activeAnswer.grounded ? "true" : "false"}
           style={{ display: "grid", gap: "var(--space-2)" }}
         >
-          <p style={{ fontSize: 13, color: "var(--ink-secondary)", margin: 0 }}>
+          <p
+            style={{
+              fontSize: "var(--text-sm)",
+              color: "var(--ink-secondary)",
+              margin: 0,
+              overflowWrap: "break-word",
+            }}
+          >
             {activeAnswer.answer}
           </p>
           {activeAnswer.citations.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-1)" }}>
-              {activeAnswer.citations.map((c) => (
-                <span
-                  key={c.id}
-                  title={c.quoteExcerpt}
-                  style={{
-                    fontSize: 11,
-                    color: "var(--ink-muted)",
-                    border: "1px solid var(--border-hairline)",
-                    borderRadius: "var(--radius-sm)",
-                    padding: "1px 6px",
-                  }}
-                >
-                  {c.span}
-                </span>
-              ))}
-            </div>
+            <>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-1)" }}>
+                {activeAnswer.citations.map((c) => {
+                  const isExpanded = expandedCitationId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="khairn-citation-chip"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedCitationId(isExpanded ? null : c.id)}
+                    >
+                      <span>{c.span}</span>
+                      <span aria-hidden="true">{isExpanded ? "▾" : "▸"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {activeCitation && (
+                <blockquote className="khairn-citation-excerpt">
+                  {activeCitation.quoteExcerpt}
+                </blockquote>
+              )}
+            </>
           )}
         </div>
       )}

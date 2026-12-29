@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/shared/ui/Button";
+import { ModalDialog } from "@/shared/ui/ModalDialog";
 
 interface SaveMeetingModalProps {
   defaultTitle: string;
@@ -10,6 +11,8 @@ interface SaveMeetingModalProps {
 export function SaveMeetingModal({ defaultTitle, onSave, onSkip }: SaveMeetingModalProps) {
   const [draft, setDraft] = useState(defaultTitle);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const titleId = useId();
+  const inputId = useId();
 
   useEffect(() => {
     setDraft(defaultTitle);
@@ -18,7 +21,6 @@ export function SaveMeetingModal({ defaultTitle, onSave, onSkip }: SaveMeetingMo
   useEffect(() => {
     const el = inputRef.current;
     if (el) {
-      el.focus();
       el.select();
     }
   }, []);
@@ -30,31 +32,33 @@ export function SaveMeetingModal({ defaultTitle, onSave, onSkip }: SaveMeetingMo
   };
 
   return (
-    <div className="khairn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="save-meeting-title">
-      <form className="khairn-modal" onSubmit={handleSubmit}>
-        <h2 id="save-meeting-title" style={{ fontSize: 18, fontWeight: 600, margin: "0 0 var(--space-1)" }}>
+    <ModalDialog ariaLabelledBy={titleId} onClose={onSkip}>
+      <form className="khairn-modal-body" onSubmit={handleSubmit}>
+        <h2
+          id={titleId}
+          style={{ fontSize: "var(--text-lg)", fontWeight: 600, margin: "0 0 var(--space-1)" }}
+        >
           Name this meeting
         </h2>
-        <p style={{ fontSize: 13, color: "var(--ink-secondary)", margin: "0 0 var(--space-4)" }}>
+        <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-secondary)", margin: "0 0 var(--space-4)" }}>
           Press Enter to save with the default timestamped title or type a custom name.
         </p>
+        <label htmlFor={inputId} className="sr-only">
+          Meeting name
+        </label>
         <input
           ref={inputRef}
+          id={inputId}
+          data-autofocus
           className="khairn-input"
-          aria-label="Meeting name"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onSkip();
-            }
-          }}
         />
         <div
           style={{
             display: "flex",
             justifyContent: "flex-end",
+            flexWrap: "wrap",
             gap: "var(--space-2)",
             marginTop: "var(--space-5)",
           }}
@@ -67,6 +71,6 @@ export function SaveMeetingModal({ defaultTitle, onSave, onSkip }: SaveMeetingMo
           </Button>
         </div>
       </form>
-    </div>
+    </ModalDialog>
   );
 }

@@ -19,10 +19,13 @@ describe("KnowledgeBaseView", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Link source" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Enter a local file or folder path.");
+    const pathInput = screen.getByLabelText("Local source path");
+    expect(pathInput).toHaveAttribute("aria-invalid", "true");
+    expect(pathInput).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Enter a local file or folder path/);
     expect(onAddSource).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Browse..." }));
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
     await waitFor(() =>
       expect(screen.getByLabelText("Local source path")).toHaveValue("/Users/dev/Documents/notes"),
     );
@@ -34,7 +37,7 @@ describe("KnowledgeBaseView", () => {
     expect(onAddSource).toHaveBeenCalledWith("/Users/dev/Documents/notes", "Notes");
   });
 
-  it("renders source error, reindex/remove controls, and debounced search hits", async () => {
+  it("renders human status label, source error, confirms remove, and debounces search hits", async () => {
     const onReindexSource = vi.fn();
     const onRemoveSource = vi.fn();
     const onSearch = vi.fn();
@@ -64,6 +67,7 @@ describe("KnowledgeBaseView", () => {
       />,
     );
 
+    expect(screen.getByText("Index error")).toBeInTheDocument();
     expect(screen.getByText("invalid pdf header")).toBeInTheDocument();
     expect(screen.getByText("Enterprise SLA target is 99.9% uptime.")).toBeInTheDocument();
 
@@ -71,9 +75,14 @@ describe("KnowledgeBaseView", () => {
     expect(onReindexSource).toHaveBeenCalledWith("src-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(onRemoveSource).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: 'Remove "Bad PDF" from Knowledge?' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove source" }));
     expect(onRemoveSource).toHaveBeenCalledWith("src-1");
 
-    fireEvent.change(screen.getByLabelText("Search knowledge"), {
+    fireEvent.change(screen.getByLabelText("Search indexed knowledge"), {
       target: { value: "uptime" },
     });
     await waitFor(() => expect(onSearch).toHaveBeenCalledWith("uptime"));

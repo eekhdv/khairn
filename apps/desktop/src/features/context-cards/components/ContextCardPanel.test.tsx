@@ -26,7 +26,7 @@ describe("ContextCardPanel", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("supports pinning and dismissing grounded cards", () => {
+  it("supports keyboard-expandable citations, pinning with matching label, and dismissing cards", () => {
     const onPin = vi.fn();
     const onDismiss = vi.fn();
     render(
@@ -43,7 +43,7 @@ describe("ContextCardPanel", () => {
                 sourceKind: "knowledgeChunk",
                 sourceId: "chk-1",
                 span: "L1-L2",
-                quoteExcerpt: "99.9% uptime",
+                quoteExcerpt: "99.9% uptime guaranteed annually",
               },
             ],
             pinned: false,
@@ -57,9 +57,15 @@ describe("ContextCardPanel", () => {
     );
 
     expect(screen.getByText("SLA Brief")).toBeInTheDocument();
-    expect(screen.getByText("L1-L2")).toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: /L1-L2/ });
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("99.9% uptime guaranteed annually")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Pin card" }));
+    const pinBtn = screen.getByRole("button", { name: "Pin" });
+    expect(pinBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(pinBtn);
     expect(onPin).toHaveBeenCalledWith("c-1", true);
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss card" }));

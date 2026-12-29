@@ -50,13 +50,17 @@ export function HybridNotesCanvas({
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          flexWrap: "wrap",
+          gap: "var(--space-2)",
           marginBottom: "var(--space-6)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
-          <span style={{ color: "var(--ink-muted)", fontSize: 13 }}>Notes</span>
+          <span style={{ color: "var(--ink-muted)", fontSize: "var(--text-sm)" }}>Notes</span>
           {isEnhancing && (
-            <span style={{ color: "var(--accent-cairn)", fontSize: 12 }}>Enhancing…</span>
+            <span style={{ color: "var(--accent-cairn)", fontSize: "var(--text-xs)" }}>
+              Enhancing…
+            </span>
           )}
         </div>
         <div style={{ display: "flex", gap: "var(--space-2)" }}>
@@ -80,15 +84,31 @@ export function HybridNotesCanvas({
             background: "var(--bg-elevated)",
           }}
         >
-          <div style={{ fontSize: 12, fontWeight: 500, color: "var(--ink-muted)", marginBottom: "var(--space-2)" }}>
+          <div
+            style={{
+              fontSize: "var(--text-xs)",
+              fontWeight: 500,
+              color: "var(--ink-muted)",
+              marginBottom: "var(--space-2)",
+            }}
+          >
             Summary
           </div>
           {isSummarizing ? (
-            <p style={{ margin: 0, fontSize: 14, color: "var(--ink-secondary)" }}>
-              Writing summary...
+            <p style={{ margin: 0, fontSize: "var(--text-md)", color: "var(--ink-secondary)" }}>
+              Writing summary…
             </p>
           ) : (
-            <div style={{ margin: 0, fontSize: 14, color: "var(--ink-primary)", whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
+            <div
+              style={{
+                margin: 0,
+                fontSize: "var(--text-md)",
+                color: "var(--ink-primary)",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "break-word",
+                lineHeight: 1.6,
+              }}
+            >
               {summary}
             </div>
           )}
@@ -100,10 +120,22 @@ export function HybridNotesCanvas({
           const exp = latestByAnchor.get(block.id);
           return (
             <li key={block.id}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "var(--space-3)" }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "baseline",
+                  gap: "var(--space-3)",
+                }}
+              >
                 <div
                   data-testid="layer0-shorthand"
-                  style={{ color: "var(--ink-primary)", fontWeight: 500 }}
+                  style={{
+                    color: "var(--ink-primary)",
+                    fontWeight: 500,
+                    minWidth: 0,
+                    overflowWrap: "break-word",
+                  }}
                 >
                   {block.text}
                 </div>
@@ -111,7 +143,12 @@ export function HybridNotesCanvas({
                   <Button
                     variant="quiet"
                     aria-label="Remove bullet"
-                    style={{ fontSize: 12, padding: "2px 6px", color: "var(--ink-muted)" }}
+                    style={{
+                      fontSize: "var(--text-xs)",
+                      padding: "2px 6px",
+                      color: "var(--ink-muted)",
+                      flexShrink: 0,
+                    }}
                     onClick={() => onDeleteShorthand(block.id)}
                   >
                     ×
@@ -124,10 +161,11 @@ export function HybridNotesCanvas({
                   data-revision={exp.revision}
                   style={{
                     color: "var(--ink-secondary)",
-                    fontSize: 14,
+                    fontSize: "var(--text-md)",
                     marginTop: "var(--space-1)",
-                    paddingLeft: "var(--space-3)",
-                    borderLeft: "2px solid var(--border-hairline)",
+                    paddingInlineStart: "var(--space-3)",
+                    borderInlineStart: "2px solid var(--border-hairline)",
+                    overflowWrap: "break-word",
                   }}
                 >
                   <DiffSpan ops={exp.diffOps} />
@@ -142,7 +180,7 @@ export function HybridNotesCanvas({
         <input
           className="khairn-input"
           aria-label="Add shorthand note"
-          placeholder="Jot a quick bullet and press Enter..."
+          placeholder="Jot a quick bullet and press Enter…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {

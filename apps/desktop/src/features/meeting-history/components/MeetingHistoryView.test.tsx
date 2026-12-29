@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MeetingHistoryView } from "./MeetingHistoryView";
 
 describe("MeetingHistoryView", () => {
-  it("opens archive review, picks highest revision, and supports inline title rename + audio folder + delete", () => {
+  it("opens archive review, picks highest revision, and confirms destructive actions via More menu", () => {
     const onRenameMeeting = vi.fn();
     const onOpenAudioFolder = vi.fn();
     const onDeleteMeeting = vi.fn();
@@ -93,9 +93,14 @@ describe("MeetingHistoryView", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRenameMeeting).toHaveBeenCalledWith("m-1", "SQLite Review");
 
-    fireEvent.click(screen.getByRole("button", { name: "Open audio folder" }));
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open audio folder" }));
     expect(onOpenAudioFolder).toHaveBeenCalledWith("m-1");
 
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete meeting…" }));
+    expect(onDeleteMeeting).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: 'Delete "Architecture Sync"?' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete meeting" }));
     expect(onDeleteMeeting).toHaveBeenCalledWith("m-1");
 
@@ -103,9 +108,10 @@ describe("MeetingHistoryView", () => {
     expect(onCloseDetail).toHaveBeenCalledTimes(1);
   });
 
-  it("supports clicking meeting row title and hovering rename pencil button", () => {
+  it("supports clicking meeting row title, renaming, and confirming audio deletion", () => {
     const onSelectMeeting = vi.fn();
     const onRenameMeeting = vi.fn();
+    const onDeleteAudio = vi.fn();
     render(
       <MeetingHistoryView
         meetings={[
@@ -127,7 +133,7 @@ describe("MeetingHistoryView", () => {
         onSelectMeeting={onSelectMeeting}
         onCloseDetail={vi.fn()}
         onRenameMeeting={onRenameMeeting}
-        onDeleteAudio={vi.fn()}
+        onDeleteAudio={onDeleteAudio}
         onExportMarkdown={vi.fn()}
       />,
     );
@@ -143,5 +149,11 @@ describe("MeetingHistoryView", () => {
     fireEvent.change(input, { target: { value: "Weekly Design Critique" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRenameMeeting).toHaveBeenCalledWith("m-2", "Weekly Design Critique");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    expect(onDeleteAudio).not.toHaveBeenCalled();
+    const audioDialog = screen.getByRole("dialog", { name: 'Delete recording for "Design Critique"?' });
+    fireEvent.click(within(audioDialog).getByRole("button", { name: "Delete audio" }));
+    expect(onDeleteAudio).toHaveBeenCalledWith("m-2");
   });
 });

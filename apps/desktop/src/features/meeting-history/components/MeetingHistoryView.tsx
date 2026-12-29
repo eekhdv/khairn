@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   MeetingDetailPayload,
   MeetingSearchHit,
@@ -12,6 +12,7 @@ import {
   pluralize,
 } from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
+import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { DiffSpan } from "@/shared/ui/DiffSpan";
 
 interface MeetingHistoryViewProps {
@@ -28,6 +29,10 @@ interface MeetingHistoryViewProps {
   onOpenAudioFolder?: (meetingId: string) => void;
   onExportMarkdown: (meetingId: string) => void;
 }
+
+type PendingConfirm =
+  | { kind: "deleteMeeting"; meetingId: string; title: string }
+  | { kind: "deleteAudio"; meetingId: string; title: string };
 
 function PencilIcon() {
   return (
@@ -72,11 +77,35 @@ export function MeetingHistoryView({
   const [rowTitleDraft, setRowTitleDraft] = useState("");
   const [editingDetailTitle, setEditingDetailTitle] = useState(false);
   const [detailTitleDraft, setDetailTitleDraft] = useState("");
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setEditingDetailTitle(false);
+    setMoreMenuOpen(false);
     setDetailTitleDraft(selectedDetail?.meeting.title ?? "");
   }, [selectedDetail?.meeting.id, selectedDetail?.meeting.title]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handlePointer = (event: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    window.addEventListener("mousedown", handlePointer);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      window.removeEventListener("mousedown", handlePointer);
+    };
+  }, [moreMenuOpen]);
 
   const commitRowRename = (meetingId: string, originalTitle: string) => {
     const trimmed = rowTitleDraft.trim();
@@ -94,11 +123,46 @@ export function MeetingHistoryView({
     }
   };
 
+  const confirmDialog = pendingConfirm ? (
+    pendingConfirm.kind === "deleteMeeting" ? (
+      <ConfirmDialog
+        title={`Delete "${pendingConfirm.title}"?`}
+        body="This permanently removes the meeting, its notes, transcript, and saved audio recording. This cannot be undone."
+        confirmLabel="Delete meeting"
+        destructive={true}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const targetId = pendingConfirm.meetingId;
+          setPendingConfirm(null);
+          onDeleteMeeting?.(targetId);
+        }}
+      />
+    ) : (
+      <ConfirmDialog
+        title={`Delete recording for "${pendingConfirm.title}"?`}
+        body="The saved local audio file will be permanently removed. Your notes and transcript will stay intact."
+        confirmLabel="Delete audio"
+        destructive={true}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const targetId = pendingConfirm.meetingId;
+          setPendingConfirm(null);
+          onDeleteAudio(targetId);
+        }}
+      />
+    )
+  ) : null;
+
   if (selectedDetail) {
     const latestByAnchor = latestEnhancedByAnchor(selectedDetail.enhanced);
     const duration = formatDuration(
       selectedDetail.meeting.startedAtMs,
       selectedDetail.meeting.endedAtMs,
+    );
+    const hasMoreActions = Boolean(
+      (selectedDetail.meeting.audioRetained && onOpenAudioFolder) ||
+        selectedDetail.meeting.audioRetained ||
+        onDeleteMeeting,
     );
 
     return (
@@ -116,24 +180,72 @@ export function MeetingHistoryView({
           <Button variant="quiet" onClick={onCloseDetail}>
             ← Back to History
           </Button>
-          <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
             <Button variant="quiet" onClick={() => onExportMarkdown(selectedDetail.meeting.id)}>
               Export .md
             </Button>
-            {selectedDetail.meeting.audioRetained && onOpenAudioFolder && (
-              <Button variant="quiet" onClick={() => onOpenAudioFolder(selectedDetail.meeting.id)}>
-                Open audio folder
-              </Button>
-            )}
-            {selectedDetail.meeting.audioRetained && (
-              <Button variant="quiet" onClick={() => onDeleteAudio(selectedDetail.meeting.id)}>
-                Delete audio
-              </Button>
-            )}
-            {onDeleteMeeting && (
-              <Button variant="quiet" onClick={() => onDeleteMeeting(selectedDetail.meeting.id)}>
-                Delete meeting
-              </Button>
+            {hasMoreActions && (
+              <div className="khairn-menu-wrap" ref={menuWrapRef}>
+                <Button
+                  variant="default"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                >
+                  More ▾
+                </Button>
+                {moreMenuOpen && (
+                  <div className="khairn-menu-popover" role="menu" aria-label="Meeting actions">
+                    {selectedDetail.meeting.audioRetained && onOpenAudioFolder && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="khairn-menu-item"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onOpenAudioFolder(selectedDetail.meeting.id);
+                        }}
+                      >
+                        Open audio folder
+                      </button>
+                    )}
+                    {selectedDetail.meeting.audioRetained && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="khairn-menu-item khairn-menu-item-danger"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setPendingConfirm({
+                            kind: "deleteAudio",
+                            meetingId: selectedDetail.meeting.id,
+                            title: selectedDetail.meeting.title,
+                          });
+                        }}
+                      >
+                        Delete audio…
+                      </button>
+                    )}
+                    {onDeleteMeeting && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="khairn-menu-item khairn-menu-item-danger"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setPendingConfirm({
+                            kind: "deleteMeeting",
+                            meetingId: selectedDetail.meeting.id,
+                            title: selectedDetail.meeting.title,
+                          });
+                        }}
+                      >
+                        Delete meeting…
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -157,7 +269,7 @@ export function MeetingHistoryView({
                 setEditingDetailTitle(false);
               }
             }}
-            style={{ fontSize: 22, fontWeight: 600, marginBottom: "var(--space-2)" }}
+            style={{ fontSize: "var(--text-xl)", fontWeight: 600, marginBottom: "var(--space-2)" }}
           />
         ) : (
           <h1 style={{ margin: "0 0 var(--space-1)" }}>
@@ -176,7 +288,7 @@ export function MeetingHistoryView({
           </h1>
         )}
 
-        <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 var(--space-6)" }}>
+        <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-muted)", margin: "0 0 var(--space-6)" }}>
           <span>{formatMeetingDateTime(selectedDetail.meeting.startedAtMs)}</span>
           {duration ? (
             <>
@@ -204,7 +316,7 @@ export function MeetingHistoryView({
           >
             <h2
               style={{
-                fontSize: 12,
+                fontSize: "var(--text-xs)",
                 color: "var(--ink-muted)",
                 fontWeight: 500,
                 margin: "0 0 var(--space-2)",
@@ -213,16 +325,17 @@ export function MeetingHistoryView({
               Summary
             </h2>
             {summarizingMeetingId === selectedDetail.meeting.id ? (
-              <p style={{ margin: 0, fontSize: 14, color: "var(--ink-secondary)" }}>
-                Writing summary...
+              <p style={{ margin: 0, fontSize: "var(--text-md)", color: "var(--ink-secondary)" }}>
+                Writing summary…
               </p>
             ) : (
               <div
                 style={{
                   margin: 0,
-                  fontSize: 14,
+                  fontSize: "var(--text-md)",
                   color: "var(--ink-primary)",
                   whiteSpace: "pre-wrap",
+                  overflowWrap: "break-word",
                   lineHeight: 1.6,
                 }}
               >
@@ -232,18 +345,29 @@ export function MeetingHistoryView({
           </section>
         )}
 
-        <h2 style={{ fontSize: 13, color: "var(--ink-muted)", fontWeight: 500 }}>Notes</h2>
+        <h2 style={{ fontSize: "var(--text-sm)", color: "var(--ink-muted)", fontWeight: 500 }}>
+          Notes
+        </h2>
         {selectedDetail.shorthand.length === 0 ? (
-          <p style={{ color: "var(--ink-muted)", fontSize: 14 }}>No shorthand notes saved.</p>
+          <p style={{ color: "var(--ink-muted)", fontSize: "var(--text-md)" }}>
+            No shorthand notes saved.
+          </p>
         ) : (
           <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: "var(--space-3)" }}>
             {selectedDetail.shorthand.map((block) => {
               const exp = latestByAnchor.get(block.id);
               return (
                 <li key={block.id}>
-                  <div style={{ fontWeight: 500 }}>{block.text}</div>
+                  <div style={{ fontWeight: 500, overflowWrap: "break-word" }}>{block.text}</div>
                   {exp && (
-                    <div style={{ color: "var(--ink-secondary)", fontSize: 14, marginTop: 4 }}>
+                    <div
+                      style={{
+                        color: "var(--ink-secondary)",
+                        fontSize: "var(--text-md)",
+                        marginTop: 4,
+                        overflowWrap: "break-word",
+                      }}
+                    >
                       <DiffSpan ops={exp.diffOps} />
                     </div>
                   )}
@@ -255,7 +379,7 @@ export function MeetingHistoryView({
 
         <h2
           style={{
-            fontSize: 13,
+            fontSize: "var(--text-sm)",
             color: "var(--ink-muted)",
             fontWeight: 500,
             marginTop: "var(--space-8)",
@@ -264,36 +388,40 @@ export function MeetingHistoryView({
           Transcript
         </h2>
         {selectedDetail.segments.length === 0 ? (
-          <p style={{ color: "var(--ink-muted)", fontSize: 14 }}>No transcript segments saved.</p>
+          <p style={{ color: "var(--ink-muted)", fontSize: "var(--text-md)" }}>
+            No transcript segments saved.
+          </p>
         ) : (
           <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: "var(--space-2)" }}>
             {selectedDetail.segments.map((seg) => (
-              <li key={seg.id} style={{ display: "flex", gap: "12px", fontSize: 14 }}>
+              <li key={seg.id} style={{ display: "flex", gap: "12px", fontSize: "var(--text-md)" }}>
                 <span
                   className="tabular-nums"
-                  style={{ color: "var(--ink-muted)", minWidth: "44px", fontSize: 12 }}
+                  style={{ color: "var(--ink-muted)", minWidth: "44px", fontSize: "var(--text-xs)", flexShrink: 0 }}
                 >
                   {formatElapsed(seg.startMs)}
                 </span>
-                <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px" }}>
+                <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px", flexShrink: 0 }}>
                   {seg.speaker === "selfUser" ? "You" : "Remote"}
                 </span>
-                <span>{seg.text}</span>
+                <span style={{ minWidth: 0, overflowWrap: "break-word" }}>{seg.text}</span>
               </li>
             ))}
           </ul>
         )}
+
+        {confirmDialog}
       </section>
     );
   }
 
   return (
     <section className="khairn-sanctuary-inner" aria-label="Meeting history">
-      <h1 style={{ fontSize: 20, fontWeight: 600, marginTop: 0 }}>History</h1>
+      <h1 style={{ fontSize: "var(--text-xl)", fontWeight: 600, marginTop: 0 }}>History</h1>
       <input
         className="khairn-input"
         aria-label="Search past meetings"
-        placeholder="Search transcripts and notes..."
+        placeholder="Search transcripts and notes…"
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -303,9 +431,13 @@ export function MeetingHistoryView({
 
       {query.trim().length > 0 && (
         <div style={{ marginTop: "var(--space-6)" }}>
-          <h2 style={{ fontSize: 13, color: "var(--ink-muted)", fontWeight: 500 }}>Matches</h2>
+          <h2 style={{ fontSize: "var(--text-sm)", color: "var(--ink-muted)", fontWeight: 500 }}>
+            Matches
+          </h2>
           {searchHits.length === 0 ? (
-            <p style={{ color: "var(--ink-muted)", fontSize: 14 }}>No matches found locally.</p>
+            <p style={{ color: "var(--ink-muted)", fontSize: "var(--text-md)" }}>
+              No matches found for “{query.trim()}”.
+            </p>
           ) : (
             <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: "var(--space-3)" }}>
               {searchHits.map((hit) => (
@@ -324,7 +456,9 @@ export function MeetingHistoryView({
                   >
                     {hit.title}
                   </button>
-                  <div style={{ color: "var(--ink-secondary)", fontSize: 13 }}>{hit.snippet}</div>
+                  <div style={{ color: "var(--ink-secondary)", fontSize: "var(--text-sm)", overflowWrap: "break-word" }}>
+                    {hit.snippet}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -342,7 +476,9 @@ export function MeetingHistoryView({
         }}
       >
         {meetings.length === 0 ? (
-          <li style={{ color: "var(--ink-muted)", fontSize: 14 }}>No meetings recorded yet.</li>
+          <li style={{ color: "var(--ink-muted)", fontSize: "var(--text-md)" }}>
+            No meetings recorded yet. Start a recording in Meeting to build your local archive.
+          </li>
         ) : (
           meetings.map((meeting) => {
             const duration = formatDuration(meeting.startedAtMs, meeting.endedAtMs);
@@ -353,15 +489,16 @@ export function MeetingHistoryView({
                 className="khairn-history-row"
                 style={{
                   display: "flex",
+                  flexWrap: "wrap",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: "var(--space-4)",
+                  gap: "var(--space-3)",
                   paddingBottom: "var(--space-3)",
                   borderBottom: "1px solid var(--border-hairline)",
                 }}
               >
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
+                <div style={{ minWidth: 0, flex: "1 1 14rem" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)", minWidth: 0 }}>
                     {isEditing ? (
                       <input
                         className="khairn-input"
@@ -378,14 +515,22 @@ export function MeetingHistoryView({
                             setEditingRowId(null);
                           }
                         }}
-                        style={{ maxWidth: 320, fontSize: 14 }}
+                        style={{ maxWidth: 320, fontSize: "var(--text-md)" }}
                       />
                     ) : (
                       <>
                         <button
                           type="button"
                           className="khairn-btn khairn-btn-quiet"
-                          style={{ padding: 0, minHeight: "auto", fontWeight: 500, fontSize: 15 }}
+                          style={{
+                            padding: 0,
+                            minHeight: "auto",
+                            fontWeight: 500,
+                            fontSize: "var(--text-base)",
+                            textAlign: "start",
+                            whiteSpace: "normal",
+                            overflowWrap: "break-word",
+                          }}
                           onClick={() => onSelectMeeting(meeting.id)}
                         >
                           {meeting.title}
@@ -407,19 +552,28 @@ export function MeetingHistoryView({
                       </>
                     )}
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }} className="tabular-nums">
+                  <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }} className="tabular-nums">
                     {formatMeetingDateTime(meeting.startedAtMs)}
                     {duration ? ` · ${duration}` : ""} ·{" "}
                     {pluralize(meeting.segmentCount, "segment")} ·{" "}
                     {meeting.audioRetained ? "Audio saved" : "Audio removed"}
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: "var(--space-2)", flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: "var(--space-2)", flexShrink: 0, flexWrap: "wrap" }}>
                   <Button variant="quiet" onClick={() => onExportMarkdown(meeting.id)}>
                     Export
                   </Button>
                   {meeting.audioRetained && (
-                    <Button variant="quiet" onClick={() => onDeleteAudio(meeting.id)}>
+                    <Button
+                      variant="danger-quiet"
+                      onClick={() =>
+                        setPendingConfirm({
+                          kind: "deleteAudio",
+                          meetingId: meeting.id,
+                          title: meeting.title,
+                        })
+                      }
+                    >
                       Delete audio
                     </Button>
                   )}
@@ -429,6 +583,8 @@ export function MeetingHistoryView({
           })
         )}
       </ul>
+
+      {confirmDialog}
     </section>
   );
 }

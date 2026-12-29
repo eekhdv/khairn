@@ -119,7 +119,7 @@ export function MeetingHeaderControls({
 
   return (
     <header className="khairn-topbar">
-      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", minWidth: 0 }}>
+      <div className="khairn-topbar-leading">
         <button
           type="button"
           className="khairn-icon-btn"
@@ -130,19 +130,11 @@ export function MeetingHeaderControls({
           <SidebarToggleIcon sidebarOpen={sidebarOpen} />
         </button>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--space-2)",
-            paddingRight: "var(--space-3)",
-            borderRight: "1px solid var(--border-hairline)",
-            marginRight: "var(--space-2)",
-            flexShrink: 0,
-          }}
-        >
+        <div className="khairn-topbar-brand">
           <CairnMark />
-          <span style={{ fontWeight: 600, fontSize: 14, letterSpacing: "-0.01em" }}>khairn</span>
+          <span style={{ fontWeight: 600, fontSize: "var(--text-md)", letterSpacing: "-0.01em" }}>
+            khairn
+          </span>
         </div>
 
         {activeSection === "live" ? (
@@ -154,13 +146,13 @@ export function MeetingHeaderControls({
             placeholder="Untitled Meeting"
           />
         ) : (
-          <span style={{ fontSize: 15, fontWeight: 600, color: "var(--ink-primary)" }}>
+          <span style={{ fontSize: "var(--text-base)", fontWeight: 600, color: "var(--ink-primary)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {SECTION_LABELS[activeSection]}
           </span>
         )}
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexShrink: 0 }}>
+      <div className="khairn-topbar-actions">
         {showModelWarning && onOpenModelsSettings && (
           <button
             type="button"
@@ -200,7 +192,7 @@ export function MeetingHeaderControls({
                 value={captureMode}
                 disabled={isRecording}
                 onChange={(e) => onCaptureModeChange(e.target.value as CaptureMode)}
-                style={{ width: 142, fontSize: 13, minHeight: 36, padding: "4px 10px" }}
+                style={{ width: "auto", maxWidth: 152, fontSize: "var(--text-sm)", minHeight: 36, padding: "4px 10px" }}
               >
                 <option value="dual">Mic + System</option>
                 <option value="micOnly">Mic only</option>
@@ -208,7 +200,7 @@ export function MeetingHeaderControls({
               </select>
             )}
             {isRecording ? (
-              <Button variant="primary" onClick={onStop}>
+              <Button variant="recording" onClick={onStop}>
                 <span className="khairn-rec-dot" aria-hidden="true" />
                 <span className="tabular-nums">{formatElapsed(elapsedMs)}</span>
                 <span>Stop</span>
