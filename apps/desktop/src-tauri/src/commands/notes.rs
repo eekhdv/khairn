@@ -12,7 +12,9 @@ use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
 use crate::commands::models::build_runtime_status;
-use crate::events::{emit_models_status, emit_notes_enhanced};
+use crate::events::{
+    emit_models_status, emit_notes_enhanced, emit_shorthand_changed, ShorthandChangedPayload,
+};
 use crate::ipc_error::IpcError;
 
 fn now_ms() -> i64 {
@@ -127,6 +129,7 @@ fn allowed_export_roots(state: &AppState) -> Vec<PathBuf> {
 
 #[tauri::command]
 pub fn notes_upsert_shorthand(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: UpsertShorthandInput,
 ) -> Result<ShorthandBlock, IpcError> {
@@ -146,18 +149,28 @@ pub fn notes_upsert_shorthand(
     let ts = now_ms();
     let block = ShorthandBlock {
         id,
-        meeting_id,
+        meeting_id: meeting_id.clone(),
         order_index: input.order_index,
         text: input.text,
         created_at_ms: ts,
         updated_at_ms: ts,
     };
     state.db.upsert_shorthand(&block)?;
+    emit_shorthand_changed(
+        &app,
+        ShorthandChangedPayload {
+            meeting_id,
+            action: "upserted".to_owned(),
+            block: Some(block.clone()),
+            block_id: block.id.as_str().to_owned(),
+        },
+    );
     Ok(block)
 }
 
 #[tauri::command]
 pub fn notes_delete_shorthand(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: DeleteShorthandInput,
 ) -> Result<DeletedShorthandResponse, IpcError> {
@@ -172,6 +185,15 @@ pub fn notes_delete_shorthand(
         retryable: false,
     })?;
     state.db.delete_shorthand(&meeting_id, &block_id)?;
+    emit_shorthand_changed(
+        &app,
+        ShorthandChangedPayload {
+            meeting_id,
+            action: "deleted".to_owned(),
+            block: None,
+            block_id: block_id.as_str().to_owned(),
+        },
+    );
     Ok(DeletedShorthandResponse { deleted: true })
 }
 

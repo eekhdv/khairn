@@ -19,7 +19,7 @@ use khairn_stt::{
     discover_whisper_runtime_for_profile, TranscriptStabilizer, VadGate, WhisperCppEngine,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::app_state::{ActiveRecordingSession, AppState};
 use crate::events::{
@@ -27,6 +27,9 @@ use crate::events::{
     emit_transcript_segment,
 };
 use crate::ipc_error::IpcError;
+use crate::quick_notes_window::{
+    close_quick_notes_window, open_or_focus_quick_notes_window, QUICK_NOTES_WINDOW_LABEL,
+};
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -40,6 +43,25 @@ fn now_ms() -> i64 {
 pub struct StartMeetingInput {
     pub title: Option<String>,
     pub capture_mode: CaptureMode,
+    pub resume_draft_meeting_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetQuickNotesPinInput {
+    pub pinned: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickNotesPinResponse {
+    pub pinned: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusedResponse {
+    pub focused: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -341,13 +363,34 @@ pub fn meeting_start(
         Some(start_live_capture(input.capture_mode)?)
     };
 
-    let mut meeting = state.db.create_meeting(
-        title,
-        input.capture_mode,
-        now_ms(),
-        settings.active_profile.as_str(),
-        None,
-    )?;
+    let started_ts = now_ms();
+    let promoted = input
+        .resume_draft_meeting_id
+        .as_deref()
+        .and_then(|raw| parse_meeting_id(raw).ok())
+        .and_then(|draft_id| {
+            state
+                .db
+                .promote_draft_meeting_to_recording(
+                    &draft_id,
+                    title,
+                    input.capture_mode,
+                    started_ts,
+                    settings.active_profile.as_str(),
+                )
+                .ok()
+        });
+
+    let mut meeting = match promoted {
+        Some(m) => m,
+        None => state.db.create_meeting(
+            title,
+            input.capture_mode,
+            started_ts,
+            settings.active_profile.as_str(),
+            None,
+        )?,
+    };
 
     let mut seg_count = 0u64;
 
@@ -542,6 +585,12 @@ pub fn meeting_start(
 
     emit_meeting_state(&app, meeting.id.clone(), MeetingState::Recording, 0);
 
+    if settings.open_quick_notes_on_record {
+        open_or_focus_quick_notes_window(&app);
+    }
+
+    let sh_count = u64::try_from(state.db.list_shorthand(&meeting.id)?.len()).unwrap_or(0);
+
     Ok(MeetingSummary {
         id: meeting.id,
         title: meeting.title,
@@ -551,7 +600,7 @@ pub fn meeting_start(
         ended_at_ms: meeting.ended_at_ms,
         audio_retained: meeting.audio_retained,
         segment_count: seg_count,
-        shorthand_count: 0,
+        shorthand_count: sh_count,
     })
 }
 
@@ -563,6 +612,7 @@ pub fn meeting_stop(
 ) -> Result<MeetingSummary, IpcError> {
     let id = parse_meeting_id(&input.meeting_id)?;
     state.stop_active_recording(Some(&id));
+    close_quick_notes_window(&app);
     let ended_ms = now_ms();
     let meeting = state.db.stop_meeting(&id, ended_ms)?;
     let seg_count = u64::try_from(state.db.list_segments(&id)?.len()).unwrap_or(0);
@@ -626,6 +676,83 @@ pub fn meeting_stop(
         segment_count: seg_count,
         shorthand_count: sh_count,
     })
+}
+
+#[tauri::command]
+pub fn meeting_get_active(
+    state: State<'_, AppState>,
+) -> Result<Option<MeetingDetailPayload>, IpcError> {
+    let active_id = state
+        .active_recording
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|sess| sess.meeting_id.clone()));
+
+    let target_id = match active_id {
+        Some(id) => Some(id),
+        None => state
+            .db
+            .list_meetings(5)?
+            .into_iter()
+            .find(|m| m.state == MeetingState::Recording)
+            .map(|m| m.id),
+    };
+
+    let Some(id) = target_id else {
+        return Ok(None);
+    };
+
+    let meeting = match state.db.get_meeting(&id) {
+        Ok(m) => m,
+        Err(_) => return Ok(None),
+    };
+    let segments = state.db.list_segments(&id)?;
+    let shorthand = state.db.list_shorthand(&id)?;
+    let enhanced = state.db.list_enhanced_blocks(&id)?;
+    Ok(Some(MeetingDetailPayload {
+        meeting,
+        segments,
+        shorthand,
+        enhanced,
+    }))
+}
+
+#[tauri::command]
+pub fn meeting_set_quick_notes_pin(
+    app: AppHandle,
+    input: SetQuickNotesPinInput,
+) -> Result<QuickNotesPinResponse, IpcError> {
+    let Some(win) = app.get_webview_window(QUICK_NOTES_WINDOW_LABEL) else {
+        return Err(IpcError {
+            code: "NOT_FOUND".to_owned(),
+            message: "Quick Notes window is not currently open.".to_owned(),
+            retryable: false,
+        });
+    };
+    match win.set_always_on_top(input.pinned) {
+        Ok(()) => Ok(QuickNotesPinResponse {
+            pinned: input.pinned,
+        }),
+        Err(err) => {
+            tracing::warn!("unable to update quick-notes always-on-top: {err}");
+            Ok(QuickNotesPinResponse { pinned: false })
+        }
+    }
+}
+
+#[tauri::command]
+pub fn meeting_focus_main(app: AppHandle) -> Result<FocusedResponse, IpcError> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        if let Err(err) = main_win.set_focus() {
+            tracing::warn!("unable to focus main window: {err}");
+            return Ok(FocusedResponse { focused: false });
+        }
+        Ok(FocusedResponse { focused: true })
+    } else {
+        Ok(FocusedResponse { focused: false })
+    }
 }
 
 #[tauri::command]

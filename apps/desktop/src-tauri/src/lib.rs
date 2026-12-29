@@ -2,8 +2,10 @@ pub mod app_state;
 pub mod commands;
 pub mod events;
 pub mod ipc_error;
+pub mod quick_notes_window;
 
 use app_state::AppState;
+use quick_notes_window::close_quick_notes_window;
 use tauri::{Manager, WindowEvent};
 use tracing_subscriber::EnvFilter;
 
@@ -29,15 +31,19 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(state)
         .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Destroyed) {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
                 let app_state = window.state::<AppState>();
                 app_state.cancel_active_model_install();
                 app_state.stop_active_recording(None);
+                close_quick_notes_window(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
             commands::meeting::meeting_start,
             commands::meeting::meeting_stop,
+            commands::meeting::meeting_get_active,
+            commands::meeting::meeting_set_quick_notes_pin,
+            commands::meeting::meeting_focus_main,
             commands::meeting::meeting_create_draft,
             commands::meeting::meeting_rename,
             commands::meeting::meeting_list,

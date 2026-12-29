@@ -1,6 +1,6 @@
 use khairn_domain::{
     AudioLevels, Citation, ContextCard, DiffOp, EnhancedBlock, MeetingId, MeetingState,
-    TranscriptSegment,
+    ShorthandBlock, TranscriptSegment,
 };
 use khairn_inference::RuntimeStatus;
 use khairn_rag::IndexProgress;
@@ -14,6 +14,7 @@ pub const EVENT_MEETING_SUMMARY: &str = "khairn://meeting/summary";
 pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
+pub const EVENT_NOTES_SHORTHAND_CHANGED: &str = "khairn://notes/shorthand-changed";
 pub const EVENT_MODELS_STATUS: &str = "khairn://models/status";
 pub const EVENT_MODELS_INSTALL_PROGRESS: &str = "khairn://models/install-progress";
 pub const EVENT_KB_INDEX_PROGRESS: &str = "khairn://kb/index-progress";
@@ -135,6 +136,21 @@ pub fn emit_notes_enhanced(app: &AppHandle, meeting_id: MeetingId, enhanced_bloc
         },
     ) {
         tracing::warn!("failed to emit notes enhanced event: {err}");
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShorthandChangedPayload {
+    pub meeting_id: MeetingId,
+    pub action: String,
+    pub block: Option<ShorthandBlock>,
+    pub block_id: String,
+}
+
+pub fn emit_shorthand_changed(app: &AppHandle, payload: ShorthandChangedPayload) {
+    if let Err(err) = app.emit(EVENT_NOTES_SHORTHAND_CHANGED, payload) {
+        tracing::warn!("failed to emit shorthand changed event: {err}");
     }
 }
 
