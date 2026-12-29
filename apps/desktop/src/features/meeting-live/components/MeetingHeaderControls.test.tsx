@@ -3,9 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MeetingHeaderControls } from "./MeetingHeaderControls";
 
 describe("MeetingHeaderControls", () => {
-  it("switches capture mode and triggers start and stop", () => {
-    const onCaptureModeChange = vi.fn();
-    const onStart = vi.fn();
+  it("keeps top bar quiet on Meeting tab even while recording, and shows Stop pill on other tabs", () => {
     const onStop = vi.fn();
 
     const { rerender } = render(
@@ -15,49 +13,50 @@ describe("MeetingHeaderControls", () => {
         sidebarOpen={true}
         isRecording={false}
         elapsedMs={0}
-        captureMode="dual"
-        onCaptureModeChange={onCaptureModeChange}
-        onTitleChange={vi.fn()}
-        onStart={onStart}
         onStop={onStop}
         onToggleSidebar={vi.fn()}
       />,
     );
 
-    // Sidebar is open -> inner left pane divider is hidden.
     expect(screen.queryByTestId("sidebar-toggle-divider")).not.toBeInTheDocument();
-
-    const select = screen.getByLabelText("Capture mode");
-    fireEvent.change(select, { target: { value: "micOnly" } });
-    expect(onCaptureModeChange).toHaveBeenCalledWith("micOnly");
-
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Meeting")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Stop/ })).not.toBeInTheDocument();
 
     rerender(
       <MeetingHeaderControls
         title="Weekly Sync"
         activeSection="live"
-        sidebarOpen={false}
+        sidebarOpen={true}
         isRecording={true}
         elapsedMs={12_000}
-        captureMode="micOnly"
-        onCaptureModeChange={onCaptureModeChange}
-        onTitleChange={vi.fn()}
-        onStart={onStart}
         onStop={onStop}
         onToggleSidebar={vi.fn()}
       />,
     );
 
-    // Sidebar is closed -> inner left pane divider is shown.
+    expect(screen.getByText("Meeting")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Weekly Sync")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Stop/ })).not.toBeInTheDocument();
+
+    rerender(
+      <MeetingHeaderControls
+        title="Weekly Sync"
+        activeSection="history"
+        sidebarOpen={false}
+        isRecording={true}
+        elapsedMs={12_000}
+        onStop={onStop}
+        onToggleSidebar={vi.fn()}
+      />,
+    );
+
     expect(screen.getByTestId("sidebar-toggle-divider")).toBeInTheDocument();
-    expect(screen.getByLabelText("Capture mode")).toBeDisabled();
+    expect(screen.getByText("History")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
-  it("shows section title instead of meeting title on History and wires warning + Ask buttons", () => {
+  it("shows section title on History and wires warning + Settings + Ask buttons with Linux tooltips", () => {
     const onOpenModelsSettings = vi.fn();
     const onToggleQa = vi.fn();
 
@@ -67,12 +66,9 @@ describe("MeetingHeaderControls", () => {
         activeSection="history"
         sidebarOpen={false}
         isRecording={false}
+        isMac={false}
         elapsedMs={0}
-        captureMode="dual"
         showModelWarning={true}
-        onCaptureModeChange={vi.fn()}
-        onTitleChange={vi.fn()}
-        onStart={vi.fn()}
         onStop={vi.fn()}
         onToggleSidebar={vi.fn()}
         onOpenModelsSettings={onOpenModelsSettings}
@@ -82,7 +78,10 @@ describe("MeetingHeaderControls", () => {
 
     expect(screen.queryByDisplayValue("Meeting number 3")).not.toBeInTheDocument();
     expect(screen.getByText("History")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute(
+      "title",
+      "Expand sidebar (Ctrl+\\)",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Local model setup needed" }));
     expect(onOpenModelsSettings).toHaveBeenCalledTimes(1);

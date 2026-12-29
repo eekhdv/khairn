@@ -1,4 +1,3 @@
-import type { CaptureMode } from "@/shared/api/types";
 import { formatElapsed } from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
 
@@ -9,19 +8,18 @@ interface MeetingHeaderControlsProps {
   activeSection?: SectionKey;
   sidebarOpen?: boolean;
   isRecording: boolean;
+  isMac?: boolean;
   elapsedMs: number;
-  captureMode?: CaptureMode;
   showModelWarning?: boolean;
-  onCaptureModeChange?: (mode: CaptureMode) => void;
-  onTitleChange: (title: string) => void;
-  onStart: () => void;
+  onTitleChange?: (title: string) => void;
   onStop: () => void;
   onToggleSidebar: () => void;
   onOpenModelsSettings?: () => void;
   onToggleQa?: () => void;
 }
 
-const SECTION_LABELS: Record<Exclude<SectionKey, "live">, string> = {
+const SECTION_LABELS: Record<SectionKey, string> = {
+  live: "Meeting",
   history: "History",
   knowledge: "Knowledge",
 };
@@ -100,22 +98,20 @@ function SettingsIcon() {
 }
 
 export function MeetingHeaderControls({
-  title,
   activeSection = "live",
   sidebarOpen = true,
   isRecording,
+  isMac = true,
   elapsedMs,
-  captureMode = "dual",
   showModelWarning = false,
-  onCaptureModeChange,
-  onTitleChange,
-  onStart,
   onStop,
   onToggleSidebar,
   onOpenModelsSettings,
   onToggleQa,
 }: MeetingHeaderControlsProps) {
-  const showMeetingControls = activeSection === "live" || isRecording;
+  const sidebarShortcut = isMac ? "⌘\\" : "Ctrl+\\";
+  const settingsShortcut = isMac ? "⌘," : "Ctrl+,";
+  const askShortcut = isMac ? "⌘K" : "Ctrl+K";
 
   return (
     <header className="khairn-topbar">
@@ -124,7 +120,7 @@ export function MeetingHeaderControls({
           type="button"
           className="khairn-icon-btn"
           aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-          title={sidebarOpen ? "Collapse sidebar (⌘\\)" : "Expand sidebar (⌘\\)"}
+          title={sidebarOpen ? `Collapse sidebar (${sidebarShortcut})` : `Expand sidebar (${sidebarShortcut})`}
           onClick={onToggleSidebar}
         >
           <SidebarToggleIcon sidebarOpen={sidebarOpen} />
@@ -137,19 +133,19 @@ export function MeetingHeaderControls({
           </span>
         </div>
 
-        {activeSection === "live" ? (
-          <input
-            className="khairn-title-input"
-            aria-label="Meeting title"
-            value={title}
-            onChange={(e) => onTitleChange(e.target.value)}
-            placeholder="Untitled Meeting"
-          />
-        ) : (
-          <span style={{ fontSize: "var(--text-base)", fontWeight: 600, color: "var(--ink-primary)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {SECTION_LABELS[activeSection]}
-          </span>
-        )}
+        <span
+          style={{
+            fontSize: "var(--text-base)",
+            fontWeight: 600,
+            color: "var(--text-primary)",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {SECTION_LABELS[activeSection]}
+        </span>
       </div>
 
       <div className="khairn-topbar-actions">
@@ -170,7 +166,7 @@ export function MeetingHeaderControls({
             type="button"
             className="khairn-icon-btn"
             aria-label="Open Settings"
-            title="Settings (⌘,)"
+            title={`Settings (${settingsShortcut})`}
             onClick={onOpenModelsSettings}
           >
             <SettingsIcon />
@@ -178,39 +174,17 @@ export function MeetingHeaderControls({
         )}
 
         {onToggleQa && (
-          <Button variant="quiet" title="Ask (⌘K)" onClick={onToggleQa}>
+          <Button variant="quiet" title={`Ask (${askShortcut})`} onClick={onToggleQa}>
             Ask
           </Button>
         )}
 
-        {showMeetingControls && (
-          <>
-            {onCaptureModeChange && (
-              <select
-                className="khairn-input"
-                aria-label="Capture mode"
-                value={captureMode}
-                disabled={isRecording}
-                onChange={(e) => onCaptureModeChange(e.target.value as CaptureMode)}
-                style={{ width: "auto", maxWidth: 152, fontSize: "var(--text-sm)", minHeight: 36, padding: "4px 10px" }}
-              >
-                <option value="dual">Mic + System</option>
-                <option value="micOnly">Mic only</option>
-                <option value="replay">Demo replay</option>
-              </select>
-            )}
-            {isRecording ? (
-              <Button variant="recording" onClick={onStop}>
-                <span className="khairn-rec-dot" aria-hidden="true" />
-                <span className="tabular-nums">{formatElapsed(elapsedMs)}</span>
-                <span>Stop</span>
-              </Button>
-            ) : (
-              <Button variant="primary" onClick={onStart}>
-                Start
-              </Button>
-            )}
-          </>
+        {isRecording && activeSection !== "live" && (
+          <Button variant="recording" onClick={onStop}>
+            <span className="khairn-rec-dot" aria-hidden="true" />
+            <span className="tabular-nums">{formatElapsed(elapsedMs)}</span>
+            <span>Stop</span>
+          </Button>
         )}
       </div>
     </header>
