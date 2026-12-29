@@ -113,20 +113,39 @@ export function SettingsView({
     activePack?.fullyInstalled || (hasCustomLoopback && runtimeStatus?.sttReady),
   );
   const usingFallback = Boolean(
-    !activeReady && runtimeStatus?.sttReady && runtimeStatus?.llmReady,
+    !activeReady &&
+      (!activePack?.sttInstalled || !activePack?.llmInstalled) &&
+      runtimeStatus?.sttReady &&
+      runtimeStatus?.llmReady,
   );
   const sttLanguage: SttLanguage = settings.sttLanguage ?? "auto";
   const openQuickNotesOnRecord = settings.openQuickNotesOnRecord ?? true;
 
   const statusCaption = (() => {
-    if (!activePack) return "Installs speech and notes models locally on this device.";
-    if (activePack.sttInstalled && !activePack.llmInstalled) {
-      return `~${formatSizeMb(activePack.missingSizeMb)} remaining · speech model already installed`;
+    if (!activePack) {
+      return "Installs speech, notes, and embedding models locally on this device.";
     }
-    if (!activePack.sttInstalled && activePack.llmInstalled) {
-      return `~${formatSizeMb(activePack.missingSizeMb)} remaining · notes model already installed`;
+    const { sttInstalled, llmInstalled, embeddingInstalled, missingSizeMb } = activePack;
+    const size = formatSizeMb(missingSizeMb);
+    if (sttInstalled && llmInstalled && !embeddingInstalled) {
+      return `~${size} remaining · embedding model needed (speech & notes installed)`;
     }
-    return `~${formatSizeMb(activePack.missingSizeMb)} download · speech and notes models`;
+    if (sttInstalled && embeddingInstalled && !llmInstalled) {
+      return `~${size} remaining · notes model needed (speech & embedding installed)`;
+    }
+    if (llmInstalled && embeddingInstalled && !sttInstalled) {
+      return `~${size} remaining · speech model needed (notes & embedding installed)`;
+    }
+    if (sttInstalled) {
+      return `~${size} remaining · speech model already installed`;
+    }
+    if (llmInstalled) {
+      return `~${size} remaining · notes model already installed`;
+    }
+    if (embeddingInstalled) {
+      return `~${size} remaining · embedding model already installed`;
+    }
+    return `~${size} download · speech, notes, and embedding models`;
   })();
 
   const hasBarProgress =
@@ -274,6 +293,10 @@ export function SettingsView({
               </div>
             )
           )}
+
+          <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>
+            Khairn works offline. The internet is only used when you click Install here to download local model files.
+          </div>
 
           {usingFallback && !isInstallingModel && (
             <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-muted)" }}>

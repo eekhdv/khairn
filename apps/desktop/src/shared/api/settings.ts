@@ -84,25 +84,28 @@ export async function getProfilePacks(): Promise<ProfilePackStatus[]> {
       profile: "lite",
       sttInstalled: false,
       llmInstalled: false,
+      embeddingInstalled: false,
       fullyInstalled: false,
-      totalSizeMb: 1207,
-      missingSizeMb: 1207,
+      totalSizeMb: 1682,
+      missingSizeMb: 1682,
     },
     {
       profile: "balanced",
       sttInstalled: false,
       llmInstalled: false,
+      embeddingInstalled: false,
       fullyInstalled: false,
-      totalSizeMb: 2472,
-      missingSizeMb: 2472,
+      totalSizeMb: 3479,
+      missingSizeMb: 3479,
     },
     {
       profile: "pro",
       sttInstalled: false,
       llmInstalled: false,
+      embeddingInstalled: false,
       fullyInstalled: false,
-      totalSizeMb: 5013,
-      missingSizeMb: 5013,
+      totalSizeMb: 5947,
+      missingSizeMb: 5947,
     },
   ]);
 }
@@ -158,7 +161,7 @@ export async function installProfileModels(
     () => ({
       installed: true,
       target: `profile:${profile}`,
-      message: "Local speech and notes models are ready.",
+      message: "Local speech, notes, and embedding models are ready.",
       installedPath: null,
     }),
   );

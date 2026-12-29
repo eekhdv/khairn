@@ -14,9 +14,9 @@ pub use hardware_probe::{
     detect_gpu_acceleration, parse_proc_meminfo_mb, probe_hardware, recommend_hardware_profile,
 };
 pub use litert_adapter::{
-    build_litert_embed_args, build_litert_generate_args, default_litert_embedding_filename,
-    default_litert_model_filename, discover_installed_models, parse_litert_embedding_json,
-    parse_litert_stdout, LiteRtEmbeddingEngine, LiteRtLmEngine,
+    build_litert_embed_args, build_litert_generate_args, classify_model,
+    default_litert_embedding_filename, default_litert_model_filename, discover_installed_models,
+    parse_litert_embedding_json, parse_litert_stdout, LiteRtEmbeddingEngine, LiteRtLmEngine,
 };
 pub use llama_cpp_adapter::{
     build_llama_args, default_gguf_filename, find_gguf_model_for_profile, find_llama_binary,

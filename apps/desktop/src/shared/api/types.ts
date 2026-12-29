@@ -184,6 +184,7 @@ export interface ProfilePackStatus {
   profile: HardwareProfile;
   sttInstalled: boolean;
   llmInstalled: boolean;
+  embeddingInstalled: boolean;
   fullyInstalled: boolean;
   totalSizeMb: number;
   missingSizeMb: number;

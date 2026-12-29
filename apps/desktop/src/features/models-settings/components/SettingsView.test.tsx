@@ -32,25 +32,28 @@ describe("SettingsView", () => {
             profile: "lite",
             sttInstalled: true,
             llmInstalled: false,
+            embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 1207,
-            missingSizeMb: 1066,
+            totalSizeMb: 1682,
+            missingSizeMb: 1541,
           },
           {
             profile: "balanced",
             sttInstalled: false,
             llmInstalled: false,
+            embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 2472,
-            missingSizeMb: 2472,
+            totalSizeMb: 3479,
+            missingSizeMb: 3479,
           },
           {
             profile: "pro",
             sttInstalled: false,
             llmInstalled: false,
+            embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 5013,
-            missingSizeMb: 5013,
+            totalSizeMb: 5947,
+            missingSizeMb: 5947,
           },
         ]}
         onUpdateSettings={onUpdateSettings}
@@ -63,6 +66,11 @@ describe("SettingsView", () => {
 
     expect(screen.getByText("Recommended")).toBeInTheDocument();
     expect(screen.getByText(/speech model already installed/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Khairn works offline. The internet is only used when you click Install here to download local model files.",
+      ),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Install" }));
     expect(onInstallProfile).toHaveBeenCalledWith("lite");
@@ -97,8 +105,9 @@ describe("SettingsView", () => {
             profile: "balanced",
             sttInstalled: true,
             llmInstalled: true,
+            embeddingInstalled: true,
             fullyInstalled: true,
-            totalSizeMb: 2472,
+            totalSizeMb: 3479,
             missingSizeMb: 0,
           },
         ]}
@@ -107,7 +116,7 @@ describe("SettingsView", () => {
           activeBackend: "llama-cpp:qwen2.5-3b-instruct-q4_k_m.gguf",
           sttReady: true,
           llmReady: true,
-          embedderReady: false,
+          embedderReady: true,
           schedulerDepth: 0,
           scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
         }}
@@ -169,9 +178,10 @@ describe("SettingsView", () => {
             profile: "balanced",
             sttInstalled: true,
             llmInstalled: false,
+            embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 2472,
-            missingSizeMb: 1000,
+            totalSizeMb: 3479,
+            missingSizeMb: 1318,
           },
         ]}
         isInstallingModel={true}
@@ -216,16 +226,18 @@ describe("SettingsView", () => {
             profile: "lite",
             sttInstalled: true,
             llmInstalled: false,
+            embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 1364,
-            missingSizeMb: 1223,
+            totalSizeMb: 1682,
+            missingSizeMb: 1541,
           },
           {
             profile: "balanced",
             sttInstalled: true,
             llmInstalled: true,
+            embeddingInstalled: true,
             fullyInstalled: true,
-            totalSizeMb: 3161,
+            totalSizeMb: 3479,
             missingSizeMb: 0,
           },
         ]}
@@ -249,5 +261,51 @@ describe("SettingsView", () => {
     expect(
       screen.getByText("Using installed fallback models until this mode is downloaded."),
     ).toBeInTheDocument();
+  });
+
+  it("prompts to download only the embedding model on v0.3.0 upgrades without fallback warning", () => {
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "balanced",
+          loopbackEndpoint: null,
+          sttLanguage: "auto",
+        }}
+        probe={null}
+        profilePacks={[
+          {
+            profile: "balanced",
+            sttInstalled: true,
+            llmInstalled: true,
+            embeddingInstalled: false,
+            fullyInstalled: false,
+            totalSizeMb: 3479,
+            missingSizeMb: 318,
+          },
+        ]}
+        runtimeStatus={{
+          activeProfile: "balanced",
+          activeBackend: "llama-cpp:Qwen3.5-4B-Q4_K_M.gguf",
+          sttReady: true,
+          llmReady: true,
+          embedderReady: false,
+          schedulerDepth: 0,
+          scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
+        }}
+        onUpdateSettings={vi.fn()}
+        onInstallProfile={vi.fn()}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Ready · Installed on this device")).not.toBeInTheDocument();
+    expect(screen.queryByText("Installed")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
+    expect(screen.getByText(/embedding model needed \(speech & notes installed\)/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText("Using installed fallback models until this mode is downloaded."),
+    ).not.toBeInTheDocument();
   });
 });

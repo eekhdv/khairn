@@ -280,22 +280,31 @@ fn fast_blake3_prefix(path: &Path, size_bytes: u64) -> String {
     hasher.finalize().to_hex()[..16].to_owned()
 }
 
-fn classify_model(file_name: &str, ext: &str) -> Option<(&'static str, &'static str)> {
+/// Classifies a local model file into `(runtime, role)` from its filename and extension.
+pub fn classify_model(file_name: &str, ext: &str) -> Option<(&'static str, &'static str)> {
     let lower = file_name.to_ascii_lowercase();
-    let runtime = match ext {
-        "litertlm" => "litert-lm",
-        "gguf" => "llama-cpp",
-        "bin" if lower.contains("whisper") || lower.contains("ggml") => "whisper-cpp",
-        _ => return None,
-    };
-    let role = if lower.contains("embed") {
-        "embedding"
-    } else if lower.contains("whisper") || lower.contains("ggml") {
-        "stt"
-    } else {
-        "llm"
-    };
-    Some((runtime, role))
+    let is_embedding = lower.contains("embed")
+        || lower.contains("bge-")
+        || lower.contains("nomic-embed")
+        || lower.contains("mxbai-embed");
+    let is_whisper = lower.contains("whisper") || lower.contains("ggml");
+    match ext {
+        "litertlm" => {
+            let role = if is_embedding { "embedding" } else { "llm" };
+            Some(("litert-lm", role))
+        }
+        "gguf" => {
+            if is_embedding {
+                Some(("llama-cpp", "embedding"))
+            } else if lower.contains("whisper") {
+                Some(("whisper-cpp", "stt"))
+            } else {
+                Some(("llama-cpp", "llm"))
+            }
+        }
+        "bin" if is_whisper => Some(("whisper-cpp", "stt")),
+        _ => None,
+    }
 }
 
 /// Safely scans `models_dir` (skipping symlinks and hidden files) and returns discovered
@@ -431,5 +440,37 @@ mod tests {
         assert_eq!(found[3].runtime, "llama-cpp");
         assert_eq!(found[3].role, "llm");
         assert_eq!(found[0].blake3_prefix.len(), 16);
+    }
+
+    #[test]
+    fn given_gguf_embedding_and_whisper_names_when_classified_then_maps_runtime_and_role() {
+        assert_eq!(
+            classify_model("embeddinggemma-300M-Q8_0.gguf", "gguf"),
+            Some(("llama-cpp", "embedding"))
+        );
+        assert_eq!(
+            classify_model("embeddinggemma-2-Q8_0.gguf", "gguf"),
+            Some(("llama-cpp", "embedding"))
+        );
+        assert_eq!(
+            classify_model("bge-small-en-v1.5-q8_0.gguf", "gguf"),
+            Some(("llama-cpp", "embedding"))
+        );
+        assert_eq!(
+            classify_model("nomic-embed-text-v1.5.Q8_0.gguf", "gguf"),
+            Some(("llama-cpp", "embedding"))
+        );
+        assert_eq!(
+            classify_model("mxbai-embed-large-v1.Q8_0.gguf", "gguf"),
+            Some(("llama-cpp", "embedding"))
+        );
+        assert_eq!(
+            classify_model("ggml-whisper-tiny.gguf", "gguf"),
+            Some(("whisper-cpp", "stt"))
+        );
+        assert_eq!(
+            classify_model("Qwen3-1.7B-Q4_K_M.gguf", "gguf"),
+            Some(("llama-cpp", "llm"))
+        );
     }
 }

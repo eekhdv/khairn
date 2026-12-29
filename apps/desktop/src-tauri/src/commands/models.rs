@@ -10,10 +10,10 @@ use khairn_domain::{
     HardwareProfile, HardwareProfileProbe, InstalledModel, SettingsRepository, UserSettings,
 };
 use khairn_inference::{
-    default_gguf_filename, default_litert_embedding_filename, default_litert_model_filename,
-    default_ollama_model, discover_installed_models, find_embedding_gguf_model,
-    find_gguf_model_for_profile, find_llama_binary, find_llama_embedding_binary, probe_hardware,
-    validate_loopback_endpoint, RuntimeStatus,
+    default_embedding_gguf_filename, default_gguf_filename, default_litert_embedding_filename,
+    default_litert_model_filename, default_ollama_model, discover_installed_models,
+    find_embedding_gguf_model, find_gguf_model_for_profile, find_llama_binary,
+    find_llama_embedding_binary, probe_hardware, validate_loopback_endpoint, RuntimeStatus,
 };
 use khairn_stt::{default_whisper_filename, discover_whisper_runtime_for_profile};
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,11 @@ const GGUF_PRO_URL: &str =
     "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf";
 const GGUF_PRO_BYTES: u64 = 5_027_783_488;
 
+const EMBEDDING_GGUF_URL: &str =
+    "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf";
+const EMBEDDING_GGUF_BYTES: u64 = 333_590_944;
+const EMBEDDING_GGUF_SIZE_MB: u64 = 318;
+
 const MIN_VALID_WHISPER_BYTES: u64 = 10_000_000;
 const MIN_VALID_GGUF_BYTES: u64 = 50_000_000;
 const CURL_POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -68,6 +73,10 @@ struct ProfilePackSpec {
     llm_url: &'static str,
     llm_bytes: u64,
     llm_size_mb: u64,
+    embedding_filename: &'static str,
+    embedding_url: &'static str,
+    embedding_bytes: u64,
+    embedding_size_mb: u64,
 }
 
 fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
@@ -82,6 +91,10 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
             llm_url: GGUF_LITE_URL,
             llm_bytes: GGUF_LITE_BYTES,
             llm_size_mb: 1223,
+            embedding_filename: default_embedding_gguf_filename(),
+            embedding_url: EMBEDDING_GGUF_URL,
+            embedding_bytes: EMBEDDING_GGUF_BYTES,
+            embedding_size_mb: EMBEDDING_GGUF_SIZE_MB,
         },
         HardwareProfile::Balanced => ProfilePackSpec {
             profile,
@@ -93,6 +106,10 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
             llm_url: GGUF_BALANCED_URL,
             llm_bytes: GGUF_BALANCED_BYTES,
             llm_size_mb: 2614,
+            embedding_filename: default_embedding_gguf_filename(),
+            embedding_url: EMBEDDING_GGUF_URL,
+            embedding_bytes: EMBEDDING_GGUF_BYTES,
+            embedding_size_mb: EMBEDDING_GGUF_SIZE_MB,
         },
         HardwareProfile::Pro => ProfilePackSpec {
             profile,
@@ -104,6 +121,10 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
             llm_url: GGUF_PRO_URL,
             llm_bytes: GGUF_PRO_BYTES,
             llm_size_mb: 4795,
+            embedding_filename: default_embedding_gguf_filename(),
+            embedding_url: EMBEDDING_GGUF_URL,
+            embedding_bytes: EMBEDDING_GGUF_BYTES,
+            embedding_size_mb: EMBEDDING_GGUF_SIZE_MB,
         },
     }
 }
@@ -202,6 +223,7 @@ pub struct ProfilePackStatus {
     pub profile: HardwareProfile,
     pub stt_installed: bool,
     pub llm_installed: bool,
+    pub embedding_installed: bool,
     pub fully_installed: bool,
     pub total_size_mb: u64,
     pub missing_size_mb: u64,
@@ -390,6 +412,24 @@ fn ensure_llama_binary(app: &AppHandle, target_key: &str) -> Result<(), IpcError
             "/usr/bin/llama-cli",
         ],
         &["llama-completion", "llama-cli"],
+    )
+}
+
+fn ensure_llama_embedding_binary(app: &AppHandle, target_key: &str) -> Result<(), IpcError> {
+    if find_llama_embedding_binary().is_some() {
+        return Ok(());
+    }
+    ensure_brew_formula(
+        app,
+        target_key,
+        "llama.cpp",
+        "llama-embedding",
+        &[
+            "/opt/homebrew/bin/llama-embedding",
+            "/usr/local/bin/llama-embedding",
+            "/usr/bin/llama-embedding",
+        ],
+        &["llama-embedding"],
     )
 }
 
@@ -839,22 +879,12 @@ pub fn models_list(state: State<'_, AppState>) -> Vec<InstalledModel> {
     discover_installed_models(&state.paths.models_dir)
 }
 
-#[tauri::command]
-pub fn models_get_packs(state: State<'_, AppState>) -> Vec<ProfilePackStatus> {
-    let models_dir = &state.paths.models_dir;
-    let has_whisper_bin = find_binary(
-        &[
-            "/opt/homebrew/bin/whisper-cli",
-            "/usr/local/bin/whisper-cli",
-            "/usr/bin/whisper-cli",
-            "/opt/homebrew/bin/whisper-cpp",
-            "/usr/local/bin/whisper-cpp",
-        ],
-        &["whisper-cli", "whisper-cpp"],
-    )
-    .is_some();
-    let has_llama_bin = find_llama_binary().is_some();
-
+pub(crate) fn compute_profile_packs(
+    models_dir: &Path,
+    has_whisper_bin: bool,
+    has_llama_bin: bool,
+    has_llama_embedding_bin: bool,
+) -> Vec<ProfilePackStatus> {
     [
         HardwareProfile::Lite,
         HardwareProfile::Balanced,
@@ -867,7 +897,13 @@ pub fn models_get_packs(state: State<'_, AppState>) -> Vec<ProfilePackStatus> {
             && is_valid_local_file(&models_dir.join(spec.stt_filename), MIN_VALID_WHISPER_BYTES);
         let llm_installed = has_llama_bin
             && is_valid_local_file(&models_dir.join(spec.llm_filename), MIN_VALID_GGUF_BYTES);
-        let total_size_mb = spec.stt_size_mb + spec.llm_size_mb;
+        let embedding_installed = has_llama_embedding_bin
+            && (is_valid_local_file(
+                &models_dir.join(spec.embedding_filename),
+                MIN_VALID_GGUF_BYTES,
+            ) || find_embedding_gguf_model(models_dir)
+                .is_some_and(|p| is_valid_local_file(&p, MIN_VALID_GGUF_BYTES)));
+        let total_size_mb = spec.stt_size_mb + spec.llm_size_mb + spec.embedding_size_mb;
         let stt_missing_mb = if stt_installed {
             0
         } else {
@@ -880,16 +916,49 @@ pub fn models_get_packs(state: State<'_, AppState>) -> Vec<ProfilePackStatus> {
             let partial = part_file_bytes(models_dir, spec.llm_filename, spec.llm_bytes);
             spec.llm_size_mb.saturating_sub(partial / (1024 * 1024))
         };
+        let embedding_missing_mb = if embedding_installed {
+            0
+        } else {
+            let partial =
+                part_file_bytes(models_dir, spec.embedding_filename, spec.embedding_bytes);
+            spec.embedding_size_mb
+                .saturating_sub(partial / (1024 * 1024))
+        };
         ProfilePackStatus {
             profile: spec.profile,
             stt_installed,
             llm_installed,
-            fully_installed: stt_installed && llm_installed,
+            embedding_installed,
+            fully_installed: stt_installed && llm_installed && embedding_installed,
             total_size_mb,
-            missing_size_mb: stt_missing_mb + llm_missing_mb,
+            missing_size_mb: stt_missing_mb + llm_missing_mb + embedding_missing_mb,
         }
     })
     .collect()
+}
+
+#[tauri::command]
+pub fn models_get_packs(state: State<'_, AppState>) -> Vec<ProfilePackStatus> {
+    let has_whisper_bin = find_binary(
+        &[
+            "/opt/homebrew/bin/whisper-cli",
+            "/usr/local/bin/whisper-cli",
+            "/usr/bin/whisper-cli",
+            "/opt/homebrew/bin/whisper-cpp",
+            "/usr/local/bin/whisper-cpp",
+        ],
+        &["whisper-cli", "whisper-cpp"],
+    )
+    .is_some();
+    let has_llama_bin = find_llama_binary().is_some();
+    let has_llama_embedding_bin = find_llama_embedding_binary().is_some();
+
+    compute_profile_packs(
+        &state.paths.models_dir,
+        has_whisper_bin,
+        has_llama_bin,
+        has_llama_embedding_bin,
+    )
 }
 
 #[tauri::command]
@@ -1090,6 +1159,23 @@ pub async fn models_install_profile(
                 &worker_cancel,
             )?;
 
+            if worker_cancel.load(Ordering::Acquire) {
+                return Err(cancelled_error());
+            }
+
+            ensure_llama_embedding_binary(&worker_app, &worker_target)?;
+            download_model_file(
+                &worker_app,
+                &worker_target,
+                &models_dir,
+                spec.embedding_filename,
+                "knowledge embedding model",
+                spec.embedding_url,
+                spec.embedding_bytes,
+                MIN_VALID_GGUF_BYTES,
+                &worker_cancel,
+            )?;
+
             let latest_settings = db.get_settings()?;
             emit_models_status(
                 &worker_app,
@@ -1098,7 +1184,7 @@ pub async fn models_install_profile(
             Ok(ModelInstallResponse {
                 installed: true,
                 target: worker_target,
-                message: "Local speech and notes models are ready.".to_owned(),
+                message: "Local speech, notes, and embedding models are ready.".to_owned(),
                 installed_path: Some(models_dir.to_string_lossy().into_owned()),
             })
         })
@@ -1220,4 +1306,94 @@ pub async fn models_install_local(
     clear_install_cancel_flag(&state, &cancel_flag);
     emit_install_outcome(&app, target_key, &join_res);
     join_res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!(
+                "khairn-models-test-{tag}-{}-{unique}",
+                std::process::id()
+            ));
+            assert!(std::fs::create_dir_all(&dir).is_ok());
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_sized_file(path: &Path, size: usize) {
+        let content = vec![0u8; size];
+        assert!(std::fs::write(path, content).is_ok());
+    }
+
+    #[test]
+    fn given_partial_v030_install_when_packs_computed_then_marks_not_fully_installed_with_318mb_missing(
+    ) {
+        let dir = TestDir::new("packs");
+        let lite_spec = pack_spec(HardwareProfile::Lite);
+        for (name, len) in [
+            (lite_spec.stt_filename, MIN_VALID_WHISPER_BYTES),
+            (lite_spec.llm_filename, MIN_VALID_GGUF_BYTES),
+        ] {
+            let Ok(file) = std::fs::File::create(dir.path().join(name)) else {
+                panic!("create failed");
+            };
+            assert!(file.set_len(len).is_ok());
+        }
+
+        let packs = compute_profile_packs(dir.path(), true, true, true);
+        let lite = &packs[0];
+        assert!(lite.stt_installed);
+        assert!(lite.llm_installed);
+        assert!(!lite.embedding_installed);
+        assert!(!lite.fully_installed);
+        assert_eq!(lite.total_size_mb, 1682);
+        assert_eq!(lite.missing_size_mb, EMBEDDING_GGUF_SIZE_MB);
+
+        // Partial .part file reduces missing_size_mb.
+        let part_path = dir
+            .path()
+            .join(format!(".{}.part", lite_spec.embedding_filename));
+        write_sized_file(&part_path, 10 * 1024 * 1024);
+        let packs_with_part = compute_profile_packs(dir.path(), true, true, true);
+        assert_eq!(
+            packs_with_part[0].missing_size_mb,
+            EMBEDDING_GGUF_SIZE_MB - 10
+        );
+
+        // Once embedding file exists, requires llama-embedding binary too.
+        let Ok(emb_file) = std::fs::File::create(dir.path().join(lite_spec.embedding_filename))
+        else {
+            panic!("create emb failed");
+        };
+        assert!(emb_file.set_len(MIN_VALID_GGUF_BYTES).is_ok());
+        let without_bin = compute_profile_packs(dir.path(), true, true, false);
+        assert!(!without_bin[0].embedding_installed);
+        assert!(!without_bin[0].fully_installed);
+
+        let complete = compute_profile_packs(dir.path(), true, true, true);
+        assert!(complete[0].embedding_installed);
+        assert!(complete[0].fully_installed);
+        assert_eq!(complete[0].missing_size_mb, 0);
+        assert_eq!(complete[1].total_size_mb, 3479);
+        assert_eq!(complete[2].total_size_mb, 5947);
+    }
 }
