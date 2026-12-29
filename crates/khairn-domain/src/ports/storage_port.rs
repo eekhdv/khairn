@@ -23,6 +23,15 @@ pub trait MeetingRepository: Send + Sync {
         ended_at_ms: i64,
     ) -> Result<Meeting, StorageError>;
 
+    fn promote_draft_meeting_to_recording(
+        &self,
+        meeting_id: &MeetingId,
+        title: &str,
+        capture_mode: CaptureMode,
+        started_at_ms: i64,
+        profile_used: &str,
+    ) -> Result<Meeting, StorageError>;
+
     fn rename_meeting(&self, meeting_id: &MeetingId, title: &str) -> Result<Meeting, StorageError>;
 
     fn set_meeting_summary(

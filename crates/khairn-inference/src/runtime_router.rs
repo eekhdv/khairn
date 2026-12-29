@@ -137,6 +137,7 @@ mod tests {
             active_profile: HardwareProfile::Pro,
             loopback_endpoint: Some("http://127.0.0.1:11434".to_owned()),
             stt_language: "auto".to_owned(),
+            open_quick_notes_on_record: true,
         };
         let engine = resolve_llm_engine(&settings);
         assert!(engine.is_ok());

@@ -115,6 +115,70 @@ impl MeetingRepository for StorageDb {
         self.get_meeting(meeting_id)
     }
 
+    fn promote_draft_meeting_to_recording(
+        &self,
+        meeting_id: &MeetingId,
+        title: &str,
+        capture_mode: CaptureMode,
+        started_at_ms: i64,
+        profile_used: &str,
+    ) -> Result<Meeting, StorageError> {
+        let existing = self.get_meeting(meeting_id)?;
+        if existing.state != MeetingState::Stopped {
+            return Err(StorageError::Database(
+                "Only a stopped draft meeting can be promoted to recording.".to_owned(),
+            ));
+        }
+        if existing.audio_path.is_some() {
+            return Err(StorageError::Database(
+                "Cannot promote a meeting that already has a saved audio recording.".to_owned(),
+            ));
+        }
+        let segments = self.list_segments(meeting_id)?;
+        if !segments.is_empty() {
+            return Err(StorageError::Database(
+                "Cannot promote a meeting that already has transcript segments.".to_owned(),
+            ));
+        }
+        let clean_title = if title.trim().is_empty() {
+            existing.title
+        } else {
+            title.trim().to_owned()
+        };
+        self.with_conn(|conn| {
+            let retain: i64 = conn
+                .query_row(
+                    "SELECT retain_audio_by_default FROM app_settings WHERE id = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            conn.execute(
+                "UPDATE meetings
+                 SET title = ?1,
+                     state = ?2,
+                     capture_mode = ?3,
+                     started_at_ms = ?4,
+                     ended_at_ms = NULL,
+                     audio_retained = ?5,
+                     profile_used = ?6
+                 WHERE id = ?7",
+                params![
+                    clean_title,
+                    MeetingState::Recording.as_str(),
+                    capture_mode.as_str(),
+                    started_at_ms,
+                    retain,
+                    profile_used,
+                    meeting_id.as_str(),
+                ],
+            )
+            .map_err(|err| StorageError::Database(format!("promote draft meeting: {err}")))?;
+            Ok(())
+        })?;
+        self.get_meeting(meeting_id)
+    }
+
     fn rename_meeting(&self, meeting_id: &MeetingId, title: &str) -> Result<Meeting, StorageError> {
         let trimmed = title.trim();
         if trimmed.is_empty() {

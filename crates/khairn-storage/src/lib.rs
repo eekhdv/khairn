@@ -515,4 +515,74 @@ mod tests {
             Err(khairn_domain::StorageError::NotFound(_))
         ));
     }
+
+    #[test]
+    fn given_fresh_db_when_quick_notes_setting_toggled_then_defaults_true_and_persists() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(mut settings) = db.get_settings() else {
+            panic!("read settings failed");
+        };
+        assert!(settings.open_quick_notes_on_record);
+
+        settings.open_quick_notes_on_record = false;
+        let updated_off = db.update_settings(&settings);
+        assert!(matches!(updated_off, Ok(ref s) if !s.open_quick_notes_on_record));
+        assert!(matches!(db.get_settings(), Ok(ref s) if !s.open_quick_notes_on_record));
+
+        settings.open_quick_notes_on_record = true;
+        let updated_on = db.update_settings(&settings);
+        assert!(matches!(updated_on, Ok(ref s) if s.open_quick_notes_on_record));
+        assert!(matches!(db.get_settings(), Ok(ref s) if s.open_quick_notes_on_record));
+    }
+
+    #[test]
+    fn given_stopped_draft_with_shorthand_when_promoted_then_preserves_notes_and_starts_recording()
+    {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(created) =
+            db.create_meeting("Agenda Draft", CaptureMode::MicOnly, 100, "balanced", None)
+        else {
+            panic!("create draft failed");
+        };
+        let Ok(stopped) = db.stop_meeting(&created.id, 100) else {
+            panic!("stop draft failed");
+        };
+        let sh = ShorthandBlock {
+            id: ShorthandBlockId::new(),
+            meeting_id: stopped.id.clone(),
+            order_index: 0,
+            text: "Confirm launch blockers".to_owned(),
+            created_at_ms: 110,
+            updated_at_ms: 110,
+        };
+        assert!(db.upsert_shorthand(&sh).is_ok());
+
+        let promoted = db.promote_draft_meeting_to_recording(
+            &stopped.id,
+            "Launch Readiness",
+            CaptureMode::Dual,
+            250,
+            "pro",
+        );
+        assert!(matches!(
+            promoted,
+            Ok(ref m)
+                if m.state == khairn_domain::MeetingState::Recording
+                    && m.title == "Launch Readiness"
+                    && m.capture_mode == CaptureMode::Dual
+                    && m.started_at_ms == 250
+                    && m.ended_at_ms.is_none()
+                    && m.profile_used == "pro"
+        ));
+
+        let notes = db.list_shorthand(&stopped.id);
+        assert!(matches!(
+            notes,
+            Ok(ref list) if list.len() == 1 && list[0].text == "Confirm launch blockers"
+        ));
+    }
 }

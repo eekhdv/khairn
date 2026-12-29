@@ -56,6 +56,10 @@ pub fn default_stt_language() -> String {
     "auto".to_owned()
 }
 
+pub fn default_open_quick_notes_on_record() -> bool {
+    true
+}
+
 /// Normalizes user-selected speech-to-text language codes to `"auto"`, `"en"`, or `"ru"`.
 pub fn normalize_stt_language(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -75,6 +79,8 @@ pub struct UserSettings {
     pub loopback_endpoint: Option<String>,
     #[serde(default = "default_stt_language")]
     pub stt_language: String,
+    #[serde(default = "default_open_quick_notes_on_record")]
+    pub open_quick_notes_on_record: bool,
 }
 
 impl Default for UserSettings {
@@ -85,6 +91,7 @@ impl Default for UserSettings {
             active_profile: HardwareProfile::Balanced,
             loopback_endpoint: None,
             stt_language: default_stt_language(),
+            open_quick_notes_on_record: default_open_quick_notes_on_record(),
         }
     }
 }
