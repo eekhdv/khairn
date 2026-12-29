@@ -9,6 +9,12 @@ use khairn_inference::{InferenceScheduler, MockLlmEngine};
 use khairn_storage::{KhairnPaths, StorageDb};
 use khairn_stt::MockSttEngine;
 
+pub struct ActiveEmbeddingReindex {
+    pub model_id: String,
+    pub dimension: usize,
+    pub cancel: Arc<AtomicBool>,
+}
+
 pub struct ActiveRecordingSession {
     pub meeting_id: MeetingId,
     pub stop_flag: Arc<AtomicBool>,
@@ -28,6 +34,8 @@ pub struct AppState {
     pub queued_markdown_exports: Arc<Mutex<HashSet<MeetingId>>>,
     pub model_install_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub model_install_lock: Arc<Mutex<()>>,
+    pub embedding_reindex_active: Mutex<Option<ActiveEmbeddingReindex>>,
+    pub embedding_reindex_lock: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -48,6 +56,8 @@ impl AppState {
             queued_markdown_exports: Arc::new(Mutex::new(HashSet::new())),
             model_install_cancel: Mutex::new(None),
             model_install_lock: Arc::new(Mutex::new(())),
+            embedding_reindex_active: Mutex::new(None),
+            embedding_reindex_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -55,6 +65,16 @@ impl AppState {
         if let Ok(guard) = self.model_install_cancel.lock() {
             if let Some(ref flag) = *guard {
                 flag.store(true, Ordering::Release);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn cancel_active_embedding_reindex(&self) -> bool {
+        if let Ok(guard) = self.embedding_reindex_active.lock() {
+            if let Some(ref active) = *guard {
+                active.cancel.store(true, Ordering::Release);
                 return true;
             }
         }

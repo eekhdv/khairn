@@ -994,6 +994,7 @@ pub fn models_set_loopback_endpoint(
     current.loopback_endpoint = validated;
     let updated = state.db.update_settings(&current)?;
     emit_models_status(&app, build_runtime_status(&state, &updated));
+    crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
     Ok(updated)
 }
 
@@ -1086,6 +1087,7 @@ pub fn models_import_local_file(
     })?;
     let settings = state.db.get_settings()?;
     emit_models_status(&app, build_runtime_status(&state, &settings));
+    crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
     Ok(ImportedModelResponse {
         imported: true,
         filename: Some(filename),
@@ -1197,6 +1199,9 @@ pub async fn models_install_profile(
 
     clear_install_cancel_flag(&state, &cancel_flag);
     emit_install_outcome(&app, &target_key, &join_res);
+    if join_res.is_ok() {
+        crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
+    }
     join_res
 }
 
@@ -1305,6 +1310,9 @@ pub async fn models_install_local(
 
     clear_install_cancel_flag(&state, &cancel_flag);
     emit_install_outcome(&app, target_key, &join_res);
+    if join_res.is_ok() && target == ModelInstallTarget::OllamaRecommended {
+        crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
+    }
     join_res
 }
 

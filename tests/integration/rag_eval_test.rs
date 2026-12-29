@@ -3,12 +3,15 @@ use std::path::PathBuf;
 
 use khairn_domain::{
     verify_grounded_citations, CaptureMode, CitationSourceKind, ContextCardRepository,
-    EmbeddingIndexMeta, IndexingStatus, KnowledgeStore, MeetingRepository, QaScope, RagError,
-    SegmentId, Speaker, TranscriptSegment,
+    EmbeddingEngine, EmbeddingIndexMeta, HardwareProfile, IndexingStatus, KnowledgeStore,
+    MeetingRepository, QaScope, RagError, SegmentId, Speaker, TranscriptSegment,
 };
-use khairn_inference::{MockEmbeddingEngine, MockLlmEngine};
+use khairn_inference::{
+    LlamaCppEmbeddingEngine, MockEmbeddingEngine, MockLlmEngine, DEFAULT_EMBEDDING_GGUF_FILENAME,
+};
 use khairn_rag::{
-    answer_question_grounded, index_local_source, retrieve_hybrid, ContextCardGate,
+    answer_question_grounded, check_embedding_index_meta, index_local_source,
+    needs_embedding_reindex, rebuild_embeddings_for_active_model, retrieve_hybrid, ContextCardGate,
     HybridSearchConfig, QaRequest, NOT_FOUND_ANSWER,
 };
 use khairn_storage::StorageDb;
@@ -228,11 +231,15 @@ fn given_modified_file_in_temp_corpus_when_reindexed_then_prunes_removed_paragra
 }
 
 #[test]
-fn given_mismatched_embedding_meta_when_retrieving_then_returns_dimension_mismatch() {
+fn given_mismatched_embedding_meta_when_retrieving_then_errors_in_strict_and_falls_back_to_fts5() {
     let Ok(db) = StorageDb::open_in_memory() else {
         panic!("open db failed");
     };
     let embedder = MockEmbeddingEngine::new();
+    let fixture_dir = golden_fixture_dir();
+    assert!(
+        index_local_source(&db, &embedder, &fixture_dir, Some("Golden Docs"), 1, |_| {}).is_ok()
+    );
     let other_meta = EmbeddingIndexMeta {
         embedding_model_id: "legacy-embedder".to_owned(),
         embedding_dim: 768,
@@ -240,16 +247,171 @@ fn given_mismatched_embedding_meta_when_retrieving_then_returns_dimension_mismat
     };
     assert!(db.set_embedding_index_meta(&other_meta).is_ok());
 
-    let err = retrieve_hybrid(
+    assert!(matches!(
+        check_embedding_index_meta(&db, &embedder),
+        Err(RagError::EmbeddingDimensionMismatch { found_dim: 768, .. })
+    ));
+
+    let strict_err = retrieve_hybrid(
         &db,
         &embedder,
         "enterprise SLA",
+        &HybridSearchConfig {
+            strict_embedding_match: true,
+            ..HybridSearchConfig::default()
+        },
+    );
+    assert!(matches!(
+        strict_err,
+        Err(RagError::EmbeddingDimensionMismatch { found_dim: 768, .. })
+    ));
+
+    let fallback_hits = retrieve_hybrid(
+        &db,
+        &embedder,
+        "enterprise SLA uptime",
         &HybridSearchConfig::default(),
     );
     assert!(matches!(
-        err,
-        Err(RagError::EmbeddingDimensionMismatch { found_dim: 768, .. })
+        fallback_hits,
+        Ok(ref hits) if !hits.is_empty() && hits[0].snippet.contains("enterprise_sla.html")
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn given_mock_to_llama_embedding_switch_when_rebuilt_then_preserves_fts5_and_grounds_citations() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let Ok(dir) = tempfile::tempdir() else {
+        panic!("tempdir failed");
+    };
+    let model = dir.path().join(DEFAULT_EMBEDDING_GGUF_FILENAME);
+    assert!(std::fs::write(&model, b"GGUFstub").is_ok());
+
+    let stub_bin = dir.path().join("llama-embedding");
+    let vec_768 = (0..768)
+        .map(|i| if i == 0 { "1.0" } else { "0.01" })
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = format!(
+        "#!/bin/sh\nprintf '{{\"object\":\"list\",\"data\":[{{\"embedding\":[{vec_768}]}}]}}\\n'\n"
+    );
+    assert!(std::fs::write(&stub_bin, script).is_ok());
+    let mut perms = match std::fs::metadata(&stub_bin) {
+        Ok(m) => m.permissions(),
+        Err(err) => panic!("metadata failed: {err}"),
+    };
+    perms.set_mode(0o755);
+    assert!(std::fs::set_permissions(&stub_bin, perms).is_ok());
+
+    let Ok(db) = StorageDb::open_in_memory() else {
+        panic!("open db failed");
+    };
+    let mock_embedder = MockEmbeddingEngine::new();
+    let llm = MockLlmEngine::new();
+    let fixture_dir = golden_fixture_dir();
+    let Ok((source, _)) = index_local_source(
+        &db,
+        &mock_embedder,
+        &fixture_dir,
+        Some("Golden"),
+        10,
+        |_| {},
+    ) else {
+        panic!("initial mock index failed");
+    };
+    let initial_chunks = db.list_chunks_by_source(&source.id).unwrap_or_default();
+    assert!(!initial_chunks.is_empty());
+
+    let Ok(llama_embedder) =
+        LlamaCppEmbeddingEngine::new(stub_bin, model, HardwareProfile::Lite, 768)
+    else {
+        panic!("llama embedder init failed");
+    };
+
+    assert_eq!(needs_embedding_reindex(&db, &llama_embedder), Ok(true));
+
+    // Before rebuild completes, lexical FTS5 Q&A remains responsive and grounded.
+    let pre_qa = answer_question_grounded(
+        &QaRequest {
+            request_id: "pre-rebuild".to_owned(),
+            meeting_id: None,
+            question: "What is the enterprise SLA uptime target?".to_owned(),
+            scope: QaScope::KnowledgeBase,
+        },
+        &[],
+        &db,
+        &llama_embedder,
+        &llm,
+        || false,
+    );
+    assert!(matches!(pre_qa, Ok(ref ans) if ans.grounded && !ans.citations.is_empty()));
+
+    // Abort mid-rebuild after 1 chunk; metadata stays old and remaining chunks resume cleanly.
+    let checks = AtomicUsize::new(0);
+    let partial = rebuild_embeddings_for_active_model(
+        &db,
+        &llama_embedder,
+        20,
+        || checks.fetch_add(1, Ordering::Relaxed) >= 1,
+        |_| {},
+    );
+    assert!(matches!(
+        partial,
+        Ok(ref report) if !report.completed && report.rebuilt_chunks == 1
+    ));
+    assert_eq!(needs_embedding_reindex(&db, &llama_embedder), Ok(true));
+
+    let full = rebuild_embeddings_for_active_model(&db, &llama_embedder, 30, || false, |_| {});
+    let Ok(report) = full else {
+        panic!("full rebuild failed: {full:?}");
+    };
+    assert!(report.completed);
+    assert_eq!(report.dimension, 768);
+    assert_eq!(report.rebuilt_chunks, initial_chunks.len() - 1);
+    assert_eq!(needs_embedding_reindex(&db, &llama_embedder), Ok(false));
+
+    let after_chunks = db.list_chunks_by_source(&source.id).unwrap_or_default();
+    assert_eq!(after_chunks.len(), initial_chunks.len());
+    assert!(matches!(
+        db.get_embedding_index_meta(),
+        Ok(Some(ref meta)) if meta.embedding_model_id == llama_embedder.model_id() && meta.embedding_dim == 768
+    ));
+
+    // Context Cards and Live Q&A both return grounded citations with zero Ollama process.
+    let Ok(meeting) = db.create_meeting("SLA Sync", CaptureMode::Replay, 100, "lite", None) else {
+        panic!("create meeting failed");
+    };
+    let segs = vec![TranscriptSegment {
+        id: SegmentId::new(),
+        meeting_id: meeting.id.clone(),
+        speaker: Speaker::RemoteParticipants,
+        text: "Let us verify the enterprise SLA uptime target and acknowledgement window"
+            .to_owned(),
+        start_ms: 0,
+        end_ms: 4_000,
+        is_final: true,
+    }];
+    let mut gate = ContextCardGate::new(60_000, 30_000, 0.45);
+    let card = gate.evaluate_window(&meeting.id, &segs, 4_000, &db, &llama_embedder);
+    assert!(matches!(card, Ok(Some(ref c)) if !c.citations.is_empty()));
+
+    let post_qa = answer_question_grounded(
+        &QaRequest {
+            request_id: "post-rebuild".to_owned(),
+            meeting_id: None,
+            question: "What is the enterprise SLA uptime target?".to_owned(),
+            scope: QaScope::KnowledgeBase,
+        },
+        &[],
+        &db,
+        &llama_embedder,
+        &llm,
+        || false,
+    );
+    assert!(matches!(post_qa, Ok(ref ans) if ans.grounded && !ans.citations.is_empty()));
 }
 
 #[test]

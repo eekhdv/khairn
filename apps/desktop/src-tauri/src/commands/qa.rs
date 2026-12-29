@@ -5,7 +5,7 @@ use khairn_domain::{InferencePriority, MeetingId, MeetingRepository, QaScope, Se
 use khairn_inference::{
     resolve_embedding_engine_with_models_dir, resolve_llm_engine_with_models_dir,
 };
-use khairn_rag::{answer_question_grounded, QaRequest};
+use khairn_rag::{answer_question_grounded, needs_embedding_reindex, QaRequest};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
@@ -90,6 +90,9 @@ pub fn qa_ask(
     let outcome = (|| -> Result<_, IpcError> {
         let embedder =
             resolve_embedding_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
+        if needs_embedding_reindex(&state.db, embedder.as_ref()).unwrap_or(false) {
+            crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
+        }
         let llm = resolve_llm_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
         let answer = answer_question_grounded(
             &request,

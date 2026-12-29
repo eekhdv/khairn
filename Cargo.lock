@@ -1812,6 +1812,7 @@ dependencies = [
  "khairn-domain",
  "serde",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]

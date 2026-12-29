@@ -225,3 +225,187 @@ where
 
     Ok((indexed_source, final_progress))
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingRebuildReport {
+    pub rebuilt_chunks: usize,
+    pub pruned_stale_embeddings: usize,
+    pub affected_sources: usize,
+    pub model_id: String,
+    pub dimension: usize,
+    pub completed: bool,
+}
+
+/// Returns `true` when `embedding_index_meta` mismatches `embedder` or stored chunks
+/// lack embeddings for `embedder.model_id()` / `embedder.dimension()`.
+pub fn needs_embedding_reindex<S, E>(store: &S, embedder: &E) -> Result<bool, RagError>
+where
+    S: KnowledgeStore + ?Sized,
+    E: EmbeddingEngine + ?Sized,
+{
+    if let Some(meta) = store
+        .get_embedding_index_meta()
+        .map_err(|err| RagError::IndexFailed(err.to_string()))?
+    {
+        if meta.embedding_model_id != embedder.model_id()
+            || meta.embedding_dim != embedder.dimension()
+        {
+            return Ok(true);
+        }
+    }
+    let missing = store
+        .list_chunks_missing_embedding(embedder.model_id(), embedder.dimension())
+        .map_err(|err| RagError::IndexFailed(err.to_string()))?;
+    Ok(!missing.is_empty())
+}
+
+/// Rebuilds `chunk_embeddings` from existing `document_chunks` rows without mutating or
+/// deleting `document_chunks` or `document_chunks_fts`.
+pub fn rebuild_embeddings_for_active_model<S, E, C, F>(
+    store: &S,
+    embedder: &E,
+    now_ms: i64,
+    should_abort: C,
+    mut on_progress: F,
+) -> Result<EmbeddingRebuildReport, RagError>
+where
+    S: KnowledgeStore + ?Sized,
+    E: EmbeddingEngine + ?Sized,
+    C: Fn() -> bool,
+    F: FnMut(&IndexProgress),
+{
+    let model_id = embedder.model_id().to_owned();
+    let dimension = embedder.dimension();
+    let missing = store
+        .list_chunks_missing_embedding(&model_id, dimension)
+        .map_err(|err| RagError::IndexFailed(err.to_string()))?;
+
+    let mut by_source: std::collections::BTreeMap<String, Vec<khairn_domain::DocumentChunk>> =
+        std::collections::BTreeMap::new();
+    for chunk in missing {
+        by_source
+            .entry(chunk.source_id.as_str().to_owned())
+            .or_default()
+            .push(chunk);
+    }
+
+    let affected_sources = by_source.len();
+    let mut rebuilt_chunks = 0usize;
+
+    for (_sid_str, chunks) in by_source {
+        let Some(first) = chunks.first() else {
+            continue;
+        };
+        let source_id = first.source_id.clone();
+        let total = chunks.len();
+        let mut updated_for_source = 0usize;
+
+        on_progress(&IndexProgress {
+            source_id: source_id.clone(),
+            status: IndexingStatus::Pending,
+            processed_files: 0,
+            total_files: total,
+            updated_chunks: 0,
+            pruned_chunks: 0,
+            error_message: None,
+        });
+
+        for (idx, chunk) in chunks.iter().enumerate() {
+            if should_abort() {
+                on_progress(&IndexProgress {
+                    source_id: source_id.clone(),
+                    status: IndexingStatus::Indexed,
+                    processed_files: idx,
+                    total_files: total,
+                    updated_chunks: updated_for_source,
+                    pruned_chunks: 0,
+                    error_message: None,
+                });
+                return Ok(EmbeddingRebuildReport {
+                    rebuilt_chunks,
+                    pruned_stale_embeddings: 0,
+                    affected_sources,
+                    model_id,
+                    dimension,
+                    completed: false,
+                });
+            }
+
+            let vector = match embedder.embed(&chunk.content) {
+                Ok(v) => v,
+                Err(khairn_domain::InferenceError::Cancelled) => {
+                    on_progress(&IndexProgress {
+                        source_id: source_id.clone(),
+                        status: IndexingStatus::Indexed,
+                        processed_files: idx,
+                        total_files: total,
+                        updated_chunks: updated_for_source,
+                        pruned_chunks: 0,
+                        error_message: None,
+                    });
+                    return Ok(EmbeddingRebuildReport {
+                        rebuilt_chunks,
+                        pruned_stale_embeddings: 0,
+                        affected_sources,
+                        model_id,
+                        dimension,
+                        completed: false,
+                    });
+                }
+                Err(err) => {
+                    return Err(RagError::IndexFailed(format!(
+                        "embed chunk {}: {err}",
+                        chunk.id
+                    )));
+                }
+            };
+            store
+                .upsert_chunk_embedding(&chunk.id, &chunk.source_id, &model_id, &vector)
+                .map_err(|err| RagError::IndexFailed(err.to_string()))?;
+            rebuilt_chunks += 1;
+            updated_for_source += 1;
+
+            on_progress(&IndexProgress {
+                source_id: source_id.clone(),
+                status: IndexingStatus::Pending,
+                processed_files: idx + 1,
+                total_files: total,
+                updated_chunks: updated_for_source,
+                pruned_chunks: 0,
+                error_message: None,
+            });
+        }
+
+        on_progress(&IndexProgress {
+            source_id,
+            status: IndexingStatus::Indexed,
+            processed_files: total,
+            total_files: total,
+            updated_chunks: updated_for_source,
+            pruned_chunks: 0,
+            error_message: None,
+        });
+    }
+
+    let pruned_stale_embeddings = store
+        .delete_stale_chunk_embeddings(&model_id, dimension)
+        .map_err(|err| RagError::IndexFailed(err.to_string()))?;
+
+    store
+        .set_embedding_index_meta(&EmbeddingIndexMeta {
+            embedding_model_id: model_id.clone(),
+            embedding_dim: dimension,
+            updated_at_ms: now_ms,
+        })
+        .map_err(|err| RagError::IndexFailed(err.to_string()))?;
+
+    Ok(EmbeddingRebuildReport {
+        rebuilt_chunks,
+        pruned_stale_embeddings,
+        affected_sources,
+        model_id,
+        dimension,
+        completed: true,
+    })
+}

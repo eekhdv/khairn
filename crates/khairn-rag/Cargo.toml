@@ -11,6 +11,7 @@ workspace = true
 blake3.workspace = true
 khairn-domain.workspace = true
 serde.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -21,6 +21,7 @@ pub struct HybridSearchConfig {
     pub final_limit: usize,
     pub min_vector_score: f64,
     pub min_lexical_overlap: f64,
+    pub strict_embedding_match: bool,
 }
 
 impl Default for HybridSearchConfig {
@@ -32,8 +33,33 @@ impl Default for HybridSearchConfig {
             final_limit: 5,
             min_vector_score: 0.22,
             min_lexical_overlap: 0.25,
+            strict_embedding_match: false,
         }
     }
+}
+
+/// Verifies stored `embedding_index_meta` matches `embedder`.
+pub fn check_embedding_index_meta<S, E>(store: &S, embedder: &E) -> Result<(), RagError>
+where
+    S: KnowledgeStore + ?Sized,
+    E: EmbeddingEngine + ?Sized,
+{
+    if let Some(meta) = store
+        .get_embedding_index_meta()
+        .map_err(|err| RagError::IndexFailed(err.to_string()))?
+    {
+        if meta.embedding_model_id != embedder.model_id()
+            || meta.embedding_dim != embedder.dimension()
+        {
+            return Err(RagError::EmbeddingDimensionMismatch {
+                expected_model: embedder.model_id().to_owned(),
+                expected_dim: embedder.dimension(),
+                found_model: meta.embedding_model_id,
+                found_dim: meta.embedding_dim,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Tokenizes text into significant lowercase alphanumeric terms excluding common stopwords.
@@ -70,20 +96,27 @@ where
         return Ok(Vec::new());
     }
 
-    if let Some(meta) = store
-        .get_embedding_index_meta()
-        .map_err(|err| RagError::IndexFailed(err.to_string()))?
-    {
-        if meta.embedding_model_id != embedder.model_id()
-            || meta.embedding_dim != embedder.dimension()
-        {
-            return Err(RagError::EmbeddingDimensionMismatch {
-                expected_model: embedder.model_id().to_owned(),
-                expected_dim: embedder.dimension(),
-                found_model: meta.embedding_model_id,
-                found_dim: meta.embedding_dim,
-            });
+    let mut vector_mismatch = false;
+    if let Err(err) = check_embedding_index_meta(store, embedder) {
+        if config.strict_embedding_match {
+            return Err(err);
         }
+        if let RagError::EmbeddingDimensionMismatch {
+            ref expected_model,
+            expected_dim,
+            ref found_model,
+            found_dim,
+        } = err
+        {
+            tracing::info!(
+                expected_model = %expected_model,
+                expected_dim,
+                found_model = %found_model,
+                found_dim,
+                "embedding index rebuild pending; serving FTS5 lexical hits"
+            );
+        }
+        vector_mismatch = true;
     }
 
     let query_tokens = content_tokens(trimmed);
@@ -96,13 +129,16 @@ where
         .search_chunks_lexical(&lexical_query, config.lexical_limit)
         .map_err(|err| RagError::IndexFailed(err.to_string()))?;
 
-    let query_vec = embedder
-        .embed(trimmed)
-        .map_err(|err| RagError::IndexFailed(format!("embed query: {err}")))?;
-
-    let raw_vector_hits = store
-        .search_chunks_vector(&query_vec, embedder.model_id(), config.vector_limit)
-        .map_err(|err| RagError::IndexFailed(err.to_string()))?;
+    let raw_vector_hits = if vector_mismatch {
+        Vec::new()
+    } else {
+        let query_vec = embedder
+            .embed(trimmed)
+            .map_err(|err| RagError::IndexFailed(format!("embed query: {err}")))?;
+        store
+            .search_chunks_vector(&query_vec, embedder.model_id(), config.vector_limit)
+            .map_err(|err| RagError::IndexFailed(err.to_string()))?
+    };
 
     let vector_scores: HashMap<String, f64> = raw_vector_hits
         .iter()

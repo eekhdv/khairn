@@ -30,10 +30,15 @@ pub fn run() {
 
     let result = tauri::Builder::default()
         .manage(state)
+        .setup(|app| {
+            commands::kb::spawn_background_embedding_reindex_if_needed(app.handle());
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
                 let app_state = window.state::<AppState>();
                 app_state.cancel_active_model_install();
+                app_state.cancel_active_embedding_reindex();
                 app_state.stop_active_recording(None, false);
                 commands::notes::flush_queued_exports_sync(&app_state);
                 close_quick_notes_window(window.app_handle());

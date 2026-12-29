@@ -114,6 +114,16 @@ pub trait KnowledgeStore: Send + Sync {
         model_id: &str,
         vector: &[f32],
     ) -> Result<(), StorageError>;
+    fn list_chunks_missing_embedding(
+        &self,
+        model_id: &str,
+        expected_dim: usize,
+    ) -> Result<Vec<DocumentChunk>, StorageError>;
+    fn delete_stale_chunk_embeddings(
+        &self,
+        keep_model_id: &str,
+        keep_dim: usize,
+    ) -> Result<usize, StorageError>;
     fn get_embedding_index_meta(&self) -> Result<Option<EmbeddingIndexMeta>, StorageError>;
     fn set_embedding_index_meta(&self, meta: &EmbeddingIndexMeta) -> Result<(), StorageError>;
     fn search_chunks_lexical(

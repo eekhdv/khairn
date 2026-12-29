@@ -614,6 +614,7 @@ pub fn meeting_start(
     }
 
     emit_meeting_state(&app, meeting.id.clone(), MeetingState::Recording, 0);
+    crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
 
     if settings.open_quick_notes_on_record {
         open_or_focus_quick_notes_window(&app);

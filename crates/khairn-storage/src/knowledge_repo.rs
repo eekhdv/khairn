@@ -395,6 +395,55 @@ impl KnowledgeStore for StorageDb {
         })
     }
 
+    fn list_chunks_missing_embedding(
+        &self,
+        model_id: &str,
+        expected_dim: usize,
+    ) -> Result<Vec<DocumentChunk>, StorageError> {
+        let dim = i64::try_from(expected_dim).unwrap_or(0);
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT c.id, c.source_id, c.modality, c.content, c.page, c.line_start, c.line_end, c.blake3_hash
+                     FROM document_chunks c
+                     LEFT JOIN chunk_embeddings e
+                       ON e.chunk_id = c.id
+                      AND e.embedding_model_id = ?1
+                      AND e.embedding_dim = ?2
+                     WHERE e.chunk_id IS NULL
+                     ORDER BY c.source_id, COALESCE(c.page, 0), COALESCE(c.line_start, 0), c.id",
+                )
+                .map_err(|err| {
+                    StorageError::Database(format!("prepare list missing embeddings: {err}"))
+                })?;
+
+            let rows = stmt
+                .query_map(params![model_id, dim], map_chunk_row)
+                .map_err(|err| {
+                    StorageError::Database(format!("query list missing embeddings: {err}"))
+                })?;
+
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map missing embedding row: {err}")))
+        })
+    }
+
+    fn delete_stale_chunk_embeddings(
+        &self,
+        keep_model_id: &str,
+        keep_dim: usize,
+    ) -> Result<usize, StorageError> {
+        let dim = i64::try_from(keep_dim).unwrap_or(0);
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM chunk_embeddings
+                 WHERE embedding_model_id != ?1 OR embedding_dim != ?2",
+                params![keep_model_id, dim],
+            )
+            .map_err(|err| StorageError::Database(format!("delete stale chunk embeddings: {err}")))
+        })
+    }
+
     fn get_embedding_index_meta(&self) -> Result<Option<EmbeddingIndexMeta>, StorageError> {
         self.with_conn(|conn| {
             conn.query_row(
@@ -525,5 +574,106 @@ impl KnowledgeStore for StorageDb {
             hits.truncate(limit);
             Ok(hits)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_mixed_embeddings_when_rebuilding_then_lists_missing_and_prunes_stale_only() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let sid = SourceId::new();
+        let source = KnowledgeSource {
+            id: sid.clone(),
+            path: "/tmp/doc.md".to_owned(),
+            label: "Doc".to_owned(),
+            content_hash: "hash".to_owned(),
+            status: IndexingStatus::Indexed,
+            error_message: None,
+            updated_at_ms: 1,
+        };
+        assert!(db.upsert_source(&source).is_ok());
+
+        let c1 = DocumentChunk {
+            id: ChunkId::try_from_str("c1").unwrap_or_default(),
+            source_id: sid.clone(),
+            modality: Modality::Text,
+            content: "alpha enterprise SLA".to_owned(),
+            page: None,
+            line_start: Some(1),
+            line_end: Some(1),
+            blake3_hash: "h1".to_owned(),
+        };
+        let c2 = DocumentChunk {
+            id: ChunkId::try_from_str("c2").unwrap_or_default(),
+            source_id: sid.clone(),
+            modality: Modality::Text,
+            content: "beta offline audio".to_owned(),
+            page: None,
+            line_start: Some(2),
+            line_end: Some(2),
+            blake3_hash: "h2".to_owned(),
+        };
+        assert!(db.upsert_chunks(&sid, &[c1.clone(), c2.clone()]).is_ok());
+        assert!(db
+            .upsert_chunk_embedding(&c1.id, &sid, "old-model", &[1.0, 0.0])
+            .is_ok());
+        assert!(db
+            .upsert_chunk_embedding(&c2.id, &sid, "old-model", &[0.0, 1.0])
+            .is_ok());
+        // c1 already migrated to new-model (3d); c2 still missing.
+        assert!(db
+            .upsert_chunk_embedding(&c1.id, &sid, "new-model", &[1.0, 0.0, 0.0])
+            .is_ok());
+
+        let missing = db.list_chunks_missing_embedding("new-model", 3);
+        assert!(matches!(missing, Ok(ref list) if list.len() == 1 && list[0].id == c2.id));
+
+        assert!(db
+            .upsert_chunk_embedding(&c2.id, &sid, "new-model", &[0.0, 1.0, 0.0])
+            .is_ok());
+        assert!(matches!(
+            db.list_chunks_missing_embedding("new-model", 3),
+            Ok(ref list) if list.is_empty()
+        ));
+
+        // Insert a legacy row under old-model on a separate dimension and verify pruning preserves chunks & FTS5.
+        assert!(db
+            .upsert_chunk_embedding(
+                &ChunkId::try_from_str("c1").unwrap_or_default(),
+                &sid,
+                "new-model",
+                &[1.0, 0.0, 0.0],
+            )
+            .is_ok());
+        let c3 = DocumentChunk {
+            id: ChunkId::try_from_str("c3").unwrap_or_default(),
+            source_id: sid.clone(),
+            modality: Modality::Text,
+            content: "gamma stale vector".to_owned(),
+            page: None,
+            line_start: Some(3),
+            line_end: Some(3),
+            blake3_hash: "h3".to_owned(),
+        };
+        assert!(db.upsert_chunks(&sid, std::slice::from_ref(&c3)).is_ok());
+        assert!(db
+            .upsert_chunk_embedding(&c3.id, &sid, "old-model", &[1.0, 0.0])
+            .is_ok());
+
+        let pruned = db.delete_stale_chunk_embeddings("new-model", 3);
+        assert_eq!(pruned, Ok(1));
+        assert!(matches!(
+            db.list_chunks_by_source(&sid),
+            Ok(ref list) if list.len() == 3
+        ));
+        assert!(matches!(
+            db.search_chunks_lexical("gamma", 5),
+            Ok(ref hits) if hits.len() == 1
+        ));
     }
 }
