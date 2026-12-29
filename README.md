@@ -15,6 +15,7 @@
     <a href="#what-it-does">What it does</a> &middot;
     <a href="#local-models">Local models</a> &middot;
     <a href="#roadmap">Roadmap</a> &middot;
+    <a href="CHANGELOG.md">Changelog</a> &middot;
     <a href="#development">Development</a>
   </p>
 </div>
@@ -73,26 +74,28 @@ Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF mo
 
 <table>
   <tr>
-    <th align="left">Stage</th>
+    <th align="left">Release</th>
     <th align="left">Milestone</th>
     <th align="left">Goal</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/next.svg" alt="Next" /></td>
-    <td><strong>Native local embeddings</strong></td>
-    <td>Add <code>llama-embedding</code> with <code>EmbeddingGemma</code> (<code>Q8_0</code>) so RAG Context Cards and Q&amp;A work natively without Ollama.</td>
+    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.4.0</strong></td>
+    <td><strong>Native local embeddings</strong> (<a href="https://github.com/eekhdv/khairn/issues/1">#1</a>, <a href="https://github.com/eekhdv/khairn/issues/2">#2</a>, <a href="https://github.com/eekhdv/khairn/issues/3">#3</a>)</td>
+    <td>Add <code>llama-embedding</code> with <code>EmbeddingGemma</code> (<code>Q8_0</code>) and auto-reindex on model change so RAG Context Cards and Q&amp;A work natively without Ollama.</td>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/speed.svg" alt="Speed" /></td>
-    <td><strong>Parakeet TDT 0.6B v3 benchmark</strong></td>
-    <td>Benchmark <code>Parakeet TDT 0.6B v3</code> (via <code>sherpa-onnx</code> or Core ML on Mac) as a fast EN/RU speech backend alongside Whisper.</td>
+    <td><img src="docs/assets/badges/speed.svg" alt="Speed" /> <strong>v0.5.0</strong></td>
+    <td><strong>Fast EN/RU speech backend</strong> (<a href="https://github.com/eekhdv/khairn/issues/4">#4</a>, <a href="https://github.com/eekhdv/khairn/issues/5">#5</a>)</td>
+    <td>Benchmark and integrate <code>Parakeet TDT 0.6B v3</code> (via <code>sherpa-onnx</code> or Core ML on Mac) alongside Whisper for lower latency on English and Russian calls.</td>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/later.svg" alt="Later" /></td>
-    <td><strong>Auto-recording and speakers</strong></td>
-    <td>Add a Settings switch to turn auto-recording on or off when a call starts, split multiple remote speakers, and add optional local calendar sync.</td>
+    <td><img src="docs/assets/badges/later.svg" alt="Later" /> <strong>v0.6.0</strong></td>
+    <td><strong>Call detection, speakers, and calendar</strong> (<a href="https://github.com/eekhdv/khairn/issues/6">#6</a>, <a href="https://github.com/eekhdv/khairn/issues/7">#7</a>, <a href="https://github.com/eekhdv/khairn/issues/8">#8</a>)</td>
+    <td>Add a Settings switch for call detection and auto-recording, split multiple remote speakers, and add optional local calendar (<code>.ics</code> / CalDAV) sync.</td>
   </tr>
 </table>
+
+Past release notes live in [`CHANGELOG.md`](CHANGELOG.md).
 
 </details>
 
