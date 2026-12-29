@@ -8,6 +8,26 @@ use crate::diff_ops::compute_inline_diff;
 const SYSTEM_PROMPT: &str = include_str!("prompts/shorthand_enhance_prompt.md");
 const SUMMARY_SYSTEM_PROMPT: &str = include_str!("prompts/meeting_summary_prompt.md");
 
+const MIN_SUMMARY_WORDS: usize = 8;
+
+const META_REFUSAL_PATTERNS: &[&str] = &[
+    "the provided transcript",
+    "there is not enough information",
+    "does not contain enough",
+    "insufficient information",
+    "only a greeting",
+    "cannot generate a summary",
+    "no substantive content",
+    "nothing to summarize",
+];
+
+fn is_meta_refusal(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    META_REFUSAL_PATTERNS
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
 /// Synthesizes a concise, grounded summary for a finished meeting from its transcript
 /// and optional manual shorthand notes.
 #[tracing::instrument(skip(segments, shorthand, llm), fields(segment_count = segments.len(), note_count = shorthand.len()))]
@@ -18,6 +38,18 @@ pub fn synthesize_meeting_summary(
     llm: &dyn LlmEngine,
 ) -> Result<Option<String>, NotesError> {
     if segments.is_empty() && shorthand.is_empty() {
+        return Ok(None);
+    }
+
+    let total_words: usize = segments
+        .iter()
+        .map(|seg| seg.text.split_whitespace().count())
+        .sum::<usize>()
+        + shorthand
+            .iter()
+            .map(|note| note.text.split_whitespace().count())
+            .sum::<usize>();
+    if total_words < MIN_SUMMARY_WORDS {
         return Ok(None);
     }
 
@@ -56,7 +88,7 @@ pub fn synthesize_meeting_summary(
         .map_err(|err| NotesError::SynthesisFailed(err.to_string()))?;
 
     let trimmed = response.text.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || is_meta_refusal(trimmed) {
         Ok(None)
     } else {
         Ok(Some(trimmed.to_owned()))
@@ -279,5 +311,64 @@ mod tests {
         }];
         let res = synthesize_meeting_summary("Design Sync", &segs, &[], &TestLlm);
         assert!(matches!(res, Ok(Some(ref text)) if !text.is_empty()));
+    }
+
+    #[test]
+    fn given_short_greeting_transcript_when_summarized_then_skips_llm_and_returns_none() {
+        struct PanicIfCalledLlm;
+        impl LlmEngine for PanicIfCalledLlm {
+            fn model_id(&self) -> &str {
+                "never-called"
+            }
+
+            fn generate(&self, _request: &LlmRequest) -> Result<LlmResponse, InferenceError> {
+                panic!("LLM must not be invoked for trivial short transcripts");
+            }
+        }
+
+        let meeting_id = MeetingId::new();
+        let segs = vec![TranscriptSegment {
+            id: SegmentId::new(),
+            meeting_id,
+            speaker: Speaker::SelfUser,
+            text: "Hello everyone test mic".to_owned(),
+            start_ms: 0,
+            end_ms: 3_000,
+            is_final: true,
+        }];
+        let res = synthesize_meeting_summary("Short Clip", &segs, &[], &PanicIfCalledLlm);
+        assert!(matches!(res, Ok(None)));
+    }
+
+    #[test]
+    fn given_llm_meta_refusal_output_when_summarized_then_returns_none() {
+        struct RefusalLlm;
+        impl LlmEngine for RefusalLlm {
+            fn model_id(&self) -> &str {
+                "refusal-llm"
+            }
+
+            fn generate(&self, _request: &LlmRequest) -> Result<LlmResponse, InferenceError> {
+                Ok(LlmResponse {
+                    text:
+                        "The provided transcript contains only a greeting and nothing to summarize."
+                            .to_owned(),
+                    model_id: self.model_id().to_owned(),
+                })
+            }
+        }
+
+        let meeting_id = MeetingId::new();
+        let segs = vec![TranscriptSegment {
+            id: SegmentId::new(),
+            meeting_id,
+            speaker: Speaker::SelfUser,
+            text: "Hello everyone thanks for joining the quick test call today.".to_owned(),
+            start_ms: 0,
+            end_ms: 6_000,
+            is_final: true,
+        }];
+        let res = synthesize_meeting_summary("Test Call", &segs, &[], &RefusalLlm);
+        assert!(matches!(res, Ok(None)));
     }
 }
