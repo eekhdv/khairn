@@ -24,10 +24,11 @@ Khairn records directly from your microphone and system playback without joining
 
 ## Install
 
-Download the latest release from GitHub Releases:
+Download the latest release from [GitHub Releases](https://github.com/eekhdv/khairn/releases/latest):
 
 - **macOS 14.2+ (Apple Silicon)**: `Khairn_<version>_macos_arm64.dmg`
 - **Linux (`x86_64`)**: `khairn_<version>_amd64.deb` or `khairn_<version>_amd64.AppImage`
+- **Checksums**: `SHA256SUMS.txt` (verify with `shasum -a 256 -c SHA256SUMS.txt` on macOS or `sha256sum -c SHA256SUMS.txt` on Linux; pass `--ignore-missing` if you downloaded one file)
 
 Open **Settings** (bottom of the left menu, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**. Khairn downloads the matching speech, text, and embedding models into your local app data folder and skips files you already have. Khairn works offline after setup: the internet is only used when you click **Install** in **Settings**. If you already have model files on disk, import them offline under **Settings > Advanced > Import local model…**.
 

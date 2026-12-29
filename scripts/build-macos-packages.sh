@@ -101,5 +101,13 @@ fi
 /usr/bin/hdiutil convert "$DMG_RW" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG_PATH"
 rm -f "$DMG_RW"
 
+(
+  cd "$OUT_DIR"
+  shasum -a 256 \
+    "Khairn_${VERSION}_macos_arm64.dmg" \
+    "Khairn_${VERSION}_macos_arm64.app.tar.gz" \
+    "khairn-cli_${VERSION}_macos_arm64.tar.gz" > SHA256SUMS-macos-arm64.txt
+)
+
 echo "Built macOS artifacts in $OUT_DIR:"
-ls -lh "$OUT_DIR"/Khairn_"${VERSION}"_macos_arm64.* "$OUT_DIR"/khairn-cli_"${VERSION}"_macos_arm64.tar.gz
+ls -lh "$OUT_DIR"/Khairn_"${VERSION}"_macos_arm64.* "$OUT_DIR"/khairn-cli_"${VERSION}"_macos_arm64.tar.gz "$OUT_DIR"/SHA256SUMS-macos-arm64.txt

@@ -65,6 +65,10 @@ jobs:
           cp target/release/bundle/deb/*.deb dist/release/
           cp target/release/bundle/appimage/*.AppImage dist/release/
           tar -C target/release -czf "dist/release/khairn-cli_${VER}_linux_x86_64.tar.gz" khairn
+          (
+            cd dist/release
+            sha256sum *.deb *.AppImage "khairn-cli_${VER}_linux_x86_64.tar.gz" > SHA256SUMS-linux-x86_64.txt
+          )
           ls -lh dist/release/
       - name: Upload Linux release artifacts
         uses: actions/upload-artifact@v4
@@ -114,7 +118,7 @@ jobs:
       - name: Gather artifacts and generate SHA256SUMS.txt
         run: |
           mkdir -p release-assets
-          find artifacts -type f -exec cp {} release-assets/ \;
+          find artifacts -type f ! -name 'SHA256SUMS*.txt' -exec cp {} release-assets/ \;
           cd release-assets
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt

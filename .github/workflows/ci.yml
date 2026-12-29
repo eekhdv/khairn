@@ -97,11 +97,12 @@ jobs:
           cargo build --release -p khairn-cli
           mkdir -p dist/ci
           tar -C target/release -czf dist/ci/khairn-linux-x86_64.tar.gz khairn-desktop khairn
+          (cd dist/ci && sha256sum khairn-linux-x86_64.tar.gz > SHA256SUMS.txt)
       - name: Upload Linux binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: khairn-linux-x86_64
-          path: dist/ci/khairn-linux-x86_64.tar.gz
+          path: dist/ci/*
           retention-days: 14
 
   rust-macos:
@@ -146,7 +147,9 @@ jobs:
           cargo run -p khairn-cli -- rag-demo tests/fixtures/rag-golden "What is the enterprise SLA uptime target?"
           cargo run -p khairn-cli -- replay-demo
       - name: Build macOS app bundle, DMG, and CLI archive
-        run: ./scripts/build-macos-packages.sh 0.1.0
+        run: |
+          VER="$(awk -F'"' '/^\[workspace\.package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)"
+          ./scripts/build-macos-packages.sh "${VER}"
       - name: Upload macOS binary artifacts
         uses: actions/upload-artifact@v4
         with:
