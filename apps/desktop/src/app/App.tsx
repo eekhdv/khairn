@@ -5,9 +5,11 @@ import { KnowledgeBaseView } from "@/features/knowledge-base";
 import { LiveQaPanel } from "@/features/live-qa";
 import { MeetingHistoryView } from "@/features/meeting-history";
 import {
+  HeroRecordingStage,
+  LastMeetingPreviewCard,
+  LiveTranscriptFooter,
   MeetingHeaderControls,
   SaveMeetingModal,
-  TranscriptBar,
 } from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
@@ -15,6 +17,7 @@ import {
   askQa,
   cancelModelInstall,
   cancelQa,
+  cancelQueuedMarkdownExport,
   createDraftMeeting,
   deleteMeeting,
   deleteMeetingAudio,
@@ -37,6 +40,7 @@ import {
   onAudioLevels,
   onContextCard,
   onKbIndexProgress,
+  onMarkdownExported,
   onMeetingSummary,
   onModelInstallProgress,
   onModelsStatus,
@@ -91,11 +95,13 @@ import type {
   UserSettings,
 } from "@/shared/api/types";
 import { formatDefaultMeetingTitle } from "@/shared/lib/format-timestamp";
+import { formatShortcutBadge, isMacPlatform } from "@/shared/lib/platform-shortcut";
 import { Button } from "@/shared/ui/Button";
 import { WorkspaceLayout, type NavSection } from "./WorkspaceLayout";
 
 type ToastState =
   | { kind: "saved"; filename: string; path: string }
+  | { kind: "exportQueued"; meetingId: string; filename: string }
   | { kind: "undoBullet"; block: ShorthandBlock };
 
 function applyThemeWithoutTransition(theme: ThemePreference) {
@@ -134,10 +140,13 @@ export function App() {
   });
 
   const [shorthand, setShorthand] = useState<ShorthandBlock[]>([]);
+  const shorthandRef = useRef<ShorthandBlock[]>([]);
+  const draftPromiseRef = useRef<Promise<MeetingSummary> | null>(null);
+  const startRef = useRef<() => void>(() => {});
+  const stopRef = useRef<() => void>(() => {});
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
-  const [meetingSummary, setMeetingSummary] = useState<string | null>(null);
-  const [isSummarizing, setIsSummarizing] = useState(false);
   const [summarizingMeetingId, setSummarizingMeetingId] = useState<string | null>(null);
+  const [queuedExportMeetingId, setQueuedExportMeetingId] = useState<string | null>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [cards, setCards] = useState<ContextCard[]>([]);
   const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
@@ -187,6 +196,10 @@ export function App() {
   useEffect(() => {
     activeMeetingRef.current = activeMeeting;
   }, [activeMeeting]);
+
+  useEffect(() => {
+    shorthandRef.current = shorthand;
+  }, [shorthand]);
 
   useEffect(() => {
     if (!themeInitializedRef.current) {
@@ -239,23 +252,32 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
       if (event.key === "\\") {
         event.preventDefault();
         setSidebarOpen((v) => !v);
       } else if (event.key === ",") {
         event.preventDefault();
         setSettingsOpen((v) => !v);
-      } else if (event.key.toLowerCase() === "t") {
+      } else if (key === "t") {
         event.preventDefault();
         setTranscriptOpen((v) => !v);
-      } else if (event.key.toLowerCase() === "k") {
+      } else if (key === "k") {
         event.preventDefault();
         setQaOpen((v) => !v);
+      } else if (key === "r" && !event.shiftKey && !event.altKey) {
+        if (settingsOpen || pendingSaveMeeting !== null) return;
+        event.preventDefault();
+        if (activeMeetingRef.current?.state === "recording") {
+          stopRef.current();
+        } else {
+          startRef.current();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [pendingSaveMeeting, settingsOpen]);
 
   useEffect(() => {
     if (!activeMeeting || activeMeeting.state !== "recording") return;
@@ -277,12 +299,36 @@ export function App() {
 
     track(
       onTranscriptSegment((payload) => {
-        if (!active || activeMeetingRef.current?.id !== payload.meetingId) return;
-        setSegments((prev) =>
-          prev.some((s) => s.id === payload.segment.id)
-            ? prev.map((s) => (s.id === payload.segment.id ? payload.segment : s))
-            : [...prev, payload.segment],
-        );
+        if (!active) return;
+        if (activeMeetingRef.current?.id === payload.meetingId) {
+          setSegments((prev) =>
+            prev.some((s) => s.id === payload.segment.id)
+              ? prev.map((s) => (s.id === payload.segment.id ? payload.segment : s))
+              : [...prev, payload.segment],
+          );
+        }
+        if (payload.segment.isFinal) {
+          setSelectedDetail((prev) => {
+            if (!prev || prev.meeting.id !== payload.meetingId) return prev;
+            const exists = prev.segments.some((s) => s.id === payload.segment.id);
+            const nextSegments = exists
+              ? prev.segments.map((s) => (s.id === payload.segment.id ? payload.segment : s))
+              : [...prev.segments, payload.segment];
+            return { ...prev, segments: nextSegments };
+          });
+        }
+      }),
+    );
+
+    track(
+      onMarkdownExported((payload) => {
+        if (!active) return;
+        setQueuedExportMeetingId((prev) => (prev === payload.meetingId ? null : prev));
+        setToast({
+          kind: "saved",
+          filename: payload.filename,
+          path: payload.savedPath,
+        });
       }),
     );
 
@@ -330,17 +376,15 @@ export function App() {
         if (!active) return;
         if (payload.status === "generating") {
           setSummarizingMeetingId(payload.meetingId);
-          if (activeMeetingRef.current?.id === payload.meetingId) {
-            setIsSummarizing(true);
-          }
           return;
         }
         setSummarizingMeetingId((prev) => (prev === payload.meetingId ? null : prev));
-        if (activeMeetingRef.current?.id === payload.meetingId) {
-          setIsSummarizing(false);
-          if (payload.summary) {
-            setMeetingSummary(payload.summary);
-          }
+        if (payload.summary) {
+          setMeetings((prev) =>
+            prev.map((m) =>
+              m.id === payload.meetingId ? { ...m, summary: payload.summary } : m,
+            ),
+          );
         }
         setSelectedDetail((prev) =>
           prev && prev.meeting.id === payload.meetingId
@@ -449,9 +493,8 @@ export function App() {
       setActiveMeeting(started);
       setSection("live");
       setElapsedMs(0);
-      setMeetingSummary(null);
-      setIsSummarizing(false);
       if (!isUnrecordedDraft) {
+        shorthandRef.current = [];
         setShorthand([]);
         setEnhanced([]);
       }
@@ -481,12 +524,23 @@ export function App() {
     if (!pendingSaveMeeting) return;
     const targetId = pendingSaveMeeting.id;
     setPendingSaveMeeting(null);
-    const updated = await renameMeeting(targetId, chosenTitle);
-    setTitle(updated.title);
-    setActiveMeeting((prev) =>
-      prev && prev.id === targetId ? { ...prev, title: updated.title } : prev,
-    );
-    setMeetings(await listMeetings());
+    await renameMeeting(targetId, chosenTitle);
+    const updatedMeetings = await listMeetings();
+    setMeetings(updatedMeetings);
+
+    // Reset Meeting tab cleanly for the next call and route directly to the finished review in History.
+    activeMeetingRef.current = null;
+    shorthandRef.current = [];
+    setActiveMeeting(null);
+    setTitle("Untitled Meeting");
+    setShorthand([]);
+    setEnhanced([]);
+    setSegments([]);
+    setCards([]);
+    setElapsedMs(0);
+
+    setSection("history");
+    setSelectedDetail(await getMeetingDetail(targetId));
   };
 
   const scheduleAutoEnhance = (meetingId: string) => {
@@ -500,31 +554,73 @@ export function App() {
     }, 1800);
   };
 
-  const handleAddShorthand = async (text: string) => {
-    let targetMeeting = activeMeeting;
-    if (!targetMeeting) {
-      targetMeeting = await createDraftMeeting(title);
-      activeMeetingRef.current = targetMeeting;
-      setActiveMeeting(targetMeeting);
-      setMeetings(await listMeetings());
+  const ensureDraftMeeting = async (): Promise<MeetingSummary> => {
+    if (activeMeetingRef.current) return activeMeetingRef.current;
+    if (!draftPromiseRef.current) {
+      draftPromiseRef.current = createDraftMeeting(title)
+        .then(async (created) => {
+          activeMeetingRef.current = created;
+          setActiveMeeting(created);
+          setMeetings(await listMeetings());
+          return created;
+        })
+        .finally(() => {
+          draftPromiseRef.current = null;
+        });
     }
-    const block = await upsertShorthandBlock({
-      meetingId: targetMeeting.id,
-      text,
-      orderIndex: shorthand.length,
-    });
-    setShorthand((prev) => (prev.some((b) => b.id === block.id) ? prev : [...prev, block]));
-    scheduleAutoEnhance(targetMeeting.id);
+    return draftPromiseRef.current;
   };
 
-  const handleDeleteShorthand = async (blockId: string) => {
-    if (!activeMeeting) return;
-    const snapshot = shorthand.find((b) => b.id === blockId) ?? null;
-    await deleteShorthandBlock(activeMeeting.id, blockId);
-    setShorthand((prev) => prev.filter((b) => b.id !== blockId));
-    if (snapshot) {
-      setToast({ kind: "undoBullet", block: snapshot });
+  const handleSyncShorthandLines = async (lines: string[]) => {
+    const currentMeeting = activeMeetingRef.current;
+    if (!currentMeeting && lines.length === 0) return;
+
+    const targetMeeting = currentMeeting ?? (await ensureDraftMeeting());
+    const existing = [...shorthandRef.current].sort(
+      (a, b) => a.orderIndex - b.orderIndex || a.createdAtMs - b.createdAtMs,
+    );
+
+    const nextBlocks: ShorthandBlock[] = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      const text = lines[i];
+      if (!text) continue;
+      const prev = existing[i];
+      if (prev && prev.text === text && prev.orderIndex === i) {
+        nextBlocks.push(prev);
+        continue;
+      }
+      const saved = await upsertShorthandBlock({
+        meetingId: targetMeeting.id,
+        blockId: prev?.id,
+        text,
+        orderIndex: i,
+      });
+      nextBlocks.push(saved);
     }
+
+    if (existing.length > lines.length) {
+      for (let i = lines.length; i < existing.length; i += 1) {
+        const extra = existing[i];
+        if (extra) {
+          await deleteShorthandBlock(targetMeeting.id, extra.id);
+        }
+      }
+    }
+
+    shorthandRef.current = nextBlocks;
+    setShorthand(nextBlocks);
+    if (nextBlocks.length > 0 && targetMeeting.state === "recording") {
+      scheduleAutoEnhance(targetMeeting.id);
+    }
+  };
+
+  const handleTitleBlur = async () => {
+    const current = activeMeetingRef.current;
+    const trimmed = title.trim();
+    if (!current || !trimmed || trimmed === current.title) return;
+    const updated = await renameMeeting(current.id, trimmed);
+    setActiveMeeting((prev) => (prev && prev.id === current.id ? { ...prev, title: updated.title } : prev));
+    setMeetings(await listMeetings());
   };
 
   const handleUndoDeleteShorthand = async () => {
@@ -545,29 +641,22 @@ export function App() {
     });
   };
 
-  const handleEnhanceNow = async () => {
-    if (!activeMeeting) return;
-    setIsEnhancing(true);
-    try {
-      await enhanceNotesNow(activeMeeting.id);
-    } catch (err) {
-      setCaptureError(
-        parseIpcError(
-          err,
-          "Unable to enhance notes right now. Verify your local model is ready in Settings and try again.",
-        ),
-      );
-    } finally {
-      setIsEnhancing(false);
-    }
-  };
-
-  const handleExportMarkdown = async (meetingId?: string) => {
+  const handleExportMarkdown = async (meetingId?: string, skipSummaryWait = false) => {
     const targetId = meetingId ?? activeMeeting?.id;
     if (!targetId) return;
     try {
-      const res = await saveNotesMarkdownFile(targetId);
-      setToast({ kind: "saved", filename: res.filename, path: res.savedPath });
+      const res = await saveNotesMarkdownFile(targetId, { skipSummaryWait });
+      if (res.status === "queued") {
+        setQueuedExportMeetingId(targetId);
+        setToast({
+          kind: "exportQueued",
+          meetingId: targetId,
+          filename: res.filename,
+        });
+      } else if (res.savedPath) {
+        setQueuedExportMeetingId((prev) => (prev === targetId ? null : prev));
+        setToast({ kind: "saved", filename: res.filename, path: res.savedPath });
+      }
     } catch (err) {
       setCaptureError(
         parseIpcError(
@@ -576,6 +665,19 @@ export function App() {
         ),
       );
     }
+  };
+
+  const handleCancelQueuedExport = async (meetingId: string) => {
+    await cancelQueuedMarkdownExport(meetingId);
+    setQueuedExportMeetingId((prev) => (prev === meetingId ? null : prev));
+    setToast((prev) =>
+      prev?.kind === "exportQueued" && prev.meetingId === meetingId ? null : prev,
+    );
+  };
+
+  const handleOpenLastMeeting = async (meetingId: string) => {
+    setSection("history");
+    setSelectedDetail(await getMeetingDetail(meetingId));
   };
 
   const handleSelectMeeting = async (meetingId: string) => {
@@ -825,14 +927,33 @@ export function App() {
     }
   };
 
+  startRef.current = () => {
+    void handleStart();
+  };
+  stopRef.current = () => {
+    void handleStop();
+  };
+
+  const isMac = isMacPlatform(probe?.os);
+  const recordShortcutLabel = formatShortcutBadge("R", isMac);
+  const settingsShortcutLabel = formatShortcutBadge(",", isMac);
   const isRecording = activeMeeting?.state === "recording";
+  const lastMeeting =
+    meetings.find(
+      (m) =>
+        m.state === "stopped" &&
+        (m.segmentCount > 0 || m.shorthandCount > 0 || m.audioRetained || Boolean(m.summary)),
+    ) ?? null;
   const showModelWarning = Boolean(
     runtimeStatus && (!runtimeStatus.sttReady || !runtimeStatus.llmReady),
   );
+  const trimmedLiveTitle = title.trim();
   const defaultStopTitle = pendingSaveMeeting
-    ? pendingSaveMeeting.title && pendingSaveMeeting.title !== "Untitled Meeting"
-      ? pendingSaveMeeting.title
-      : formatDefaultMeetingTitle(pendingSaveMeeting.startedAtMs)
+    ? trimmedLiveTitle && trimmedLiveTitle !== "Untitled Meeting"
+      ? trimmedLiveTitle
+      : pendingSaveMeeting.title && pendingSaveMeeting.title !== "Untitled Meeting"
+        ? pendingSaveMeeting.title
+        : formatDefaultMeetingTitle(pendingSaveMeeting.startedAtMs)
     : "";
 
   const visibleCards = cards.filter((c) => !c.dismissed && c.citations.length > 0);
@@ -863,6 +984,8 @@ export function App() {
       activeSection={section}
       sidebarOpen={sidebarOpen}
       settingsOpen={settingsOpen}
+      isRecording={isRecording}
+      settingsShortcutLabel={settingsShortcutLabel}
       rightRailContent={rightRailContent}
       onSelectSection={setSection}
       onOpenSettings={handleOpenSettings}
@@ -872,31 +995,16 @@ export function App() {
           activeSection={section}
           sidebarOpen={sidebarOpen}
           isRecording={isRecording}
+          isMac={isMac}
           elapsedMs={elapsedMs}
-          captureMode={captureMode}
           showModelWarning={showModelWarning}
-          onCaptureModeChange={setCaptureMode}
-          onTitleChange={setTitle}
-          onStart={() => void handleStart()}
           onStop={() => void handleStop()}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
           onOpenModelsSettings={handleOpenSettings}
           onToggleQa={() => setQaOpen((v) => !v)}
         />
       }
-      bottomBar={
-        section === "live" || isRecording ? (
-          <TranscriptBar
-            segments={segments}
-            levels={levels}
-            isOpen={transcriptOpen}
-            sttReady={runtimeStatus?.sttReady ?? true}
-            isRecording={isRecording}
-            onToggle={() => setTranscriptOpen((v) => !v)}
-            onOpenSettings={handleOpenSettings}
-          />
-        ) : null
-      }
+      bottomBar={null}
     >
       {captureError && (
         <div role="alert" className="khairn-alert-banner">
@@ -926,17 +1034,48 @@ export function App() {
         </div>
       )}
       {section === "live" && (
-        <HybridNotesCanvas
-          shorthand={shorthand}
-          enhanced={enhanced}
-          summary={meetingSummary}
-          isSummarizing={isSummarizing}
-          isEnhancing={isEnhancing}
-          onAddShorthand={(text) => void handleAddShorthand(text)}
-          onDeleteShorthand={(id) => void handleDeleteShorthand(id)}
-          onEnhanceNow={() => void handleEnhanceNow()}
-          onExportMarkdown={() => void handleExportMarkdown()}
-        />
+        <div className="khairn-sanctuary-inner">
+          <HeroRecordingStage
+            isRecording={isRecording}
+            elapsedMs={elapsedMs}
+            levels={levels}
+            captureMode={captureMode}
+            shortcutLabel={recordShortcutLabel}
+            onStart={() => void handleStart()}
+            onStop={() => void handleStop()}
+            onCaptureModeChange={setCaptureMode}
+          />
+
+          <HybridNotesCanvas
+            title={title}
+            shorthand={shorthand}
+            enhanced={enhanced}
+            isEnhancing={isEnhancing}
+            onTitleChange={setTitle}
+            onTitleBlur={() => void handleTitleBlur()}
+            onSyncLines={(lines) => void handleSyncShorthandLines(lines)}
+            footer={
+              isRecording ? (
+                <LiveTranscriptFooter
+                  segments={segments}
+                  levels={levels}
+                  isOpen={transcriptOpen}
+                  sttReady={runtimeStatus?.sttReady ?? true}
+                  onToggle={() => setTranscriptOpen((v) => !v)}
+                  onOpenSettings={handleOpenSettings}
+                />
+              ) : null
+            }
+          />
+
+          {lastMeeting && (
+            <LastMeetingPreviewCard
+              meeting={lastMeeting}
+              isSummarizing={summarizingMeetingId === lastMeeting.id}
+              onOpen={(id) => void handleOpenLastMeeting(id)}
+            />
+          )}
+        </div>
       )}
       {section === "history" && (
         <MeetingHistoryView
@@ -944,6 +1083,7 @@ export function App() {
           searchHits={searchHits}
           selectedDetail={selectedDetail}
           summarizingMeetingId={summarizingMeetingId}
+          queuedExportMeetingId={queuedExportMeetingId}
           onSearch={(q) => void searchHistory(q).then(setSearchHits)}
           onSelectMeeting={(id) => void handleSelectMeeting(id)}
           onCloseDetail={() => setSelectedDetail(null)}
@@ -952,6 +1092,7 @@ export function App() {
           onDeleteAudio={(id) => void handleDeleteAudio(id)}
           onOpenAudioFolder={(id) => void handleOpenAudioFolder(id)}
           onExportMarkdown={(id) => void handleExportMarkdown(id)}
+          onExportWithoutSummary={(id) => void handleExportMarkdown(id, true)}
         />
       )}
       {section === "knowledge" && (
@@ -998,6 +1139,25 @@ export function App() {
       )}
 
       <div className="khairn-toast-region" role="status" aria-live="polite">
+        {toast?.kind === "exportQueued" && (
+          <div className="khairn-toast">
+            <span>Exporting {toast.filename} once summary finishes…</span>
+            <Button
+              variant="quiet"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => void handleExportMarkdown(toast.meetingId, true)}
+            >
+              Export now
+            </Button>
+            <Button
+              variant="quiet"
+              style={{ minHeight: 28, padding: "2px 8px" }}
+              onClick={() => void handleCancelQueuedExport(toast.meetingId)}
+            >
+              Cancel
+            </Button>
+          </div>
+        )}
         {toast?.kind === "saved" && (
           <div className="khairn-toast">
             <span>Saved {toast.filename}</span>

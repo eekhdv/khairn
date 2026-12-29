@@ -156,4 +156,43 @@ describe("MeetingHistoryView", () => {
     fireEvent.click(within(audioDialog).getByRole("button", { name: "Delete audio" }));
     expect(onDeleteAudio).toHaveBeenCalledWith("m-2");
   });
+
+  it("shows non-blocking queued export status with Export now bypass when summarizing", () => {
+    const onExportWithoutSummary = vi.fn();
+    render(
+      <MeetingHistoryView
+        meetings={[]}
+        searchHits={[]}
+        selectedDetail={{
+          meeting: {
+            id: "m-3",
+            title: "Standup",
+            state: "stopped",
+            captureMode: "dual",
+            startedAtMs: new Date(2026, 11, 29, 9, 0).getTime(),
+            endedAtMs: new Date(2026, 11, 29, 9, 10).getTime(),
+            audioRetained: true,
+            audioPath: null,
+            profileUsed: "balanced",
+          },
+          segments: [],
+          shorthand: [],
+          enhanced: [],
+        }}
+        summarizingMeetingId="m-3"
+        queuedExportMeetingId="m-3"
+        onSearch={vi.fn()}
+        onSelectMeeting={vi.fn()}
+        onCloseDetail={vi.fn()}
+        onDeleteAudio={vi.fn()}
+        onExportMarkdown={vi.fn()}
+        onExportWithoutSummary={onExportWithoutSummary}
+      />,
+    );
+
+    expect(screen.getByText("Exporting after summary…")).toBeInTheDocument();
+    expect(screen.getByText("Finishing transcript and writing summary…")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Export now" }));
+    expect(onExportWithoutSummary).toHaveBeenCalledWith("m-3");
+  });
 });

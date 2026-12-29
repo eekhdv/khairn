@@ -3,10 +3,44 @@ import { describe, expect, it, vi } from "vitest";
 import { HybridNotesCanvas } from "./HybridNotesCanvas";
 
 describe("HybridNotesCanvas", () => {
-  it("keeps Layer 0 shorthand text intact alongside Layer 1 AI expansion and revision", () => {
-    const onDeleteShorthand = vi.fn();
+  it("renders unified borderless title, multiline notes synced on blur, and optional footer", () => {
+    const onTitleChange = vi.fn();
+    const onTitleBlur = vi.fn();
+    const onSyncLines = vi.fn();
+
     render(
       <HybridNotesCanvas
+        title="Design Review"
+        shorthand={[]}
+        enhanced={[]}
+        onTitleChange={onTitleChange}
+        onTitleBlur={onTitleBlur}
+        onSyncLines={onSyncLines}
+        footer={<div>Footer status</div>}
+      />,
+    );
+
+    const titleInput = screen.getByLabelText("Meeting title");
+    fireEvent.change(titleInput, { target: { value: "Weekly Sync" } });
+    fireEvent.blur(titleInput);
+    expect(onTitleChange).toHaveBeenCalledWith("Weekly Sync");
+    expect(onTitleBlur).toHaveBeenCalledTimes(1);
+
+    const notesArea = screen.getByPlaceholderText("Jot agenda bullets before starting...");
+    fireEvent.focus(notesArea);
+    fireEvent.change(notesArea, {
+      target: { value: "• Finalize theme tokens\n- Verify mic capture" },
+    });
+    fireEvent.blur(notesArea);
+
+    expect(onSyncLines).toHaveBeenCalledWith(["Finalize theme tokens", "Verify mic capture"]);
+    expect(screen.getByText("Footer status")).toBeInTheDocument();
+  });
+
+  it("keeps Layer 0 shorthand text intact alongside Layer 1 AI expansion and revision", () => {
+    render(
+      <HybridNotesCanvas
+        title="Design Review"
         shorthand={[
           {
             id: "sh-1",
@@ -34,10 +68,8 @@ describe("HybridNotesCanvas", () => {
           },
         ]}
         isEnhancing={true}
-        onAddShorthand={vi.fn()}
-        onDeleteShorthand={onDeleteShorthand}
-        onEnhanceNow={vi.fn()}
-        onExportMarkdown={vi.fn()}
+        onTitleChange={vi.fn()}
+        onSyncLines={vi.fn()}
       />,
     );
 
@@ -46,8 +78,5 @@ describe("HybridNotesCanvas", () => {
     expect(enhanced).toHaveTextContent("confirmed June 15");
     expect(enhanced).toHaveAttribute("data-revision", "2");
     expect(screen.getByText("Enhancing…")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove bullet" }));
-    expect(onDeleteShorthand).toHaveBeenCalledWith("sh-1");
   });
 });

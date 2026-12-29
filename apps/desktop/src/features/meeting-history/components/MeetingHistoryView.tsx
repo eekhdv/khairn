@@ -20,6 +20,7 @@ interface MeetingHistoryViewProps {
   searchHits: MeetingSearchHit[];
   selectedDetail: MeetingDetailPayload | null;
   summarizingMeetingId?: string | null;
+  queuedExportMeetingId?: string | null;
   onSearch: (query: string) => void;
   onSelectMeeting: (meetingId: string) => void;
   onCloseDetail: () => void;
@@ -28,6 +29,7 @@ interface MeetingHistoryViewProps {
   onDeleteAudio: (meetingId: string) => void;
   onOpenAudioFolder?: (meetingId: string) => void;
   onExportMarkdown: (meetingId: string) => void;
+  onExportWithoutSummary?: (meetingId: string) => void;
 }
 
 type PendingConfirm =
@@ -63,6 +65,7 @@ export function MeetingHistoryView({
   searchHits,
   selectedDetail,
   summarizingMeetingId = null,
+  queuedExportMeetingId = null,
   onSearch,
   onSelectMeeting,
   onCloseDetail,
@@ -71,6 +74,7 @@ export function MeetingHistoryView({
   onDeleteAudio,
   onOpenAudioFolder,
   onExportMarkdown,
+  onExportWithoutSummary,
 }: MeetingHistoryViewProps) {
   const [query, setQuery] = useState("");
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
@@ -181,9 +185,28 @@ export function MeetingHistoryView({
             ← Back to History
           </Button>
           <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
-            <Button variant="quiet" onClick={() => onExportMarkdown(selectedDetail.meeting.id)}>
-              Export .md
-            </Button>
+            {queuedExportMeetingId === selectedDetail.meeting.id ? (
+              <>
+                <span
+                  role="status"
+                  style={{ fontSize: "var(--text-xs)", color: "var(--accent-cairn)" }}
+                >
+                  Exporting after summary…
+                </span>
+                {onExportWithoutSummary && (
+                  <Button
+                    variant="quiet"
+                    onClick={() => onExportWithoutSummary(selectedDetail.meeting.id)}
+                  >
+                    Export now
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button variant="quiet" onClick={() => onExportMarkdown(selectedDetail.meeting.id)}>
+                Export .md
+              </Button>
+            )}
             {hasMoreActions && (
               <div className="khairn-menu-wrap" ref={menuWrapRef}>
                 <Button
@@ -325,8 +348,11 @@ export function MeetingHistoryView({
               Summary
             </h2>
             {summarizingMeetingId === selectedDetail.meeting.id ? (
-              <p style={{ margin: 0, fontSize: "var(--text-md)", color: "var(--ink-secondary)" }}>
-                Writing summary…
+              <p
+                role="status"
+                style={{ margin: 0, fontSize: "var(--text-md)", color: "var(--ink-secondary)" }}
+              >
+                Finishing transcript and writing summary…
               </p>
             ) : (
               <div

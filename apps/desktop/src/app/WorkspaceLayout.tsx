@@ -6,6 +6,8 @@ interface WorkspaceLayoutProps {
   activeSection: NavSection;
   sidebarOpen: boolean;
   settingsOpen?: boolean;
+  isRecording?: boolean;
+  settingsShortcutLabel?: string;
   rightRailContent: ReactNode | null;
   topBar: ReactNode;
   bottomBar?: ReactNode | null;
@@ -76,6 +78,8 @@ export function WorkspaceLayout({
   activeSection,
   sidebarOpen,
   settingsOpen = false,
+  isRecording = false,
+  settingsShortcutLabel = "⌘,",
   rightRailContent,
   topBar,
   bottomBar = null,
@@ -93,6 +97,7 @@ export function WorkspaceLayout({
             <nav style={{ display: "grid", gap: "var(--space-1)" }}>
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
+                const showRecDot = item.id === "live" && isRecording;
                 return (
                   <button
                     key={item.id}
@@ -103,6 +108,16 @@ export function WorkspaceLayout({
                   >
                     <Icon />
                     <span>{item.label}</span>
+                    {showRecDot && (
+                      <>
+                        <span
+                          className="khairn-nav-rec-dot"
+                          data-testid="sidebar-recording-dot"
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only"> (recording)</span>
+                      </>
+                    )}
                   </button>
                 );
               })}
@@ -114,7 +129,7 @@ export function WorkspaceLayout({
                   type="button"
                   className="khairn-nav-btn"
                   aria-current={settingsOpen ? "page" : undefined}
-                  title="Settings (⌘,)"
+                  title={`Settings (${settingsShortcutLabel})`}
                   onClick={onOpenSettings}
                 >
                   <SettingsIcon />
