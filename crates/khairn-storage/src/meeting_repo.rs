@@ -273,7 +273,8 @@ impl MeetingRepository for StorageDb {
                     "SELECT m.id, m.title, m.state, m.capture_mode, m.started_at_ms, m.ended_at_ms,
                             m.audio_retained,
                             (SELECT COUNT(*) FROM transcript_segments t WHERE t.meeting_id = m.id),
-                            (SELECT COUNT(*) FROM shorthand_blocks s WHERE s.meeting_id = m.id)
+                            (SELECT COUNT(*) FROM shorthand_blocks s WHERE s.meeting_id = m.id),
+                            m.summary
                      FROM meetings m
                      ORDER BY m.started_at_ms DESC
                      LIMIT ?1",
@@ -291,6 +292,7 @@ impl MeetingRepository for StorageDb {
                     let audio_retained: i64 = row.get(6)?;
                     let seg_count: i64 = row.get(7)?;
                     let sh_count: i64 = row.get(8)?;
+                    let summary: Option<String> = row.get(9)?;
                     Ok(MeetingSummary {
                         id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
                         title,
@@ -301,6 +303,7 @@ impl MeetingRepository for StorageDb {
                         audio_retained: audio_retained != 0,
                         segment_count: seg_count.max(0) as u64,
                         shorthand_count: sh_count.max(0) as u64,
+                        summary,
                     })
                 })
                 .map_err(|err| StorageError::Database(format!("query list meetings: {err}")))?;

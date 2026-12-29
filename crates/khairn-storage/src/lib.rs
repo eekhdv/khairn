@@ -508,6 +508,10 @@ mod tests {
             db.get_meeting(&meeting.id),
             Ok(ref m) if m.summary.as_deref() == Some("Agreed to ship Friday.")
         ));
+        assert!(matches!(
+            db.list_meetings(5),
+            Ok(ref list) if list.len() == 1 && list[0].summary.as_deref() == Some("Agreed to ship Friday.")
+        ));
 
         let missing_id = khairn_domain::MeetingId::try_from_str("mtg-missing").unwrap_or_default();
         assert!(matches!(

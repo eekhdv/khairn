@@ -117,6 +117,8 @@ pub struct MeetingSummary {
     pub audio_retained: bool,
     pub segment_count: u64,
     pub shorthand_count: u64,
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
