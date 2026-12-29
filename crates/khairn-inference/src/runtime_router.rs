@@ -92,15 +92,31 @@ pub fn resolve_embedding_engine(
     }
 }
 
-/// Resolves the active `EmbeddingEngine` with local `LiteRT-LM` support before mock fallback.
-pub fn resolve_embedding_engine_with_models_dir(
+/// Resolves the active `EmbeddingEngine` with explicit binary overrides for offline testing.
+pub fn resolve_embedding_engine_with_bins(
     settings: &UserSettings,
     models_dir: &Path,
+    llama_embed_bin: Option<&Path>,
     litert_bin: Option<&Path>,
 ) -> Result<Box<dyn EmbeddingEngine>, InferenceError> {
     if let Some(raw) = settings.loopback_endpoint.as_deref() {
         if !raw.trim().is_empty() {
             return resolve_embedding_engine(settings);
+        }
+    }
+    if let Some(bin) = llama_embed_bin {
+        if let Some(model_path) =
+            crate::llama_embedding_adapter::find_embedding_gguf_model(models_dir)
+        {
+            if bin.is_file() {
+                let engine = crate::llama_embedding_adapter::LlamaCppEmbeddingEngine::new(
+                    bin.to_path_buf(),
+                    model_path,
+                    settings.active_profile,
+                    crate::llama_embedding_adapter::DEFAULT_EMBEDDING_GGUF_DIM,
+                )?;
+                return Ok(Box::new(engine));
+            }
         }
     }
     if let Some(bin) = litert_bin {
@@ -111,6 +127,17 @@ pub fn resolve_embedding_engine_with_models_dir(
         }
     }
     Ok(Box::new(MockEmbeddingEngine::new()))
+}
+
+/// Resolves the active `EmbeddingEngine` preferring loopback Ollama (when configured),
+/// then native `llama-embedding` + `EmbeddingGemma` GGUF, then `LiteRT-LM`, then mock fallback.
+pub fn resolve_embedding_engine_with_models_dir(
+    settings: &UserSettings,
+    models_dir: &Path,
+    litert_bin: Option<&Path>,
+) -> Result<Box<dyn EmbeddingEngine>, InferenceError> {
+    let llama_bin = crate::llama_embedding_adapter::find_llama_embedding_binary();
+    resolve_embedding_engine_with_bins(settings, models_dir, llama_bin.as_deref(), litert_bin)
 }
 
 #[cfg(test)]
@@ -205,5 +232,43 @@ mod tests {
 
         let embedder = resolve_embedding_engine_with_models_dir(&settings, dir.path(), Some(&bin));
         assert!(matches!(embedder, Ok(ref e) if e.model_id() == "embeddinggemma-2-300m.litertlm"));
+    }
+
+    #[test]
+    fn given_llama_embedding_and_gguf_when_resolved_then_prefers_llama_over_litert_and_mock() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let llama_bin = dir.path().join("llama-embedding");
+        let litert_bin = dir.path().join("litert_runner");
+        let gguf_embed = dir.path().join("embeddinggemma-300M-Q8_0.gguf");
+        let litert_embed = dir.path().join("embeddinggemma-2-300m.litertlm");
+        assert!(std::fs::write(&llama_bin, b"stub").is_ok());
+        assert!(std::fs::write(&litert_bin, b"stub").is_ok());
+        assert!(std::fs::write(&gguf_embed, b"gguf").is_ok());
+        assert!(std::fs::write(&litert_embed, b"litert").is_ok());
+
+        let settings = UserSettings::default();
+        let resolved = resolve_embedding_engine_with_bins(
+            &settings,
+            dir.path(),
+            Some(&llama_bin),
+            Some(&litert_bin),
+        );
+        assert!(
+            matches!(resolved, Ok(ref e) if e.model_id() == "embeddinggemma-300M-Q8_0" && e.dimension() == 768)
+        );
+
+        let loopback = UserSettings {
+            loopback_endpoint: Some("http://127.0.0.1:11434".to_owned()),
+            ..UserSettings::default()
+        };
+        let ollama = resolve_embedding_engine_with_bins(
+            &loopback,
+            dir.path(),
+            Some(&llama_bin),
+            Some(&litert_bin),
+        );
+        assert!(matches!(ollama, Ok(ref e) if e.model_id() == "embeddinggemma"));
     }
 }

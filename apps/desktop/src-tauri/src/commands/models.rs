@@ -10,8 +10,9 @@ use khairn_domain::{
     HardwareProfile, HardwareProfileProbe, InstalledModel, SettingsRepository, UserSettings,
 };
 use khairn_inference::{
-    default_gguf_filename, default_litert_model_filename, default_ollama_model,
-    discover_installed_models, find_gguf_model_for_profile, find_llama_binary, probe_hardware,
+    default_gguf_filename, default_litert_embedding_filename, default_litert_model_filename,
+    default_ollama_model, discover_installed_models, find_embedding_gguf_model,
+    find_gguf_model_for_profile, find_llama_binary, find_llama_embedding_binary, probe_hardware,
     validate_loopback_endpoint, RuntimeStatus,
 };
 use khairn_stt::{default_whisper_filename, discover_whisper_runtime_for_profile};
@@ -247,7 +248,12 @@ fn build_status_from_parts(
     let stt_ready =
         discover_whisper_runtime_for_profile(models_dir, settings.active_profile).is_some();
     let llm_ready = active_backend != "mock-local";
-    let embedder_ready = settings.loopback_endpoint.is_some();
+    let embedder_ready = settings.loopback_endpoint.is_some()
+        || (find_llama_embedding_binary().is_some()
+            && find_embedding_gguf_model(models_dir).is_some())
+        || models_dir
+            .join(default_litert_embedding_filename())
+            .is_file();
     let snap = scheduler.snapshot();
     RuntimeStatus {
         active_profile: settings.active_profile,

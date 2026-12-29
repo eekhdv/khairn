@@ -42,6 +42,9 @@ enum Commands {
         path: String,
         /// Question to answer from indexed local sources.
         question: String,
+        /// Optional override directory for local model bundles instead of $XDG_DATA_HOME/khairn/models.
+        #[arg(long)]
+        models_dir: Option<String>,
     },
 }
 
@@ -55,6 +58,10 @@ fn main() -> Result<()> {
         Commands::ReplayDemo { endpoint, model } => {
             commands::replay_demo::run(endpoint.as_deref(), model.as_deref())
         }
-        Commands::RagDemo { path, question } => commands::rag_demo::run(&path, &question),
+        Commands::RagDemo {
+            path,
+            question,
+            models_dir,
+        } => commands::rag_demo::run(&path, &question, models_dir.as_deref()),
     }
 }

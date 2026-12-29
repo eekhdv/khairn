@@ -12,7 +12,7 @@ use khairn_domain::{
     MeetingId, MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock,
     Speaker, SttEngine, TranscriptSegment,
 };
-use khairn_inference::resolve_embedding_engine;
+use khairn_inference::resolve_embedding_engine_with_models_dir;
 use khairn_rag::ContextCardGate;
 use khairn_stt::{
     discover_whisper_runtime_for_profile, TranscriptStabilizer, VadGate, WhisperCppEngine,
@@ -444,12 +444,18 @@ pub fn meeting_start(
                 let stt_db = worker_db.clone();
                 let stt_mid = worker_meeting_id.clone();
                 let stt_settings = worker_settings.clone();
+                let stt_models_dir = worker_models_dir.clone();
 
                 let jh = thread::spawn(move || {
                     let mut self_buf = SpeakerUtteranceBuffer::new(Speaker::SelfUser);
                     let mut remote_buf = SpeakerUtteranceBuffer::new(Speaker::RemoteParticipants);
                     let mut gate = ContextCardGate::default();
-                    let embedder = resolve_embedding_engine(&stt_settings).ok();
+                    let embedder = resolve_embedding_engine_with_models_dir(
+                        &stt_settings,
+                        &stt_models_dir,
+                        None,
+                    )
+                    .ok();
                     let mut rolling_prompt = String::new();
 
                     let mut commit_ctx = LiveCommitContext {
@@ -589,7 +595,9 @@ pub fn meeting_start(
         }
         let segments = state.db.list_segments(&meeting.id)?;
         seg_count = u64::try_from(segments.len()).unwrap_or(0);
-        if let Ok(embedder) = resolve_embedding_engine(&settings) {
+        if let Ok(embedder) =
+            resolve_embedding_engine_with_models_dir(&settings, &state.paths.models_dir, None)
+        {
             let mut gate = ContextCardGate::default();
             if let Ok(Some(card)) = gate.evaluate_window(
                 &meeting.id,

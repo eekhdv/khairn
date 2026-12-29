@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use khairn_domain::{InferencePriority, MeetingId, MeetingRepository, QaScope, SettingsRepository};
-use khairn_inference::{resolve_embedding_engine, resolve_llm_engine_with_models_dir};
+use khairn_inference::{
+    resolve_embedding_engine_with_models_dir, resolve_llm_engine_with_models_dir,
+};
 use khairn_rag::{answer_question_grounded, QaRequest};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -86,7 +88,8 @@ pub fn qa_ask(
     };
 
     let outcome = (|| -> Result<_, IpcError> {
-        let embedder = resolve_embedding_engine(&settings)?;
+        let embedder =
+            resolve_embedding_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
         let llm = resolve_llm_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
         let answer = answer_question_grounded(
             &request,

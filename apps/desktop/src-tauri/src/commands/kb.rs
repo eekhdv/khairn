@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use khairn_domain::{
     KnowledgeSource, KnowledgeStore, RankedChunkHit, SettingsRepository, SourceId,
 };
-use khairn_inference::resolve_embedding_engine;
+use khairn_inference::resolve_embedding_engine_with_models_dir;
 use khairn_rag::{index_local_source, retrieve_hybrid, HybridSearchConfig};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -81,7 +81,8 @@ pub fn kb_add_source(
         });
     }
     let settings = state.db.get_settings()?;
-    let embedder = resolve_embedding_engine(&settings)?;
+    let embedder =
+        resolve_embedding_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
     let (source, _) = index_local_source(
         &state.db,
         embedder.as_ref(),
@@ -117,7 +118,8 @@ pub fn kb_reindex_source(
     let source_id = parse_source_id(&input.source_id)?;
     let existing = state.db.get_source(&source_id)?;
     let settings = state.db.get_settings()?;
-    let embedder = resolve_embedding_engine(&settings)?;
+    let embedder =
+        resolve_embedding_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
     index_local_source(
         &state.db,
         embedder.as_ref(),
@@ -135,7 +137,8 @@ pub fn kb_search(
     input: SearchKbInput,
 ) -> Result<Vec<RankedChunkHit>, IpcError> {
     let settings = state.db.get_settings()?;
-    let embedder = resolve_embedding_engine(&settings)?;
+    let embedder =
+        resolve_embedding_engine_with_models_dir(&settings, &state.paths.models_dir, None)?;
     let mut cfg = HybridSearchConfig::default();
     if let Some(limit) = input.limit {
         cfg.final_limit = limit.clamp(1, 20);

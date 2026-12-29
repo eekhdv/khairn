@@ -45,6 +45,7 @@ impl From<InferenceError> for IpcError {
             InferenceError::InvalidEndpoint(_) => "VALIDATION_ERROR",
             InferenceError::Cancelled => "INFERENCE_BUSY",
             InferenceError::ModelNotInstalled(_) => "MODEL_NOT_INSTALLED",
+            InferenceError::DimensionMismatch { .. } => "VALIDATION_ERROR",
             InferenceError::Failed(_) => "INFERENCE_BUSY",
         };
         Self {

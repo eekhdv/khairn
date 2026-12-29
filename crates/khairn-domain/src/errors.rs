@@ -36,6 +36,8 @@ pub enum InferenceError {
     Cancelled,
     #[error("model not installed: {0}")]
     ModelNotInstalled(String),
+    #[error("embedding dimension mismatch: expected {expected}d, got {actual}d")]
+    DimensionMismatch { expected: usize, actual: usize },
     #[error("inference failed: {0}")]
     Failed(String),
 }
