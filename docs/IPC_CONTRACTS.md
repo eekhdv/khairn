@@ -54,8 +54,11 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 
 ### Domain: `meeting` (manual Start/Stop in v1)
 - Commands:
-  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string }) -> MeetingSummary`
-  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary`
+  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string, resumeDraftMeetingId?: string }) -> MeetingSummary` *(promotes stopped zero-segment draft meeting when `resumeDraftMeetingId` is supplied; opens floating `"quick-notes"` window if `openQuickNotesOnRecord` is `true`)*
+  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary` *(closes `"quick-notes"` window if open)*
+  - `meeting_get_active() -> MeetingDetailPayload | null` *(returns currently recording meeting with segments, shorthand, and enhanced blocks for `"quick-notes"` hydration)*
+  - `meeting_set_quick_notes_pin(input: { pinned: boolean }) -> { pinned: boolean }` *(toggles `alwaysOnTop` on `"quick-notes"` where supported by the OS/window manager)*
+  - `meeting_focus_main() -> { focused: boolean }` *(shows and focuses `"main"` window)*
   - `meeting_create_draft(input: { title?: string }) -> MeetingSummary` *(creates a stopped notes-only meeting without starting demo replay)*
   - `meeting_rename(input: { meetingId: string, title: string, detectedApp?: string }) -> Meeting`
   - `meeting_list(input: { limit?: number, cursor?: string }) -> MeetingListPage`
@@ -88,6 +91,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `notes_reveal_file(input: { path: string }) -> { opened: true }`
 - Events:
   - `khairn://notes/enhanced` — `{ meetingId, enhancedBlock: EnhancedBlock, diffOps: DiffOp[] }`
+  - `khairn://notes/shorthand-changed` — `{ meetingId, action: "upserted" | "deleted", block: ShorthandBlock | null, blockId: string }` *(keeps `"main"` and `"quick-notes"` windows synced in real time)*
 
 ### Domain: `context` (Proactive Context Cards)
 - Commands:
@@ -136,8 +140,8 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 
 ### Domain: `settings`
 - Commands:
-  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault: boolean` defaulting to `true`, `theme: "system" | "light" | "dark"`, `sttLanguage: "auto" | "en" | "ru"` defaulting to `"auto"`)*
-  - `settings_update(input: { retainAudioByDefault?: boolean, theme?: "system" | "light" | "dark", sttLanguage?: "auto" | "en" | "ru" }) -> UserSettings`
+  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault: boolean` defaulting to `true`, `theme: "system" | "light" | "dark"`, `sttLanguage: "auto" | "en" | "ru"` defaulting to `"auto"`, `openQuickNotesOnRecord: boolean` defaulting to `true`)*
+  - `settings_update(input: { retainAudioByDefault?: boolean, theme?: "system" | "light" | "dark", sttLanguage?: "auto" | "en" | "ru", openQuickNotesOnRecord?: boolean }) -> UserSettings` *(toggling `openQuickNotesOnRecord` during an active recording immediately opens or closes the `"quick-notes"` window)*
 
 ---
 

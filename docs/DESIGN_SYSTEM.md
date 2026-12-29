@@ -47,7 +47,8 @@ Our UI draws directly from two traditions:
   - Top bar: clean title + subtle recording dot/timer pill (`Start` / `Stop` manual control in v1).
   - Main canvas: centered, generous whitespace, max `68ch` reading measure. Layer 0 user shorthand stays untouched; Layer 1 AI expansions animate softly via warm inline diff washes (`DiffSpan`) and settle into calm prose.
   - **Whisper-thin bottom bar**: subtle dual-channel audio activity indicator (`Self` + `Remote`) plus a calm *"Headphones recommended"* badge when acoustic echo risk is detected. Clicking it or pressing `Cmd/Ctrl + T` smoothly expands the **Live Transcript drawer**.
-- **Right Context Rail (On-Demand Only)**: Completely **hidden when idle** (never render empty *"No context cards yet"* boxes eating screen width). Slides open quietly only when a verified high-confidence Context Card arrives or the user opens **Live Q&A** (`Cmd/Ctrl + K`).
+- **Right Context Rail (On-Demand Only)**: Completely **hidden when idle** (never render empty *"No context cards yet"* boxes eating screen width). Slides open quietly only when a verified high-confidence Context Card arrives or the user opens **Live Q&A** (`Cmd/Ctrl + K`). Below `56.25rem` (`900px`) the right rail and below `42.5rem` (`680px`) the left rail become overlay drawers so the notes canvas and topbar never clip at 200% zoom or `320px`.
+- **Floating Quick Notes Companion Window (`?window=quick-notes`)**: Enabled by default via **Settings → Open floating notes window on record**. Spawns a compact (`360×420`) always-on-top window (when supported by macOS / Linux X11/XWayland; degrades gracefully on restricted Wayland compositors) displaying a live green recording indicator dot + mic icon, elapsed timer, `Pin` toggle, and synced Layer 0 bullet entry. Closing it never stops recording.
 
 ### Rule 3 — Clarity & Typography
 - **Font stack**: Clean humanist sans-serif (`Inter`, `"SF Pro Text"`, system-ui, sans-serif); monospace (`"JetBrains Mono"`, ui-monospace, monospace) only for code blocks/shortcuts.
@@ -76,12 +77,16 @@ All colors, spacing, radii, and motion tokens MUST live as CSS custom properties
 | `--bg-elevated` | `#FFFFFF` | `#1F1E1C` | Context Cards, popovers, transcript drawer |
 | `--ink-primary` | `#1C1B18` | `#F2F0EC` | Titles, notes, primary labels |
 | `--ink-secondary` | `#5B5852` | `#B5B1A8` | Transcript metadata, card excerpts |
-| `--ink-muted` | `#8A857C` | `#7A766E` | Hints, timestamps, subtle icons |
-| `--border-hairline` | `rgba(28, 27, 24, 0.08)` | `rgba(242, 240, 236, 0.09)` | Crisp `1px` dividers (no heavy boxes) |
-| `--accent-cairn` | `#4E6E63` *(muted moss/sage)* | `#7FA395` | Primary focus rings, active nav, calm links |
+| `--ink-muted` | `#6E6A62` | `#938F86` | Hints, timestamps, subtle icons (`≥ 4.77:1` AA) |
+| `--ink-on-accent` | `#FAF9F7` | `#121211` | Foreground text on solid accent/danger fills (`≥ 5.34:1` AA) |
+| `--border-hairline` | `rgba(28, 27, 24, 0.08)` | `rgba(242, 240, 236, 0.09)` | Crisp `1px` structural dividers |
+| `--border-control` | `rgba(28, 27, 24, 0.48)` | `rgba(242, 240, 236, 0.42)` | Accessible `3:1+` input, button & switch boundaries |
+| `--accent-cairn` | `#4E6E63` *(muted moss/sage)* | `#7FA395` | Primary focus rings, active nav, primary CTA fill |
 | `--diff-added-wash` | `rgba(78, 110, 99, 0.12)` | `rgba(127, 163, 149, 0.16)` | Soft settling highlight for AI note expansions |
-| `--signal-recording` | `#C2413B` *(warm vermilion)* | `#E06C65` | Subtle live recording dot only (never glaring red banners) |
-| `--signal-warning` | `#A16207` | `#D99B38` | Calm echo-risk / headphone hint |
+| `--signal-recording` | `#B83731` *(warm vermilion)* | `#F07D77` | Live recording dot inside `Stop` pill |
+| `--signal-live` | `#26734D` *(calm moss-green)* | `#63C795` | Active recording indicator dot & status in floating Quick Notes |
+| `--signal-error` | `#B83731` | `#F07D77` | Destructive actions & inline validation errors |
+| `--signal-warning` | `#925806` | `#D99B38` | Calm echo-risk / headphone hint (`≥ 5.14:1` AA) |
 
 ### Scale Tokens
 - **Spacing**: `4px` base unit (`--space-1: 4px`, `--space-2: 8px`, `--space-3: 12px`, `--space-4: 16px`, `--space-6: 24px`, `--space-8: 32px`, `--space-12: 48px`).

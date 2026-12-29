@@ -2,8 +2,8 @@
 
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
-**Last Updated**: 2026-12-27
-**Current Phase**: **v1.0 + Native macOS 14.2+ Support** (Co-equal Linux and macOS targets with release binary workflows)
+**Last Updated**: 2026-12-29
+**Current Phase**: **v1.0 + Native macOS 14.2+ Support + Accessible UX & Floating Quick Notes** (Co-equal Linux and macOS targets with release binary workflows)
 
 ---
 
@@ -17,9 +17,10 @@
 | **Phase 3** | Socket-level loopback **`Ollama`** adapter (`TcpStream`/`UnixStream`, 4 MiB cap) + **`llama.cpp`** argv adapter + `RuntimeRouter`/`RuntimeStatus` + versioned prompt + word-aligned `DiffOp` + revisioned `synthesize_meeting_notes` with `P1` cooperative cancellation + calm settling diff wash + `SettingsView` profile selector + CLI `--endpoint`/`--model` | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (57/57 passed, 0 warnings, real loopback TCP test), `pnpm typecheck/test/build` (13/13 passed), `docs/releases/phase-3.tdd.md` |
 | **Phase 4** | Local RAG (`FTS5` + safe dense cosine vector blobs + RRF pruning/reranking, migration `0002`, `embedding_index_meta`, MD/TXT/HTML/`.ics`/PDF/DOCX parsers, safe scanner/change tracker, proactive `ContextCardGate`, grounded Live Q&A, Tauri IPC + CLI `rag-demo`, Knowledge/Cards/Q&A UI, golden eval suite) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (75/75 passed, 0 warnings), `pnpm typecheck/test/build` (19/19 passed), `rag_eval_test` gates green, `docs/releases/phase-4.tdd.md` |
 | **Phase 5** | **`LiteRT-LM`** (`Gemma 4` + `EmbeddingGemma 2`), Linux packaging (`.deb`, `AppImage`, zero-network Flatpak, `.desktop`, AppStream XML), Secret Service (`secret-tool` stdin), **image & slide multimodal indexing** (`.pptx`/`.odp`/`.png`/`.jpg`/`.webp`/`.svg`), hardware profile auto-detection | **Complete** | `check-boundaries.sh` (7/7), `verify-linux-packaging.sh` (PASS), `cargo fmt/clippy/test` (93/93 passed, 0 warnings), `pnpm typecheck/test/build` (19/19 passed), `docs/releases/phase-5.tdd.md` |
+| **UX & Quick Notes** | WCAG 2.2 AA contrast & token fixes, native `<dialog>` focus trapping, destructive `ConfirmDialog` & Undo toast, keyboard-expandable citations, responsive overlay rails (`320px` & 200% zoom), pre-meeting draft preservation, and always-on-top floating **Quick Notes** companion window (enabled by default, Settings switch) | **Complete** | `check-boundaries.sh`, `cargo clippy/test`, `tsc/vitest/vite build`, WCAG contrast check, live browser verification |
 | **Next Milestone** | Native `llama-embedding` with `EmbeddingGemma` (`Q8_0`) so RAG Context Cards and Q&A work natively without Ollama | Planned | Remove Ollama dependency for local dense retrieval |
 | **Speed Milestone** | Benchmark `Parakeet TDT 0.6B v3` (`sherpa-onnx` or Core ML on Mac) as a fast EN/RU STT backend alongside Whisper | Planned | Side-by-side latency & WER benchmark on EN/RU fixtures |
-| **Post-v1 Roadmap** | PipeWire active-call auto-detection prompt, multi-speaker remote diarization ("Remote A/B"), optional EDS/CalDAV calendar sync | Planned | Separate ADRs before implementation |
+| **Post-v1 Roadmap** | Settings switch to turn auto-recording on/off when an active call is detected (PipeWire/CoreAudio), multi-speaker remote diarization ("Remote A/B"), optional EDS/CalDAV calendar sync | Planned | Separate ADRs before implementation |
 
 ---
 

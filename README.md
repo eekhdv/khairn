@@ -89,8 +89,8 @@ Each mode pairs a `whisper.cpp` speech model with a `Qwen3` or `Qwen3.5` GGUF mo
   </tr>
   <tr>
     <td><img src="docs/assets/badges/later.svg" alt="Later" /></td>
-    <td><strong>Auto-detection and speakers</strong></td>
-    <td>Prompt when a call starts, split multiple remote speakers, and add optional local calendar sync.</td>
+    <td><strong>Auto-recording and speakers</strong></td>
+    <td>Add a Settings switch to turn auto-recording on or off when a call starts, split multiple remote speakers, and add optional local calendar sync.</td>
   </tr>
 </table>
 

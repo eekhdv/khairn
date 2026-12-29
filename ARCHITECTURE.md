@@ -193,7 +193,7 @@ erDiagram
 
 | Table | Purpose | Key Invariants |
 |---|---|---|
-| `app_settings` | User preferences (`retain_audio_by_default`, `theme`, `active_profile`, `loopback_endpoint`) | `retain_audio_by_default` defaults to `true`; loopback enforced |
+| `app_settings` | User preferences (`retain_audio_by_default`, `theme`, `active_profile`, `loopback_endpoint`, `stt_language`, `open_quick_notes_on_record`) | `retain_audio_by_default` and `open_quick_notes_on_record` default to `true`; loopback enforced |
 | `meetings` | Meeting metadata, start/end epoch ms, profile used, `audio_retained`, `audio_path` | Manual Start/Stop state; audio saved locally by default and deletable per meeting without losing notes/transcript |
 | `transcript_segments` | Ordered transcript chunks with `speaker` (`self_user` / `remote_participants`), `start_ms`, `end_ms`, `is_final` | Monotonic session clock; `Partial` replaced cleanly by `Final`; remote diarization deferred post-v1 |
 | `note_documents` | Root note container per meeting | 1:1 with `meetings` |
