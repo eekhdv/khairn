@@ -34,7 +34,8 @@ pub fn run() {
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
                 let app_state = window.state::<AppState>();
                 app_state.cancel_active_model_install();
-                app_state.stop_active_recording(None);
+                app_state.stop_active_recording(None, false);
+                commands::notes::flush_queued_exports_sync(&app_state);
                 close_quick_notes_window(window.app_handle());
             }
         })
@@ -58,6 +59,7 @@ pub fn run() {
             commands::notes::notes_enhance_now,
             commands::notes::notes_export_markdown,
             commands::notes::notes_save_markdown_file,
+            commands::notes::notes_cancel_queued_export,
             commands::notes::notes_reveal_file,
             commands::settings::settings_get,
             commands::settings::settings_update,

@@ -12,8 +12,7 @@ use khairn_domain::{
     MeetingId, MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock,
     Speaker, SttEngine, TranscriptSegment,
 };
-use khairn_inference::{resolve_embedding_engine, resolve_llm_engine_with_models_dir};
-use khairn_notes::synthesize_meeting_summary;
+use khairn_inference::resolve_embedding_engine;
 use khairn_rag::ContextCardGate;
 use khairn_stt::{
     discover_whisper_runtime_for_profile, TranscriptStabilizer, VadGate, WhisperCppEngine,
@@ -22,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::app_state::{ActiveRecordingSession, AppState};
+use crate::commands::notes::run_summary_and_queued_export;
 use crate::events::{
     emit_audio_levels, emit_context_card, emit_meeting_state, emit_meeting_summary,
     emit_transcript_segment,
@@ -350,7 +350,7 @@ pub fn meeting_start(
     state: State<'_, AppState>,
     input: StartMeetingInput,
 ) -> Result<MeetingSummary, IpcError> {
-    state.stop_active_recording(None);
+    state.stop_active_recording(None, false);
 
     let settings = state.db.get_settings()?;
     let title = input.title.as_deref().unwrap_or("Untitled Meeting");
@@ -419,14 +419,20 @@ pub fn meeting_start(
     if let Some(mut adapter) = live_adapter {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop_flag);
+        let summarize_on_finish = Arc::new(AtomicBool::new(false));
+        let worker_summarize = Arc::clone(&summarize_on_finish);
+        let (audio_stopped_tx, audio_stopped_rx) = mpsc::channel::<()>();
         let worker_app = app.clone();
         let worker_db = state.db.clone();
         let worker_meeting_id = meeting.id.clone();
         let worker_models_dir = state.paths.models_dir.clone();
+        let worker_data_dir = state.paths.data_dir.clone();
+        let worker_summarizing = Arc::clone(&state.summarizing_meetings);
+        let worker_queued_exports = Arc::clone(&state.queued_markdown_exports);
         let worker_settings = settings.clone();
 
         // Decoupled threads: the audio drain thread never blocks on whisper-cli inference.
-        let handle = thread::spawn(move || {
+        thread::spawn(move || {
             let live_stt = resolve_live_stt_engine(
                 &worker_models_dir,
                 worker_settings.active_profile,
@@ -519,8 +525,23 @@ pub fn meeting_start(
                 }
             }
             drop(stt_tx);
+            // Signal immediately so meeting_stop returns in <50ms without blocking on tail STT/LLM.
+            let _ = audio_stopped_tx.send(());
+
             if let Some(jh) = stt_handle {
                 let _ = jh.join();
+            }
+
+            if worker_summarize.load(Ordering::Acquire) {
+                run_summary_and_queued_export(
+                    worker_app,
+                    worker_db,
+                    worker_models_dir,
+                    worker_data_dir,
+                    worker_summarizing,
+                    worker_queued_exports,
+                    worker_meeting_id,
+                );
             }
         });
 
@@ -528,7 +549,8 @@ pub fn meeting_start(
             *slot = Some(ActiveRecordingSession {
                 meeting_id: meeting.id.clone(),
                 stop_flag,
-                join_handle: Some(handle),
+                summarize_on_finish,
+                audio_stopped_rx: Some(audio_stopped_rx),
             });
         }
     } else if input.capture_mode == CaptureMode::Replay {
@@ -601,6 +623,7 @@ pub fn meeting_start(
         audio_retained: meeting.audio_retained,
         segment_count: seg_count,
         shorthand_count: sh_count,
+        summary: meeting.summary,
     })
 }
 
@@ -611,7 +634,19 @@ pub fn meeting_stop(
     input: MeetingIdInput,
 ) -> Result<MeetingSummary, IpcError> {
     let id = parse_meeting_id(&input.meeting_id)?;
-    state.stop_active_recording(Some(&id));
+    let has_live_session = state
+        .active_recording
+        .lock()
+        .ok()
+        .map(|guard| guard.as_ref().is_some_and(|s| s.meeting_id == id))
+        .unwrap_or(false);
+    if has_live_session {
+        if let Ok(mut guard) = state.summarizing_meetings.lock() {
+            guard.insert(id.clone());
+        }
+    }
+
+    let had_live_worker = state.stop_active_recording(Some(&id), true);
     close_quick_notes_window(&app);
     let ended_ms = now_ms();
     let meeting = state.db.stop_meeting(&id, ended_ms)?;
@@ -624,45 +659,33 @@ pub fn meeting_stop(
         ended_ms.saturating_sub(meeting.started_at_ms),
     );
 
-    if seg_count > 0 || sh_count > 0 {
+    if had_live_worker {
+        emit_meeting_summary(&app, meeting.id.clone(), None, "generating");
+    } else if seg_count > 0 || sh_count > 0 {
+        if let Ok(mut guard) = state.summarizing_meetings.lock() {
+            guard.insert(meeting.id.clone());
+        }
+        emit_meeting_summary(&app, meeting.id.clone(), None, "generating");
         let sum_app = app.clone();
         let sum_db = state.db.clone();
         let sum_models_dir = state.paths.models_dir.clone();
+        let sum_data_dir = state.paths.data_dir.clone();
+        let sum_summarizing = Arc::clone(&state.summarizing_meetings);
+        let sum_queued_exports = Arc::clone(&state.queued_markdown_exports);
         let sum_meeting_id = meeting.id.clone();
-        let sum_title = meeting.title.clone();
-        emit_meeting_summary(&sum_app, sum_meeting_id.clone(), None, "generating");
         thread::spawn(move || {
-            let outcome = (|| -> Result<Option<String>, String> {
-                let settings = sum_db.get_settings().map_err(|e| e.to_string())?;
-                let segments = sum_db
-                    .list_segments(&sum_meeting_id)
-                    .map_err(|e| e.to_string())?;
-                let shorthand = sum_db
-                    .list_shorthand(&sum_meeting_id)
-                    .map_err(|e| e.to_string())?;
-                let llm = resolve_llm_engine_with_models_dir(&settings, &sum_models_dir, None)
-                    .map_err(|e| e.to_string())?;
-                let summary_opt =
-                    synthesize_meeting_summary(&sum_title, &segments, &shorthand, llm.as_ref())
-                        .map_err(|e| e.to_string())?;
-                if let Some(ref text) = summary_opt {
-                    let _ = sum_db
-                        .set_meeting_summary(&sum_meeting_id, text)
-                        .map_err(|e| e.to_string())?;
-                }
-                Ok(summary_opt)
-            })();
-            match outcome {
-                Ok(Some(text)) => {
-                    emit_meeting_summary(&sum_app, sum_meeting_id, Some(text), "ready")
-                }
-                Ok(None) => emit_meeting_summary(&sum_app, sum_meeting_id, None, "ready"),
-                Err(err) => {
-                    tracing::warn!("automatic meeting summary failed: {err}");
-                    emit_meeting_summary(&sum_app, sum_meeting_id, None, "error");
-                }
-            }
+            run_summary_and_queued_export(
+                sum_app,
+                sum_db,
+                sum_models_dir,
+                sum_data_dir,
+                sum_summarizing,
+                sum_queued_exports,
+                sum_meeting_id,
+            );
         });
+    } else if let Ok(mut guard) = state.summarizing_meetings.lock() {
+        guard.remove(&meeting.id);
     }
 
     Ok(MeetingSummary {
@@ -675,6 +698,7 @@ pub fn meeting_stop(
         audio_retained: meeting.audio_retained,
         segment_count: seg_count,
         shorthand_count: sh_count,
+        summary: meeting.summary,
     })
 }
 
@@ -788,7 +812,7 @@ pub fn meeting_delete(
     input: DeleteMeetingInput,
 ) -> Result<DeletedResponse, IpcError> {
     let id = parse_meeting_id(&input.meeting_id)?;
-    state.stop_active_recording(Some(&id));
+    state.stop_active_recording(Some(&id), false);
     state.db.delete_meeting(&id, input.delete_audio)?;
     Ok(DeletedResponse { deleted: true })
 }
@@ -833,6 +857,7 @@ pub fn meeting_create_draft(
         audio_retained: false,
         segment_count: 0,
         shorthand_count: 0,
+        summary: None,
     })
 }
 

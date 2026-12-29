@@ -15,6 +15,7 @@ pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
 pub const EVENT_NOTES_SHORTHAND_CHANGED: &str = "khairn://notes/shorthand-changed";
+pub const EVENT_NOTES_MARKDOWN_EXPORTED: &str = "khairn://notes/markdown-exported";
 pub const EVENT_MODELS_STATUS: &str = "khairn://models/status";
 pub const EVENT_MODELS_INSTALL_PROGRESS: &str = "khairn://models/install-progress";
 pub const EVENT_KB_INDEX_PROGRESS: &str = "khairn://kb/index-progress";
@@ -151,6 +152,20 @@ pub struct ShorthandChangedPayload {
 pub fn emit_shorthand_changed(app: &AppHandle, payload: ShorthandChangedPayload) {
     if let Err(err) = app.emit(EVENT_NOTES_SHORTHAND_CHANGED, payload) {
         tracing::warn!("failed to emit shorthand changed event: {err}");
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkdownExportedPayload {
+    pub meeting_id: MeetingId,
+    pub saved_path: String,
+    pub filename: String,
+}
+
+pub fn emit_markdown_exported(app: &AppHandle, payload: MarkdownExportedPayload) {
+    if let Err(err) = app.emit(EVENT_NOTES_MARKDOWN_EXPORTED, payload) {
+        tracing::warn!("failed to emit markdown exported event: {err}");
     }
 }
 

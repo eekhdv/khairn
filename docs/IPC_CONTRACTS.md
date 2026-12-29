@@ -87,11 +87,13 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `notes_delete_shorthand(input: { meetingId: string, blockId: string }) -> { deleted: true }`
   - `notes_enhance_now(input: { meetingId: string, blockId?: string }) -> { queuedJobId: string }`
   - `notes_export_markdown(input: { meetingId: string }) -> { markdown: string, suggestedFilename: string }`
-  - `notes_save_markdown_file(input: { meetingId: string }) -> { savedPath: string, filename: string, markdown: string }`
+  - `notes_save_markdown_file(input: { meetingId: string, skipSummaryWait?: boolean }) -> { status: "saved" | "queued", savedPath: string | null, filename: string, markdown: string | null }` *(async non-blocking; queues onto background summary job when summarizing unless `skipSummaryWait` is `true`, never spawns duplicate LLM runs)*
+  - `notes_cancel_queued_export(input: { meetingId: string }) -> { cancelled: boolean }` *(cancels a pending queued Markdown export)*
   - `notes_reveal_file(input: { path: string }) -> { opened: true }`
 - Events:
   - `khairn://notes/enhanced` — `{ meetingId, enhancedBlock: EnhancedBlock, diffOps: DiffOp[] }`
   - `khairn://notes/shorthand-changed` — `{ meetingId, action: "upserted" | "deleted", block: ShorthandBlock | null, blockId: string }` *(keeps `"main"` and `"quick-notes"` windows synced in real time)*
+  - `khairn://notes/markdown-exported` — `{ meetingId, savedPath, filename }` *(emitted automatically when a queued Markdown export finishes after summary synthesis)*
 
 ### Domain: `context` (Proactive Context Cards)
 - Commands:

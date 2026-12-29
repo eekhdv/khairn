@@ -30,6 +30,7 @@ export interface MeetingSummary {
   audioRetained: boolean;
   segmentCount: number;
   shorthandCount: number;
+  summary?: string | null;
 }
 
 export interface MeetingDetail {
@@ -252,7 +253,14 @@ export interface ImportedModelResponse {
 }
 
 export interface SavedMarkdownResponse {
+  status: "saved" | "queued";
+  savedPath: string | null;
+  filename: string;
+  markdown: string | null;
+}
+
+export interface MarkdownExportedEvent {
+  meetingId: string;
   savedPath: string;
   filename: string;
-  markdown: string;
 }

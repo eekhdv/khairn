@@ -2,6 +2,7 @@ import { callIpc, subscribeIpc } from "./client";
 import type {
   DiffOp,
   EnhancedBlock,
+  MarkdownExportedEvent,
   SavedMarkdownResponse,
   ShorthandBlock,
   ShorthandChangedEvent,
@@ -59,15 +60,29 @@ export async function exportNotesMarkdown(
   );
 }
 
-export async function saveNotesMarkdownFile(meetingId: string): Promise<SavedMarkdownResponse> {
+export async function saveNotesMarkdownFile(
+  meetingId: string,
+  options?: { skipSummaryWait?: boolean },
+): Promise<SavedMarkdownResponse> {
   return callIpc<SavedMarkdownResponse>(
     "notes_save_markdown_file",
-    { input: { meetingId } },
+    { input: { meetingId, skipSummaryWait: options?.skipSummaryWait ?? false } },
     () => ({
+      status: "saved",
       savedPath: `/Downloads/khairn-${meetingId}.md`,
       filename: `khairn-${meetingId}.md`,
       markdown: "",
     }),
+  );
+}
+
+export async function cancelQueuedMarkdownExport(
+  meetingId: string,
+): Promise<{ cancelled: boolean }> {
+  return callIpc<{ cancelled: boolean }>(
+    "notes_cancel_queued_export",
+    { input: { meetingId } },
+    () => ({ cancelled: true }),
   );
 }
 
@@ -87,4 +102,8 @@ export function onNotesEnhanced(
 
 export function onShorthandChanged(handler: (payload: ShorthandChangedEvent) => void) {
   return subscribeIpc("khairn://notes/shorthand-changed", handler);
+}
+
+export function onMarkdownExported(handler: (payload: MarkdownExportedEvent) => void) {
+  return subscribeIpc("khairn://notes/markdown-exported", handler);
 }

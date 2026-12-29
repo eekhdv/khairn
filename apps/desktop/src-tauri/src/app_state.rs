@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
+use std::time::Duration;
 
 use khairn_domain::MeetingId;
 use khairn_inference::{InferenceScheduler, MockLlmEngine};
@@ -11,7 +12,8 @@ use khairn_stt::MockSttEngine;
 pub struct ActiveRecordingSession {
     pub meeting_id: MeetingId,
     pub stop_flag: Arc<AtomicBool>,
-    pub join_handle: Option<JoinHandle<()>>,
+    pub summarize_on_finish: Arc<AtomicBool>,
+    pub audio_stopped_rx: Option<Receiver<()>>,
 }
 
 pub struct AppState {
@@ -22,6 +24,8 @@ pub struct AppState {
     pub llm: MockLlmEngine,
     pub qa_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub active_recording: Mutex<Option<ActiveRecordingSession>>,
+    pub summarizing_meetings: Arc<Mutex<HashSet<MeetingId>>>,
+    pub queued_markdown_exports: Arc<Mutex<HashSet<MeetingId>>>,
     pub model_install_cancel: Mutex<Option<Arc<AtomicBool>>>,
     pub model_install_lock: Arc<Mutex<()>>,
 }
@@ -40,6 +44,8 @@ impl AppState {
             llm: MockLlmEngine::new(),
             qa_cancellations: Mutex::new(HashMap::new()),
             active_recording: Mutex::new(None),
+            summarizing_meetings: Arc::new(Mutex::new(HashSet::new())),
+            queued_markdown_exports: Arc::new(Mutex::new(HashSet::new())),
             model_install_cancel: Mutex::new(None),
             model_install_lock: Arc::new(Mutex::new(())),
         })
@@ -55,7 +61,13 @@ impl AppState {
         false
     }
 
-    pub fn stop_active_recording(&self, only_if_matching: Option<&MeetingId>) {
+    /// Stops active OS audio capture immediately without blocking on tail STT or LLM work.
+    /// Returns `true` if a live recording session matched and was signalled to stop.
+    pub fn stop_active_recording(
+        &self,
+        only_if_matching: Option<&MeetingId>,
+        trigger_summary: bool,
+    ) -> bool {
         let session = match self.active_recording.lock() {
             Ok(mut guard) => match guard.as_ref() {
                 Some(active) => {
@@ -75,10 +87,14 @@ impl AppState {
         };
 
         if let Some(mut sess) = session {
+            sess.summarize_on_finish
+                .store(trigger_summary, Ordering::Release);
             sess.stop_flag.store(true, Ordering::Release);
-            if let Some(handle) = sess.join_handle.take() {
-                let _ = handle.join();
+            if let Some(rx) = sess.audio_stopped_rx.take() {
+                let _ = rx.recv_timeout(Duration::from_millis(300));
             }
+            return true;
         }
+        false
     }
 }
