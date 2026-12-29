@@ -1,5 +1,11 @@
 import { callIpc, subscribeIpc } from "./client";
-import type { DiffOp, EnhancedBlock, SavedMarkdownResponse, ShorthandBlock } from "./types";
+import type {
+  DiffOp,
+  EnhancedBlock,
+  SavedMarkdownResponse,
+  ShorthandBlock,
+  ShorthandChangedEvent,
+} from "./types";
 
 export async function upsertShorthandBlock(input: {
   meetingId: string;
@@ -77,4 +83,8 @@ export function onNotesEnhanced(
   handler: (payload: { meetingId: string; enhancedBlock: EnhancedBlock; diffOps: DiffOp[] }) => void,
 ) {
   return subscribeIpc("khairn://notes/enhanced", handler);
+}
+
+export function onShorthandChanged(handler: (payload: ShorthandChangedEvent) => void) {
+  return subscribeIpc("khairn://notes/shorthand-changed", handler);
 }

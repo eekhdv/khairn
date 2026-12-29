@@ -1,27 +1,33 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { IpcErrorInfo } from "./types";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function formatIpcError(err: unknown, fallback: string): string {
+export function parseIpcError(err: unknown, fallback: string): IpcErrorInfo {
   if (typeof err === "string" && err.trim().length > 0) {
-    return err;
+    return { message: err.trim(), retryable: false };
   }
   if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
+    return { message: err.message.trim(), retryable: false };
   }
-  if (
-    typeof err === "object" &&
-    err !== null &&
-    "message" in err &&
-    typeof (err as { message?: unknown }).message === "string"
-  ) {
-    const msg = (err as { message: string }).message.trim();
-    if (msg.length > 0) return msg;
+  if (typeof err === "object" && err !== null) {
+    const record = err as { code?: unknown; message?: unknown; retryable?: unknown };
+    const message =
+      typeof record.message === "string" && record.message.trim().length > 0
+        ? record.message.trim()
+        : fallback;
+    const code = typeof record.code === "string" ? record.code : undefined;
+    const retryable = typeof record.retryable === "boolean" ? record.retryable : false;
+    return { code, message, retryable };
   }
-  return fallback;
+  return { message: fallback, retryable: false };
+}
+
+export function formatIpcError(err: unknown, fallback: string): string {
+  return parseIpcError(err, fallback).message;
 }
 
 export async function callIpc<T>(

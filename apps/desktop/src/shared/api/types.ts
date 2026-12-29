@@ -14,6 +14,12 @@ export interface IpcError {
   details?: Record<string, unknown>;
 }
 
+export interface IpcErrorInfo {
+  code?: string;
+  message: string;
+  retryable: boolean;
+}
+
 export interface MeetingSummary {
   id: string;
   title: string;
@@ -83,6 +89,13 @@ export interface ShorthandBlock {
   text: string;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface ShorthandChangedEvent {
+  meetingId: string;
+  action: "upserted" | "deleted";
+  block?: ShorthandBlock | null;
+  blockId: string;
 }
 
 export interface DiffOp {
@@ -163,6 +176,7 @@ export interface UserSettings {
   activeProfile: HardwareProfile;
   loopbackEndpoint: string | null;
   sttLanguage?: SttLanguage;
+  openQuickNotesOnRecord?: boolean;
 }
 
 export interface ProfilePackStatus {

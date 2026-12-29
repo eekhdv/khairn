@@ -14,11 +14,24 @@ const mockMeetings: MeetingSummary[] = [];
 export async function startMeeting(input: {
   title?: string;
   captureMode: CaptureMode;
+  resumeDraftMeetingId?: string;
 }): Promise<MeetingSummary> {
   return callIpc<MeetingSummary>(
     "meeting_start",
     { input },
     () => {
+      if (input.resumeDraftMeetingId) {
+        const draft = mockMeetings.find((m) => m.id === input.resumeDraftMeetingId);
+        if (draft && draft.state === "stopped" && draft.segmentCount === 0) {
+          draft.title = input.title?.trim() || draft.title;
+          draft.state = "recording";
+          draft.captureMode = input.captureMode;
+          draft.startedAtMs = Date.now();
+          draft.endedAtMs = null;
+          draft.audioRetained = true;
+          return { ...draft };
+        }
+      }
       const created: MeetingSummary = {
         id: `local-${Date.now()}`,
         title: input.title?.trim() || "Untitled Meeting",
@@ -33,6 +46,49 @@ export async function startMeeting(input: {
       mockMeetings.unshift(created);
       return created;
     },
+  );
+}
+
+export async function getActiveMeeting(): Promise<MeetingDetailPayload | null> {
+  return callIpc<MeetingDetailPayload | null>(
+    "meeting_get_active",
+    undefined,
+    () => {
+      const recording = mockMeetings.find((m) => m.state === "recording");
+      if (!recording) return null;
+      return {
+        meeting: {
+          id: recording.id,
+          title: recording.title,
+          state: recording.state,
+          captureMode: recording.captureMode,
+          startedAtMs: recording.startedAtMs,
+          endedAtMs: recording.endedAtMs,
+          audioRetained: recording.audioRetained,
+          audioPath: null,
+          profileUsed: "balanced",
+        },
+        segments: [],
+        shorthand: [],
+        enhanced: [],
+      };
+    },
+  );
+}
+
+export async function setQuickNotesPinned(pinned: boolean): Promise<{ pinned: boolean }> {
+  return callIpc<{ pinned: boolean }>(
+    "meeting_set_quick_notes_pin",
+    { input: { pinned } },
+    () => ({ pinned }),
+  );
+}
+
+export async function focusMainWindow(): Promise<{ focused: boolean }> {
+  return callIpc<{ focused: boolean }>(
+    "meeting_focus_main",
+    undefined,
+    () => ({ focused: true }),
   );
 }
 

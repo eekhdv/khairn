@@ -21,9 +21,11 @@ describe("formatElapsed", () => {
 describe("formatMeetingDateTime and helpers", () => {
   it("formats meeting date/time and default title with optional app suffix", () => {
     const sample = new Date(2026, 11, 27, 14, 5).getTime();
-    expect(formatMeetingDateTime(sample)).toBe("Dec 27, 14:05");
-    expect(formatDefaultMeetingTitle(sample)).toBe("Meeting · Dec 27, 14:05");
-    expect(formatDefaultMeetingTitle(sample, "Zoom")).toBe("Meeting · Dec 27, 14:05 · Zoom");
+    expect(formatMeetingDateTime(sample, "en-US")).toBe("Dec 27, 14:05");
+    expect(formatDefaultMeetingTitle(sample, undefined, "en-US")).toBe("Meeting · Dec 27, 14:05");
+    expect(formatDefaultMeetingTitle(sample, "Zoom", "en-US")).toBe(
+      "Meeting · Dec 27, 14:05 · Zoom",
+    );
   });
 
   it("formats duration cleanly", () => {
@@ -34,9 +36,9 @@ describe("formatMeetingDateTime and helpers", () => {
     expect(formatDuration(0, 75 * 60_000)).toBe("1h 15m");
   });
 
-  it("pluralizes counts properly", () => {
-    expect(pluralize(0, "segment")).toBe("0 segments");
-    expect(pluralize(1, "segment")).toBe("1 segment");
-    expect(pluralize(2, "segment")).toBe("2 segments");
+  it("pluralizes counts properly using Intl.PluralRules", () => {
+    expect(pluralize(0, "segment", "segments", "en-US")).toBe("0 segments");
+    expect(pluralize(1, "segment", "segments", "en-US")).toBe("1 segment");
+    expect(pluralize(2, "segment", "segments", "en-US")).toBe("2 segments");
   });
 });

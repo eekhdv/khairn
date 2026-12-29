@@ -1,4 +1,4 @@
-export { formatIpcError } from "./client";
+export { formatIpcError, parseIpcError } from "./client";
 export * from "./types";
 export * from "./meeting";
 export * from "./history";

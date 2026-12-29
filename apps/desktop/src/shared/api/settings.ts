@@ -20,6 +20,7 @@ let fallbackSettings: UserSettings = {
   activeProfile: "balanced",
   loopbackEndpoint: null,
   sttLanguage: "auto",
+  openQuickNotesOnRecord: true,
 };
 
 function buildFallbackStatus(): RuntimeStatus {
@@ -45,6 +46,7 @@ export async function updateSettings(input: {
   retainAudioByDefault?: boolean;
   theme?: ThemePreference;
   sttLanguage?: SttLanguage;
+  openQuickNotesOnRecord?: boolean;
 }): Promise<UserSettings> {
   return callIpc<UserSettings>(
     "settings_update",

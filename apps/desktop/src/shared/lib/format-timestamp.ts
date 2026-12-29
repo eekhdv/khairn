@@ -7,13 +7,15 @@ export function formatElapsed(elapsedMs: number): string {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
 }
 
-export function formatMeetingDateTime(timestampMs: number): string {
+export function formatMeetingDateTime(timestampMs: number, locale?: string): string {
   const d = new Date(timestampMs);
-  const month = d.toLocaleString("en-US", { month: "short" });
-  const day = d.getDate();
-  const hours = String(d.getHours()).padStart(2, "0");
-  const minutes = String(d.getMinutes()).padStart(2, "0");
-  return `${month} ${day}, ${hours}:${minutes}`;
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(d);
 }
 
 export function formatDuration(startedAtMs: number, endedAtMs: number | null): string | null {
@@ -26,12 +28,22 @@ export function formatDuration(startedAtMs: number, endedAtMs: number | null): s
   return `${minutes}m`;
 }
 
-export function formatDefaultMeetingTitle(startedAtMs: number, detectedApp?: string): string {
-  const base = `Meeting · ${formatMeetingDateTime(startedAtMs)}`;
+export function formatDefaultMeetingTitle(
+  startedAtMs: number,
+  detectedApp?: string,
+  locale?: string,
+): string {
+  const base = `Meeting · ${formatMeetingDateTime(startedAtMs, locale)}`;
   const cleanApp = detectedApp?.trim();
   return cleanApp ? `${base} · ${cleanApp}` : base;
 }
 
-export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+export function pluralize(
+  count: number,
+  singular: string,
+  plural = `${singular}s`,
+  locale?: string,
+): string {
+  const rule = new Intl.PluralRules(locale).select(count);
+  return `${count} ${rule === "one" ? singular : plural}`;
 }
