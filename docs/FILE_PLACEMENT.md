@@ -24,9 +24,9 @@
 | Artifact Kind | Exact Directory | Filename Pattern | Registration / Export Rule |
 |---|---|---|---|
 | Domain entity / value object | `crates/khairn-domain/src/` | `snake_case.rs` (e.g. `meeting.rs`, `transcript.rs`) | Re-export in `lib.rs` |
-| Port trait (hexagonal interface) | `crates/khairn-domain/src/ports/` | `<capability>_port.rs` (e.g. `audio_capture_port.rs`) | Re-export in `ports/mod.rs` and `lib.rs` |
+| Port trait (hexagonal interface) | `crates/khairn-domain/src/ports/` | `<capability>_port.rs` (e.g. `audio_capture_port.rs`, `call_detector_port.rs`) | Re-export in `ports/mod.rs` and `lib.rs` |
 | Domain error enum | `crates/khairn-domain/src/` | `errors.rs` | One typed `thiserror` enum per capability |
-| Audio backend adapter | `crates/khairn-audio/src/` | `<backend>_adapter.rs` (e.g. `pipewire_adapter.rs`, `macos_adapter.rs`, `wav_replay_adapter.rs`) | Gate OS deps with `#[cfg(target_os = ...)]` |
+| Audio backend adapter / detector / mic meter | `crates/khairn-audio/src/` | `<backend>_adapter.rs`, `call_detector.rs`, `mic_meter.rs` | Gate OS deps with `#[cfg(target_os = ...)]` |
 | macOS CoreAudio Tap sidecar | `crates/khairn-audio/macos/` | `khairn_audio_tap.swift` | Built via `scripts/build-macos-audio-tap.sh` |
 | STT engine adapter / VAD / metrics | `crates/khairn-stt/src/` | `<engine>_adapter.rs` / `vad_gate.rs` / `metrics.rs` | Implement `SttEngine` (and optional `StreamingSttSession`) from `khairn-domain` |
 | LLM / embedding runtime adapter | `crates/khairn-inference/src/` | `<runtime>_adapter.rs` (e.g. `ollama_loopback_adapter.rs`, `llama_cpp_adapter.rs`, `litert_adapter.rs`) | Implement `LlmEngine` / `EmbeddingEngine` |
@@ -40,14 +40,14 @@
 | XDG / Secret Service path resolver | `crates/khairn-storage/src/` | `paths.rs`, `secrets.rs` | Respect `$XDG_*_HOME/khairn` |
 | Tauri IPC command handler | `apps/desktop/src-tauri/src/commands/` | `<domain>.rs` (e.g. `meeting.rs`, `history.rs`, `settings.rs`) | Register in `main.rs` / `lib.rs` + update `docs/IPC_CONTRACTS.md` |
 | Tauri event emitter | `apps/desktop/src-tauri/src/` | `events.rs` | Channel string must match `khairn://<domain>/<event>` |
-| Tauri composition root / state | `apps/desktop/src-tauri/src/` | `app_state.rs`, `lib.rs` | Wire concrete adapters to domain traits |
+| Tauri composition root / tray / windows | `apps/desktop/src-tauri/src/` | `app_state.rs`, `auto_record.rs`, `tray.rs`, `quick_notes_window.rs`, `call_toast_window.rs`, `lib.rs` | Wire concrete adapters to domain traits |
 | Frontend root shell / router / providers | `apps/desktop/src/app/` | `App.tsx`, `providers.tsx`, `routes.tsx` | Named exports only |
 | Feature UI component | `apps/desktop/src/features/<feature>/components/` | `PascalCase.tsx` (`meeting-live`, `meeting-history`, `hybrid-notes`, `context-cards`, `live-qa`, `knowledge-base`, `models-settings`) | Re-export public API from feature `index.ts`; obey `DESIGN_SYSTEM.md` |
 | Feature hook | `apps/desktop/src/features/<feature>/hooks/` | `useCamelCase.ts` (e.g. `useLiveTranscript.ts`) | Only used inside feature or via `index.ts` |
 | Feature state store | `apps/desktop/src/features/<feature>/store/` | `<feature>Store.ts` | Named hook `use<Feature>Store` |
 | Shared domain UI entity / view model | `apps/desktop/src/entities/<entity>/` | `PascalCase.tsx` / `kebab-case.ts` | Re-export via `index.ts` |
 | Typed Tauri IPC API wrapper | `apps/desktop/src/shared/api/` | `<domain>.ts` (e.g. `meeting.ts`, `history.ts`, `settings.ts`, `types.ts`) | **Only** location allowed to import `@tauri-apps/api` |
-| Pure design-system primitive | `apps/desktop/src/shared/ui/` | `PascalCase.tsx` (e.g. `Button.tsx`, `DiffSpan.tsx`) | Zero business logic, zero IPC imports |
+| Pure design-system primitive | `apps/desktop/src/shared/ui/` | `PascalCase.tsx` (e.g. `Button.tsx`, `Switch.tsx`, `NotchedSlider.tsx`, `DiffSpan.tsx`) | Zero business logic, zero IPC imports |
 | Pure domain-free TS helper | `apps/desktop/src/shared/lib/` | `kebab-case.ts` (e.g. `format-timestamp.ts`) | Named by concrete capability; zero React state |
 | Global styles & design tokens | `apps/desktop/src/styles/` | `tokens.css`, `global.css` | CSS variables matching `docs/DESIGN_SYSTEM.md` |
 | Headless CLI subcommand | `apps/cli/src/commands/` | `<verb>_<noun>.rs` | Registered in `apps/cli/src/main.rs` |

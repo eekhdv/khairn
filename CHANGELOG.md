@@ -2,6 +2,27 @@
 
 Release notes for Khairn. Every version is also published under GitHub Releases.
 
+## [0.6.0] - 2026-12-30
+
+Auto-Record detects calls from OS audio stream metadata with zero idle mic capture, pairs with a 3-state system tray and non-focus-stealing call toast, and introduces a tactile Warm Chalk and Matte Graphite redesign built for split-screen use.
+
+### Added
+
+- Metadata-only call detection (`CallDetectorPort` in `khairn-domain`, `SystemCallDetector` and `MockCallDetector` in `khairn-audio`) inspecting PipeWire `pw-dump` / `pactl list source-outputs` on Linux and CoreAudio HAL `kAudioHardwarePropertyProcessObjectList` (`--mode active-clients`) on macOS 14.2+. Zero raw audio capture and no macOS orange microphone indicator while watching (`#6`, `ADR-0011`).
+- Pure 6-state `AutoRecordStateMachine` (`Idle`, `Armed`, `Prompting`, `Recording`, `EndingGrace`, `Cooldown`) with a 5s start debounce, configurable auto-stop grace period (`15s`, `20s`, `30s`, `Off`), 5m per-app cooldown after Ignore or Discard, and smart suppression after 3 discards for the same app.
+- Trace-free `Discard` backed by staged WAV capture in `$XDG_CACHE_HOME/khairn/staging/<meeting_id>.wav.part` (swept on startup). Saving promotes the staged file into `recordings/`; discarding removes the file, meeting row, transcript, and FTS hits while preserving pre-call Layer 0 draft notes.
+- Non-focus-stealing floating call toast window (`?window=call-toast`), mirrored in the main window, offering `Record` / `Ignore` (Ask first mode, default) or `Open notes` / `Discard` (Start automatically mode).
+- Three-state system tray icon (`Idle` monochrome, `Armed` sage dot, `Recording` coral dot) with `Open notes`, `Stop & Save`, `Discard`, `Auto-record` toggle, `Quit Khairn`, and hide-to-tray when closing the window while armed or recording.
+- Mid-call default-device following (`Follow device switches`) on both PipeWire and macOS CoreAudio Process Tap (`--follow-device-switches`).
+- Live 14-tick microphone check in `Settings` (`--mode mic-meter` on macOS, `pw-record`/`parec` RMS on Linux) that activates only while `Settings` is open.
+- Tactile instrument redesign (`ADR-0010`): Warm Chalk (light) and Matte Graphite (dark) zero-blue neutrals, semantic logo colors (periwinkle, sage, lavender, coral), collapsible `56px`/`196px` left icon rail, borderless `Meeting` canvas, Floating Frosted Pebble Dock with 3-stone cairn cadence meter and inline `Saving`/`Saved` button transition, quiet header `Last` strip popover, inline borderless `Settings`, carved pebble switches, click-to-snap notched grace slider, monochrome watched app icons with `+ Add process`, and split-screen `minWidth: 420`.
+- SQLite migration `0006_auto_record_settings.sql` and cross-crate offline integration test `tests/integration/auto_record_test.rs`.
+
+### Changed
+
+- Stopping a recording now confirms inline inside the Pebble Dock and keeps you on the fresh `Meeting` canvas instead of opening `SaveMeetingModal` and jumping to `History`.
+- Moved multi-speaker remote diarization (`#7`), optional local calendar sync (`#8`), and recording Pause/Resume to v0.7.0.
+
 ## [0.5.0] - 2026-12-30
 
 Lite and Balanced now transcribe live meetings with vendored, in-process `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`) instead of requiring `whisper-cli`. Captions stream as live partials and commit cleanly per speaker with context biasing.

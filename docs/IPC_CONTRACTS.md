@@ -52,10 +52,11 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 
 ## 3. Command & Event Catalog (v1 Surface)
 
-### Domain: `meeting` (manual Start/Stop in v1)
+### Domain: `meeting` (manual Start/Stop and Auto-Record)
 - Commands:
-  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string, resumeDraftMeetingId?: string }) -> MeetingSummary` *(promotes stopped zero-segment draft meeting when `resumeDraftMeetingId` is supplied; opens floating `"quick-notes"` window if `openQuickNotesOnRecord` is `true`)*
-  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary` *(closes `"quick-notes"` window if open)*
+  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string, resumeDraftMeetingId?: string, triggerSource?: "manual" | "auto", detectedApp?: string }) -> MeetingSummary` *(stages live WAV inside `cache_dir/staging/<id>.wav.part`; promotes stopped zero-segment draft meeting when `resumeDraftMeetingId` is supplied; opens floating `"quick-notes"` window if `openQuickNotesOnRecord` is `true`)*
+  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary` *(promotes staged WAV into `recordings_dir`; closes `"quick-notes"` and `"call-toast"` windows if open)*
+  - `meeting_discard(input: { meetingId: string }) -> { discarded: boolean, suppressedApp: string | null, suppressionNotice: string | null }` *(stops capture without summary, deletes staged `.wav.part`, removes meeting/segments/FTS rows with zero trace, enters 5m cooldown, and suppresses app after 3 discards)*
   - `meeting_get_active() -> MeetingDetailPayload | null` *(returns currently recording meeting with segments, shorthand, and enhanced blocks for `"quick-notes"` hydration)*
   - `meeting_set_quick_notes_pin(input: { pinned: boolean }) -> { pinned: boolean }` *(toggles `alwaysOnTop` on `"quick-notes"` where supported by the OS/window manager)*
   - `meeting_focus_main() -> { focused: boolean }` *(shows and focuses `"main"` window)*
@@ -140,10 +141,26 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `khairn://models/status` — `{ activeProfile, activeBackend, sttReady, llmReady, embedderReady, schedulerDepth, scheduler }`
   - `khairn://models/install-progress` — `{ target, stage, message, error?, downloadedBytes?, totalBytes?, percent?, speedMbps? }`
 
+### Domain: `auto-record` & live mic check
+- Commands:
+  - `auto_record_get_status() -> AutoRecordStatus`
+  - `auto_record_accept_prompt() -> MeetingSummary | null`
+  - `auto_record_ignore_prompt() -> AutoRecordStatus` *(enters 5m cooldown for detected app)*
+  - `auto_record_keep_recording() -> AutoRecordStatus` *(cancels ending-grace countdown and switches to manual hold)*
+  - `auto_record_stop_now() -> MeetingSummary | null`
+  - `auto_record_unsuppress_app(input: { appId: string }) -> AutoRecordStatus`
+  - `audio_start_mic_meter() -> { active: boolean, reusedRecording: boolean }` *(runs strictly while Settings is open; reuses active recording levels if recording)*
+  - `audio_stop_mic_meter() -> { ok: boolean }`
+- Events:
+  - `khairn://auto-record/state` — `AutoRecordStatus` (`phase`: `"idle" | "armed" | "prompting" | "recording" | "endingGrace" | "cooldown"`)
+  - `khairn://auto-record/prompt` — `{ kind: "ask" | "autoStarted" | "discarded" | "hidden", appLabel, meetingId, message, autoHideMs }`
+  - `khairn://audio/mic-meter` — `{ micRms: number }`
+  - `khairn://app/navigate` — `{ section: "live" | "history" | "knowledge" | "settings" }`
+
 ### Domain: `settings`
 - Commands:
-  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault: boolean` defaulting to `true`, `theme: "system" | "light" | "dark"`, `sttLanguage: "auto" | "en" | "ru"` defaulting to `"auto"`, `openQuickNotesOnRecord: boolean` defaulting to `true`)*
-  - `settings_update(input: { retainAudioByDefault?: boolean, theme?: "system" | "light" | "dark", sttLanguage?: "auto" | "en" | "ru", openQuickNotesOnRecord?: boolean }) -> UserSettings` *(toggling `openQuickNotesOnRecord` during an active recording immediately opens or closes the `"quick-notes"` window)*
+  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault`, `theme`, `sttLanguage`, `openQuickNotesOnRecord`, `autoRecordEnabled` defaulting to `false`, `autoRecordMode: "ask" | "auto"` defaulting to `"ask"`, `autoRecordGraceSecs: 0 | 15 | 20 | 30` defaulting to `20`, `watchedApps`, `suppressedApps`, `followDeviceSwitches` defaulting to `true`)*
+  - `settings_update(input: Partial<UserSettings>) -> UserSettings` *(syncs Auto-Record state machine, tray icon/menu, and `"quick-notes"` window immediately)*
 
 ---
 

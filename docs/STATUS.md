@@ -3,7 +3,7 @@
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
 **Last Updated**: 2026-12-30
-**Current Phase**: **v0.5.0 Ready** (In-process `tinyasr` streaming for Lite and Balanced, `ADR-0009` EN/RU benchmark, and optional Parakeet discovery)
+**Current Phase**: **v0.6.0 Ready** (Auto-Record metadata call detection, 3-state tray, and tactile Warm Chalk / Matte Graphite redesign)
 
 ---
 
@@ -21,7 +21,8 @@
 | **v0.3.0 Redesign & Polish** | Pure neutral light/dark theme (`ADR-0008`), hero recording stage (`⌘R`/`Ctrl+R`, waveform, custom audio source popover), unified title + multiline notes card with inline transcript footer, instant `< 50 ms` Stop, non-blocking queued `.md` export, short-clip/refusal summary guard, macOS `v0.3.0` `.dmg` | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test`, `tsc/vitest` (22/22, 50/50), `vite build`, browser check, GitHub release `v0.3.0` |
 | **v0.4.0** | Native local embeddings: `llama-embedding` with `EmbeddingGemma` (`Q8_0`), bundled packs, and auto-reindex on model change ([#1](https://github.com/eekhdv/khairn/issues/1), [#2](https://github.com/eekhdv/khairn/issues/2), [#3](https://github.com/eekhdv/khairn/issues/3)) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (124/124 passed, 0 warnings), `pnpm typecheck/test/build` (22/22, 51/51), `docs/releases/v0.4.0.tdd.md` |
 | **v0.5.0** | Fast EN/RU speech backend: benchmark `tinyasr`, `Parakeet TDT 0.6B v3`, and `whisper.cpp` (`ADR-0009`), wire `tinyasr` streaming into Lite and Balanced packs ([#4](https://github.com/eekhdv/khairn/issues/4), [#5](https://github.com/eekhdv/khairn/issues/5)) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (148/148 passed, 0 warnings in Khairn crates), `pnpm typecheck/test/build` (22/22, 52/52), `docs/releases/v0.5.0.tdd.md` |
-| **v0.6.0** | Call detection & Settings switch for auto-recording, multi-speaker remote diarization ("Remote A/B"), optional local calendar (`.ics` / CalDAV) sync ([#6](https://github.com/eekhdv/khairn/issues/6), [#7](https://github.com/eekhdv/khairn/issues/7), [#8](https://github.com/eekhdv/khairn/issues/8)) | Planned | Separate ADRs before implementation |
+| **v0.6.0** | Metadata-only call detection, Auto-Record state machine, 3-state system tray, floating call toast, staged WAV discard, and tactile Warm Chalk / Matte Graphite UI redesign (`ADR-0010`, `ADR-0011`, [#6](https://github.com/eekhdv/khairn/issues/6)) | **Complete** | `check-boundaries.sh`, `verify-*-packaging.sh`, `cargo fmt/clippy/test`, `pnpm typecheck/test/build`, `docs/releases/v0.6.0.tdd.md` |
+| **v0.7.0** | Multi-speaker remote diarization ("Remote A/B"), optional local calendar (`.ics` / CalDAV) sync, and recording Pause/Resume fast-follow ([#7](https://github.com/eekhdv/khairn/issues/7), [#8](https://github.com/eekhdv/khairn/issues/8)) | Planned | Separate ADRs before implementation |
 
 ---
 

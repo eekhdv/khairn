@@ -49,7 +49,8 @@ When you start your first dual-channel recording, macOS asks for Microphone and 
 
 ## What it does
 
-- **Dual-channel audio**: Separates your mic (`You`) from system playback (`Remote`) using PipeWire on Linux or CoreAudio Process Tap (`CATapDescription`) on macOS 14.2+. Recordings stay on disk under your OS data folder and can be deleted per meeting without losing transcripts or notes.
+- **Auto-record and 3-state tray**: Optional call detection watches OS audio stream metadata only (zero microphone capture and no orange mic dot while idle). Ask before recording is the default. Start automatically adds a 6s toast with `Open notes` and trace-free `Discard`. Closing the window hides Khairn to the tray while armed or recording.
+- **Tactile split-screen UI**: Warm Chalk (light) and Matte Graphite (dark) borderless surfaces, a collapsible `56px` left icon rail, and a Floating Frosted Pebble Dock tuned to fit `440px` to `540px` beside a call window.
 - **Live transcript and automatic summary**: Lite and Balanced stream partial and final captions directly in-process with `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`, zero external speech CLI). Pro uses `whisper.cpp` (`ggml-large-v3-turbo-q8_0.bin`) for heavy bilingual calls with unpredictable English terms. Stopping a meeting generates a concise summary in the background with no manual click needed.
 - **Layered notes**: Bullets you type stay untouched in their own layer. Local AI writes expanded drafts alongside them as separate revisions.
 - **Full Markdown export**: Export saves Summary, Notes, Sources, and the timestamped Transcript to a `.md` file in `~/Downloads` (or your app exports folder).
@@ -82,9 +83,9 @@ When you upgrade from v0.4.0 on Lite or Balanced, **Settings** prompts only for 
     <th align="left">Goal</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.6.0</strong></td>
-    <td><strong>Call detection, speakers, and calendar</strong> (<a href="https://github.com/eekhdv/khairn/issues/6">#6</a>, <a href="https://github.com/eekhdv/khairn/issues/7">#7</a>, <a href="https://github.com/eekhdv/khairn/issues/8">#8</a>)</td>
-    <td>Add a Settings switch for call detection and auto-recording, split multiple remote speakers, and add optional local calendar (<code>.ics</code> / CalDAV) sync.</td>
+    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.7.0</strong></td>
+    <td><strong>Speakers, calendar, and Pause</strong> (<a href="https://github.com/eekhdv/khairn/issues/7">#7</a>, <a href="https://github.com/eekhdv/khairn/issues/8">#8</a>)</td>
+    <td>Split multiple remote speakers, add optional local calendar (<code>.ics</code> / CalDAV) sync, and add Pause/Resume during recordings.</td>
   </tr>
 </table>
 
@@ -131,7 +132,7 @@ Docs:
 - [`docs/FILE_PLACEMENT.md`](docs/FILE_PLACEMENT.md): where new files belong
 - [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md): Rust, TypeScript, and SQL conventions
 - [`docs/STATUS.md`](docs/STATUS.md): roadmap and removed concepts
-- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0009`)
+- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0011`)
 
 </details>
 

@@ -1,8 +1,7 @@
 # `features/models-settings`
 
-Hardware probe display, `Lite` / `Balanced` / `Pro` runtime profile selector, audio retention toggle, and theme/privacy settings.
+Inline borderless architectural Settings view covering Auto-record, Watched apps, Audio, Local AI mode packs, Workspace preferences, and Advanced diagnostics.
 
-- **Responsibility**: Show detected Linux/macOS GPU/RAM capabilities, installed local models (`Ollama` loopback, `llama.cpp`, `LiteRT-LM`, `whisper.cpp`), audio device selection, **Open floating notes window on record** switch (default `true`), global **Save audio locally by default** switch (default `true`), transcription language, theme (`system` / `light` / `dark`), and loopback-only endpoint config.
-- **Allowed Dependencies**: `entities/*`, `shared/api/models.ts`, `shared/api/settings.ts`, `shared/ui/*`, `shared/lib/*`.
-- **Forbidden Dependencies**: Other `features/*`, direct `@tauri-apps/api` imports; never allow configuring non-loopback inference URLs.
-- **Files & Naming Convention**: `components/PascalCase.tsx`, `hooks/useCamelCase.ts`, `store/modelsSettingsStore.ts`, `index.ts`.
+- **Responsibility**: Render hairline-divided settings sections directly on the main canvas (`max-width: 600px`): Auto-record switch, Ask-first switch, notched grace slider (`15s`, `20s`, `30s`, `Off`), monochrome watched app toggles with `+ Add process` and suppressed-app recovery, 14-tick live microphone check (active only while Settings is open), Follow device switches toggle, audio retention, transcription language, Local AI mode packs (offline notice included), theme, floating Quick Notes toggle, and collapsible loopback endpoint/model import tools.
+- **Allowed dependencies**: `entities/*`, `shared/api/settings.ts`, `shared/ui/*`, `shared/lib/*`.
+- **Forbidden dependencies**: Other `features/*`, direct `@tauri-apps/api` imports, and non-loopback inference URLs.

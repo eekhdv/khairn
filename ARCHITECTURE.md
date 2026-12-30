@@ -16,7 +16,7 @@
 
 ## 1. System Context & Zero-Cloud Trust Boundary
 
-Everything executes locally inside the user's Linux or macOS (14.2+) machine. External meeting apps (Zoom, Meet, Teams, etc.) are observed passively via PipeWire loopback audio (Linux) or CoreAudio Process Tap (`CATapDescription`, macOS 14.2+) with intentional **manual Start / Stop**, never via bots or network interception. Runtime operation is 100% offline. The only outbound network request in the desktop app occurs when the user clicks **Install** in **Settings** to download local model files (users can also import local model files offline under **Settings > Advanced > Import local model…**).
+Everything executes locally inside the user's Linux or macOS (14.2+) machine. External meeting apps (Zoom, Meet, Teams, Slack, Discord) are observed via OS audio stream metadata only (PipeWire on Linux, CoreAudio HAL on macOS 14.2+) with zero microphone capture while idle, never via bots or network interception. Manual Start/Stop always takes precedence. Runtime operation is 100% offline. The only outbound network request in the desktop app occurs when the user clicks **Install** in **Settings** to download local model files (users can also import local model files offline under **Settings > Advanced > Import local model…**).
 
 ```mermaid
 flowchart TD
@@ -195,8 +195,8 @@ erDiagram
 
 | Table | Purpose | Key Invariants |
 |---|---|---|
-| `app_settings` | User preferences (`retain_audio_by_default`, `theme`, `active_profile`, `loopback_endpoint`, `stt_language`, `open_quick_notes_on_record`) | `retain_audio_by_default` and `open_quick_notes_on_record` default to `true`; loopback enforced |
-| `meetings` | Meeting metadata, start/end epoch ms, profile used, `audio_retained`, `audio_path` | Manual Start/Stop state; audio saved locally by default and deletable per meeting without losing notes/transcript |
+| `app_settings` | User preferences (`retain_audio_by_default`, `theme`, `active_profile`, `loopback_endpoint`, `stt_language`, `open_quick_notes_on_record`, `auto_record_enabled`, `auto_record_mode`, `auto_record_grace_secs`, `watched_apps_json`, `suppressed_apps_json`, `follow_device_switches`) | Auto-Record defaults to off and `ask` mode; grace period normalizes to `0/15/20/30` s; loopback enforced |
+| `meetings` | Meeting metadata, start/end epoch ms, profile used, `audio_retained`, `audio_path`, `trigger_source`, `detected_app` | Active WAVs stage in `$XDG_CACHE_HOME/khairn/staging/` and promote to `recordings/` on Stop or delete with zero trace on Discard |
 | `transcript_segments` | Ordered transcript chunks with `speaker` (`self_user` / `remote_participants`), `start_ms`, `end_ms`, `is_final` | Monotonic session clock; `Partial` replaced cleanly by `Final`; remote diarization deferred post-v1 |
 | `note_documents` | Root note container per meeting | 1:1 with `meetings` |
 | `shorthand_blocks` | Layer 0: exact user-typed shorthand text & ordering | **Immutable to AI** — only user IPC commands mutate rows |
