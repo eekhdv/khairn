@@ -111,7 +111,7 @@ make check       # Run boundary checks, packaging verification, clippy, tests, a
 Build release packages locally:
 
 ```bash
-make dmg         # macOS .dmg, .app.tar.gz, khairn-cli (or ./scripts/build-macos-packages.sh 0.5.0)
+make dmg         # macOS .dmg, .app.tar.gz, khairn-cli (or ./scripts/build-macos-packages.sh 0.6.0)
 make linux-pkg   # Linux .deb, .AppImage (or ./scripts/build-linux-packages.sh)
 ```
 
