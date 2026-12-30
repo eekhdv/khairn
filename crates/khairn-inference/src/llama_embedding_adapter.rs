@@ -127,7 +127,8 @@ pub fn build_llama_embedding_args(
         "2048".to_owned(),
         "--no-warmup".to_owned(),
         "--no-escape".to_owned(),
-        "--log-disable".to_owned(),
+        "--log-verbosity".to_owned(),
+        "0".to_owned(),
         "--embd-normalize".to_owned(),
         "2".to_owned(),
         "--embd-output-format".to_owned(),
@@ -368,7 +369,8 @@ mod tests {
         assert!(lite.windows(2).any(|w| w == ["-ub", "2048"]));
         assert!(lite.iter().any(|a| a == "--no-warmup"));
         assert!(lite.iter().any(|a| a == "--no-escape"));
-        assert!(lite.iter().any(|a| a == "--log-disable"));
+        assert!(lite.windows(2).any(|w| w == ["--log-verbosity", "0"]));
+        assert!(!lite.iter().any(|a| a == "--log-disable"));
         assert!(lite.windows(2).any(|w| w == ["--embd-normalize", "2"]));
         assert!(lite
             .windows(2)

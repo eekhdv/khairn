@@ -23,6 +23,7 @@ Lite and Balanced now transcribe live meetings with vendored, in-process `tinyas
 
 ### Fixed
 
+- Replaced `--log-disable` with `--log-verbosity 0` in `LlamaCppEmbeddingEngine` so `llama.cpp 1.2.0` prints JSON embeddings to stdout while keeping stderr quiet.
 - Linux download filename casing in `README.md` now matches Tauri bundler output (`Khairn_<version>_amd64.deb` and `Khairn_<version>_amd64.AppImage`).
 
 ## [0.4.0] - 2026-12-29
