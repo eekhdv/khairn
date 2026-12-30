@@ -599,7 +599,10 @@ mod tests {
             panic!("read settings failed");
         };
         assert!(!settings.auto_record_enabled);
-        assert_eq!(settings.auto_record_mode, khairn_domain::AutoRecordMode::Ask);
+        assert_eq!(
+            settings.auto_record_mode,
+            khairn_domain::AutoRecordMode::Ask
+        );
         assert_eq!(settings.auto_record_grace_secs, 20);
         assert!(settings.follow_device_switches);
         assert_eq!(settings.watched_apps.len(), 5);

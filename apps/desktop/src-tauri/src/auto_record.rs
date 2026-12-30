@@ -99,10 +99,11 @@ impl AutoRecordStateMachine {
         self.suppressed_apps = settings.suppressed_apps.clone();
         if let Some(ref notice) = self.suppression_notice {
             if self.suppressed_apps.is_empty()
-                || !self
-                    .suppressed_apps
-                    .iter()
-                    .any(|id| notice.to_ascii_lowercase().contains(&id.to_ascii_lowercase()))
+                || !self.suppressed_apps.iter().any(|id| {
+                    notice
+                        .to_ascii_lowercase()
+                        .contains(&id.to_ascii_lowercase())
+                })
             {
                 self.suppression_notice = None;
             }
@@ -140,11 +141,7 @@ impl AutoRecordStateMachine {
             )
     }
 
-    pub fn poll(
-        &mut self,
-        detected: Option<DetectedCall>,
-        now_ms: i64,
-    ) -> Vec<AutoRecordEffect> {
+    pub fn poll(&mut self, detected: Option<DetectedCall>, now_ms: i64) -> Vec<AutoRecordEffect> {
         let mut effects = Vec::new();
 
         match self.state.clone() {
@@ -456,13 +453,9 @@ impl AutoRecordStateMachine {
                         None,
                     )
                 }
-                MachineState::Cooldown { until_ms, .. } => (
-                    AutoRecordPhase::Cooldown,
-                    None,
-                    None,
-                    None,
-                    Some(*until_ms),
-                ),
+                MachineState::Cooldown { until_ms, .. } => {
+                    (AutoRecordPhase::Cooldown, None, None, None, Some(*until_ms))
+                }
             };
 
         AutoRecordStatus {
@@ -530,10 +523,7 @@ mod tests {
         assert!(sm.poll(Some(zoom_call()), 10_000).is_empty());
 
         let _ = sm.poll(None, 7_000 + COOLDOWN_MS);
-        assert_eq!(
-            sm.status(7_000 + COOLDOWN_MS).phase,
-            AutoRecordPhase::Armed
-        );
+        assert_eq!(sm.status(7_000 + COOLDOWN_MS).phase, AutoRecordPhase::Armed);
     }
 
     #[test]
@@ -592,7 +582,10 @@ mod tests {
             third,
             Some(AutoRecordEffect::SuppressApp { ref app_id, .. }) if app_id == "zoom"
         ));
-        assert!(sm.status(3_000).suppressed_apps.contains(&"zoom".to_owned()));
+        assert!(sm
+            .status(3_000)
+            .suppressed_apps
+            .contains(&"zoom".to_owned()));
 
         sm.on_unsuppress_app("zoom");
         assert!(sm.status(3_500).suppressed_apps.is_empty());

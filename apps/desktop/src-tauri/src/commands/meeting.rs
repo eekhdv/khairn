@@ -525,7 +525,10 @@ pub fn start_meeting_internal(
         {
             Ok((path, w)) => {
                 let path_str = path.to_string_lossy().into_owned();
-                if let Err(err) = state.db.set_meeting_audio_path(&meeting.id, Some(&path_str)) {
+                if let Err(err) = state
+                    .db
+                    .set_meeting_audio_path(&meeting.id, Some(&path_str))
+                {
                     tracing::warn!("unable to persist staged meeting audio path: {err}");
                 } else {
                     meeting.audio_path = Some(path_str);
@@ -793,7 +796,9 @@ pub fn start_meeting_internal(
                 promote_staged_recording(staged, &state.paths.recordings_dir, &meeting.id)
             {
                 let path_str = promoted_path.to_string_lossy().into_owned();
-                let _ = state.db.set_meeting_audio_path(&meeting.id, Some(&path_str));
+                let _ = state
+                    .db
+                    .set_meeting_audio_path(&meeting.id, Some(&path_str));
             }
         }
         let segments = state.db.list_segments(&meeting.id)?;

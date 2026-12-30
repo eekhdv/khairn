@@ -369,7 +369,8 @@ mod tests {
 
     #[test]
     fn given_staged_wav_when_promoted_then_moves_to_recordings_dir() {
-        let root = std::env::temp_dir().join(format!("khairn_stage_promote_{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("khairn_stage_promote_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let staging_dir = root.join("staging");
         let recordings_dir = root.join("recordings");

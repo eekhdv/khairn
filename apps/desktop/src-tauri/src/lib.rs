@@ -22,8 +22,8 @@ use khairn_domain::{
 };
 use quick_notes_window::close_quick_notes_window;
 use tauri::{AppHandle, Manager, WindowEvent};
-use tray::sync_tray_state;
 use tracing_subscriber::EnvFilter;
+use tray::sync_tray_state;
 
 fn now_ms() -> i64 {
     SystemTime::now()

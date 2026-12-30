@@ -37,7 +37,9 @@ impl StorageDb {
                 "UPDATE meetings SET trigger_source = ?1, detected_app = ?2 WHERE id = ?3",
                 params![trigger_source.as_str(), clean_app, meeting_id.as_str()],
             )
-            .map_err(|err| StorageError::Database(format!("set meeting trigger metadata: {err}")))?;
+            .map_err(|err| {
+                StorageError::Database(format!("set meeting trigger metadata: {err}"))
+            })?;
             Ok(())
         })
     }

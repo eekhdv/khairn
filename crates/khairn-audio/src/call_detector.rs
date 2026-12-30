@@ -57,8 +57,11 @@ fn match_builtin_app(client: &ActiveAudioClient) -> Option<(&'static str, &'stat
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let hay_has =
-        |tokens: &[&str]| tokens.iter().any(|t| app_lower.contains(t) || proc_lower.contains(t));
+    let hay_has = |tokens: &[&str]| {
+        tokens
+            .iter()
+            .any(|t| app_lower.contains(t) || proc_lower.contains(t))
+    };
 
     if hay_has(&["us.zoom.xos", "us.zoom.zoom", "zoom.us", "zoom"]) {
         return Some(("zoom", "Zoom"));
@@ -159,7 +162,10 @@ pub fn match_watched_call(
 
         // Check explicit custom rules first (allows watching custom Flatpaks or media-named tools).
         if let Some(custom) = rules.iter().find(|r| match_custom_rule(client, r)) {
-            if suppressed.iter().any(|s| s.eq_ignore_ascii_case(&custom.id)) {
+            if suppressed
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&custom.id))
+            {
                 continue;
             }
             return Some(DetectedCall {
@@ -447,7 +453,10 @@ impl CallDetectorPort for SystemCallDetector {
             use std::process::Command;
 
             if let Some(bin) = crate::macos_probe::find_audio_tap_binary() {
-                if let Ok(out) = Command::new(bin).args(["--mode", "active-clients"]).output() {
+                if let Ok(out) = Command::new(bin)
+                    .args(["--mode", "active-clients"])
+                    .output()
+                {
                     if out.status.success() {
                         if let Ok(text) = String::from_utf8(out.stdout) {
                             return parse_macos_active_clients_json(&text);
@@ -500,7 +509,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn given_pw_dump_output_when_parsed_and_matched_then_ignores_spotify_and_self_and_detects_meet() {
+    fn given_pw_dump_output_when_parsed_and_matched_then_ignores_spotify_and_self_and_detects_meet()
+    {
         let sample = r#"[
           {
             "type": "PipeWire:Interface:Node",

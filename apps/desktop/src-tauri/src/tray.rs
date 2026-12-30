@@ -34,15 +34,7 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn paint_ellipse(
-    rgba: &mut [u8],
-    size: usize,
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    ry: f32,
-    color: [u8; 4],
-) {
+fn paint_ellipse(rgba: &mut [u8], size: usize, cx: f32, cy: f32, rx: f32, ry: f32, color: [u8; 4]) {
     for y in 0..size {
         for x in 0..size {
             let dx = (x as f32 + 0.5 - cx) / rx;
