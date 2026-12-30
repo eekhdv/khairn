@@ -15,3 +15,5 @@ Durable, hard-to-reverse engineering decisions for **Khairn** (`khairn`). Every 
 | [0007](0007-macos-native-support.md) | Support native macOS 14.2+ alongside Linux (CoreAudio Tap, Keychain, Metal) | accepted | 2026-12-27 |
 | [0008](0008-pure-neutral-lavender-sage-hero-stage.md) | Adopt Pure Neutral theme with soft lavender & sage-mint hero recording stage | accepted | 2026-12-29 |
 | [0009](0009-fast-multilingual-local-stt-backends.md) | Fast multilingual local STT backends (EN/RU benchmark) | accepted | 2026-12-30 |
+| [0010](0010-tactile-instrument-redesign-pebble-dock.md) | Tactile instrument redesign with Warm Chalk, Matte Graphite, and Pebble Dock | accepted | 2026-12-30 |
+| [0011](0011-metadata-call-detection-and-auto-record.md) | Metadata-only call detection, Auto-Record state machine, and 3-state tray | accepted | 2026-12-30 |

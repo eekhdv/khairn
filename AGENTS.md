@@ -65,7 +65,7 @@ Violating any of these requires stopping and getting explicit user approval + a 
 
 - **Rust**: `#![forbid(unsafe_code)]` by default (`unsafe` isolated to FFI adapters with `// SAFETY:` comments). Use `thiserror` in `crates/*` (never `anyhow` in library APIs). Zero `.unwrap()` / `.expect()` in production paths. Structured `tracing` logs with `skip(...)` on transcripts, notes, and PCM audio.
 - **TypeScript / React**: Use **`pnpm`** exclusively. `strict: true`, `noUncheckedIndexedAccess: true`, zero `any`. Named exports only (no `export default` except tool configs). All Tauri IPC calls strictly wrapped in `apps/desktop/src/shared/api/`.
-- **UI & Calm HIG Design** ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)): Pure Neutral tokens from `styles/tokens.css` with solid soft lavender (`--accent-primary`) & sage-mint (`--accent-sage`) accents, max `68ch` notes canvas, Right Rail hidden when idle, zero neon/purple gradients, zero empty-state boxes during calls, zero toast spam.
+- **UI & Tactile Instrument Design** ([`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md)): Warm Chalk / Matte Graphite tokens from `styles/tokens.css`, semantic Khairn logo colors (periwinkle, sage, lavender, coral), borderless hairline canvas, `56px` collapsible rail, Floating Frosted Pebble Dock, Right Rail hidden when idle, local font stacks only (zero Google Fonts), zero empty-state boxes during calls.
 - **SQL**: Forward-only numbered migrations, `WAL` + `foreign_keys = ON`, parameterized queries only, UTC epoch milliseconds (`INTEGER NOT NULL`).
 - **Tests**: Co-locate unit tests (`#[cfg(test)] mod tests`, `*.test.ts(x)`). All default tests MUST pass offline with zero mic, GPU, or network required (`WavReplayAudioAdapter` + `Mock*Engine`).
 
