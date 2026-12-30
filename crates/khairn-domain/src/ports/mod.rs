@@ -8,4 +8,4 @@ pub use inference_port::{EmbeddingEngine, InferencePriority, LlmEngine, LlmReque
 pub use storage_port::{
     ContextCardRepository, KnowledgeStore, MeetingRepository, SettingsRepository,
 };
-pub use stt_port::SttEngine;
+pub use stt_port::{StreamingSttSession, SttEngine};

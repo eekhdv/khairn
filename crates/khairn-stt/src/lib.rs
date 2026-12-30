@@ -21,8 +21,8 @@ pub use parakeet_adapter::{
 pub use stabilizer::TranscriptStabilizer;
 pub use tinyasr_adapter::{
     default_tinyasr_files, discover_tinyasr_runtime, format_tinyasr_words, resample_to_16khz,
-    TinyAsrRuntimeConfig, TinyAsrSttEngine, TINYASR_LID_FILENAME, TINYASR_MODEL_FILENAME,
-    TINYASR_VAD_FILENAME,
+    StreamingSegmentTracker, TinyAsrRuntimeConfig, TinyAsrStreamingSession, TinyAsrSttEngine,
+    TINYASR_LID_FILENAME, TINYASR_MODEL_FILENAME, TINYASR_VAD_FILENAME,
 };
 pub use vad_gate::VadGate;
 pub use whisper_cpp_adapter::{

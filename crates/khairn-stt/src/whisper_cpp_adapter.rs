@@ -290,6 +290,10 @@ pub(crate) fn write_mono_pcm16_wav(
 }
 
 impl SttEngine for WhisperCppEngine {
+    fn engine_id(&self) -> &str {
+        "whisper-cpp"
+    }
+
     #[tracing::instrument(skip(self, frame), fields(meeting_id = %meeting_id, speaker = frame.speaker.as_str(), lang = %self.language))]
     fn transcribe_frame(
         &self,

@@ -14,4 +14,4 @@ Durable, hard-to-reverse engineering decisions for **Khairn** (`khairn`). Every 
 | [0006](0006-calm-minimalist-hig-design-system.md) | Adopt calm minimalist HIG + Foresight design system | accepted | 2026-12-26 |
 | [0007](0007-macos-native-support.md) | Support native macOS 14.2+ alongside Linux (CoreAudio Tap, Keychain, Metal) | accepted | 2026-12-27 |
 | [0008](0008-pure-neutral-lavender-sage-hero-stage.md) | Adopt Pure Neutral theme with soft lavender & sage-mint hero recording stage | accepted | 2026-12-29 |
-| [0009](0009-fast-multilingual-local-stt-backends.md) | Fast multilingual local STT backends (EN/RU benchmark) | proposed | 2026-12-30 |
+| [0009](0009-fast-multilingual-local-stt-backends.md) | Fast multilingual local STT backends (EN/RU benchmark) | accepted | 2026-12-30 |

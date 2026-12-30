@@ -1,7 +1,7 @@
 # ADR-0009: Fast multilingual local STT backends (EN/RU benchmark)
 
 **Date**: 2026-12-30
-**Status**: proposed
+**Status**: accepted
 **Deciders**: Khairn maintainer
 
 ## Context
@@ -12,7 +12,7 @@ GitHub issue #4 tracks benchmarking `dkaraush/tinyasr` (`en-ru-uk.tzf`, Apache-2
 
 ## Decision
 
-Proposed tier mapping for v0.5.0 (pending maintainer sign-off before implementing issue #5):
+Accepted tier mapping for v0.5.0 (Option A):
 
 1. Use `tinyasr` (`en-ru-uk.tzf` + `silero_vad.onnx` + `tinylid.bin`) as the default local STT backend for `Lite` and `Balanced`, compiled directly into Khairn with `set_context` biasing fed from the meeting title and rolling transcript prompt.
 2. Keep `whisper-large-v3-turbo-q8_0.bin` as the `Pro` default for unhinted intra-sentence EN/RU code-switching, where it scored the lowest mixed WER (`3.3%`). Keep existing installed `whisper.cpp` models recognized as valid fallbacks so v0.4.0 users do not lose working setups.

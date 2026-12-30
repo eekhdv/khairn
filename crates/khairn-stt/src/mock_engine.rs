@@ -31,6 +31,10 @@ impl MockSttEngine {
 }
 
 impl SttEngine for MockSttEngine {
+    fn engine_id(&self) -> &str {
+        "mock-stt"
+    }
+
     #[tracing::instrument(skip(self, frame), fields(meeting_id = %meeting_id, speaker = frame.speaker.as_str()))]
     fn transcribe_frame(
         &self,

@@ -266,6 +266,10 @@ impl ParakeetSttEngine {
 }
 
 impl SttEngine for ParakeetSttEngine {
+    fn engine_id(&self) -> &str {
+        "parakeet-v3"
+    }
+
     #[tracing::instrument(skip(self, frame), fields(meeting_id = %meeting_id, speaker = frame.speaker.as_str(), provider = %self.provider))]
     fn transcribe_frame(
         &self,

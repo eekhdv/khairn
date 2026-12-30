@@ -15,7 +15,8 @@ use khairn_domain::{
 use khairn_inference::resolve_embedding_engine_with_models_dir;
 use khairn_rag::ContextCardGate;
 use khairn_stt::{
-    discover_whisper_runtime_for_profile, TranscriptStabilizer, VadGate, WhisperCppEngine,
+    discover_parakeet_runtime, discover_tinyasr_runtime, discover_whisper_runtime_for_profile,
+    ParakeetSttEngine, TinyAsrSttEngine, TranscriptStabilizer, VadGate, WhisperCppEngine,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -258,18 +259,95 @@ fn parse_meeting_id(raw: &str) -> Result<MeetingId, IpcError> {
     })
 }
 
-/// Returns a real profile-matched local Whisper STT engine when installed.
+/// Determines which local STT backend matches Option A (`ADR-0009`) for the active profile.
+fn resolve_live_stt_kind(
+    models_dir: &std::path::Path,
+    profile: khairn_domain::HardwareProfile,
+) -> Option<&'static str> {
+    let has_tinyasr = discover_tinyasr_runtime(models_dir).is_some();
+    let has_whisper = discover_whisper_runtime_for_profile(models_dir, profile).is_some();
+    let has_parakeet = discover_parakeet_runtime(models_dir).is_some();
+    match profile {
+        khairn_domain::HardwareProfile::Lite | khairn_domain::HardwareProfile::Balanced => {
+            if has_tinyasr {
+                Some("tinyasr")
+            } else if has_whisper {
+                Some("whisper-cpp")
+            } else if has_parakeet {
+                Some("parakeet-v3")
+            } else {
+                None
+            }
+        }
+        khairn_domain::HardwareProfile::Pro => {
+            if has_whisper {
+                Some("whisper-cpp")
+            } else if has_tinyasr {
+                Some("tinyasr")
+            } else if has_parakeet {
+                Some("parakeet-v3")
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Returns a real profile-matched local STT engine when installed.
+/// Option A (`ADR-0009`): Lite and Balanced prefer `tinyasr`, Pro prefers Whisper Turbo.
 /// Never falls back to mock demo transcripts during live microphone or system-audio capture.
 fn resolve_live_stt_engine(
     models_dir: &std::path::Path,
     profile: khairn_domain::HardwareProfile,
     language: &str,
 ) -> Option<Box<dyn SttEngine>> {
-    let cfg = discover_whisper_runtime_for_profile(models_dir, profile)?;
-    let engine = WhisperCppEngine::new(cfg.binary_path, cfg.model_path)
-        .ok()?
-        .with_language(language);
-    Some(Box::new(engine))
+    match resolve_live_stt_kind(models_dir, profile)? {
+        "tinyasr" => {
+            let cfg = discover_tinyasr_runtime(models_dir)?;
+            let engine = TinyAsrSttEngine::from_config(&cfg, 4)
+                .ok()?
+                .with_language(language);
+            Some(Box::new(engine))
+        }
+        "whisper-cpp" => {
+            let cfg = discover_whisper_runtime_for_profile(models_dir, profile)?;
+            let engine = WhisperCppEngine::new(cfg.binary_path, cfg.model_path)
+                .ok()?
+                .with_language(language);
+            Some(Box::new(engine))
+        }
+        "parakeet-v3" => {
+            let cfg = discover_parakeet_runtime(models_dir)?;
+            let engine = ParakeetSttEngine::new(cfg).ok()?.with_threads(4);
+            Some(Box::new(engine))
+        }
+        _ => None,
+    }
+}
+
+fn build_stt_context_prompt(title: &str, rolling_prompt: &str) -> Option<String> {
+    let clean_title = title.trim();
+    let use_title = !clean_title.is_empty() && clean_title != "Untitled Meeting";
+    let clean_roll = rolling_prompt.trim();
+    let combined = match (use_title, !clean_roll.is_empty()) {
+        (true, true) => format!("{clean_title}. {clean_roll}"),
+        (true, false) => clean_title.to_owned(),
+        (false, true) => clean_roll.to_owned(),
+        (false, false) => return None,
+    };
+    let char_count = combined.chars().count();
+    if char_count <= 240 {
+        return Some(combined);
+    }
+    let kept: String = combined
+        .chars()
+        .rev()
+        .take(240)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    Some(kept.trim_start().to_owned())
 }
 
 fn append_rolling_prompt(rolling: &mut String, segment_text: &str) {
@@ -304,32 +382,44 @@ struct LiveCommitContext<'a> {
     rolling_prompt: &'a mut String,
 }
 
+fn handle_emitted_segment(seg: TranscriptSegment, ctx: &mut LiveCommitContext<'_>) -> bool {
+    if !seg.is_final {
+        emit_transcript_segment(ctx.app, ctx.meeting_id.clone(), seg);
+        return false;
+    }
+    if seg.text.trim().is_empty() {
+        return false;
+    }
+    if let Err(err) = ctx.db.append_segment(&seg) {
+        tracing::warn!("failed persisting live segment: {err}");
+        return false;
+    }
+    append_rolling_prompt(ctx.rolling_prompt, &seg.text);
+    emit_transcript_segment(ctx.app, ctx.meeting_id.clone(), seg);
+    if let Some(emb) = ctx.embedder {
+        if let Ok(segs) = ctx.db.list_segments(ctx.meeting_id) {
+            if let Ok(Some(card)) =
+                ctx.gate
+                    .evaluate_window(ctx.meeting_id, &segs, now_ms(), ctx.db, emb)
+            {
+                if ctx.db.save_context_card(&card).is_ok() {
+                    emit_context_card(ctx.app, ctx.meeting_id.clone(), card);
+                }
+            }
+        }
+    }
+    true
+}
+
 fn commit_live_buffer(stt: &dyn SttEngine, frame: &AudioFrame, ctx: &mut LiveCommitContext<'_>) {
     let prompt_opt = (!ctx.rolling_prompt.is_empty()).then_some(ctx.rolling_prompt.as_str());
     match stt.transcribe_frame_with_prompt(ctx.meeting_id, frame, prompt_opt) {
         Ok(Some(seg)) if !seg.text.trim().is_empty() => {
-            if let Err(err) = ctx.db.append_segment(&seg) {
-                tracing::warn!("failed persisting live segment: {err}");
-                return;
-            }
-            append_rolling_prompt(ctx.rolling_prompt, &seg.text);
-            emit_transcript_segment(ctx.app, ctx.meeting_id.clone(), seg);
-            if let Some(emb) = ctx.embedder {
-                if let Ok(segs) = ctx.db.list_segments(ctx.meeting_id) {
-                    if let Ok(Some(card)) =
-                        ctx.gate
-                            .evaluate_window(ctx.meeting_id, &segs, now_ms(), ctx.db, emb)
-                    {
-                        if ctx.db.save_context_card(&card).is_ok() {
-                            emit_context_card(ctx.app, ctx.meeting_id.clone(), card);
-                        }
-                    }
-                }
-            }
+            let _ = handle_emitted_segment(seg, ctx);
         }
         Ok(_) => {}
         Err(err) => {
-            tracing::warn!("local whisper transcription failed: {err}");
+            tracing::warn!("local stt transcription failed: {err}");
         }
     }
 }
@@ -425,6 +515,7 @@ pub fn meeting_start(
         let worker_app = app.clone();
         let worker_db = state.db.clone();
         let worker_meeting_id = meeting.id.clone();
+        let worker_meeting_title = meeting.title.clone();
         let worker_models_dir = state.paths.models_dir.clone();
         let worker_data_dir = state.paths.data_dir.clone();
         let worker_summarizing = Arc::clone(&state.summarizing_meetings);
@@ -443,12 +534,29 @@ pub fn meeting_start(
                 let stt_app = worker_app.clone();
                 let stt_db = worker_db.clone();
                 let stt_mid = worker_meeting_id.clone();
+                let stt_title = worker_meeting_title.clone();
                 let stt_settings = worker_settings.clone();
                 let stt_models_dir = worker_models_dir.clone();
 
                 let jh = thread::spawn(move || {
                     let mut self_buf = SpeakerUtteranceBuffer::new(Speaker::SelfUser);
                     let mut remote_buf = SpeakerUtteranceBuffer::new(Speaker::RemoteParticipants);
+                    let mut self_stream = stt
+                        .start_streaming_session(Speaker::SelfUser)
+                        .ok()
+                        .flatten();
+                    let mut remote_stream = stt
+                        .start_streaming_session(Speaker::RemoteParticipants)
+                        .ok()
+                        .flatten();
+                    if let Some(seed) = build_stt_context_prompt(&stt_title, "") {
+                        if let Some(ref mut s) = self_stream {
+                            s.set_prompt(Some(&seed));
+                        }
+                        if let Some(ref mut s) = remote_stream {
+                            s.set_prompt(Some(&seed));
+                        }
+                    }
                     let mut gate = ContextCardGate::default();
                     let embedder = resolve_embedding_engine_with_models_dir(
                         &stt_settings,
@@ -468,12 +576,60 @@ pub fn meeting_start(
                     };
 
                     while let Ok(frame) = rx.recv() {
-                        let ready = match frame.speaker {
-                            Speaker::SelfUser => self_buf.ingest(&frame),
-                            Speaker::RemoteParticipants => remote_buf.ingest(&frame),
+                        let stream_opt = match frame.speaker {
+                            Speaker::SelfUser => self_stream.as_mut(),
+                            Speaker::RemoteParticipants => remote_stream.as_mut(),
                         };
-                        if let Some(buf_frame) = ready {
-                            commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
+                        if let Some(stream) = stream_opt {
+                            match stream.push_frame(&stt_mid, &frame) {
+                                Ok(segments) => {
+                                    let mut committed_any = false;
+                                    for seg in segments {
+                                        if handle_emitted_segment(seg, &mut commit_ctx) {
+                                            committed_any = true;
+                                        }
+                                    }
+                                    if committed_any {
+                                        let next_ctx = build_stt_context_prompt(
+                                            &stt_title,
+                                            commit_ctx.rolling_prompt,
+                                        );
+                                        if let Some(ref mut s) = self_stream {
+                                            s.set_prompt(next_ctx.as_deref());
+                                        }
+                                        if let Some(ref mut s) = remote_stream {
+                                            s.set_prompt(next_ctx.as_deref());
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    tracing::warn!("streaming stt frame failed: {err}");
+                                }
+                            }
+                        } else {
+                            let ready = match frame.speaker {
+                                Speaker::SelfUser => self_buf.ingest(&frame),
+                                Speaker::RemoteParticipants => remote_buf.ingest(&frame),
+                            };
+                            if let Some(buf_frame) = ready {
+                                commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
+                            }
+                        }
+                    }
+
+                    for stream in [self_stream.as_mut(), remote_stream.as_mut()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        match stream.finish(&stt_mid) {
+                            Ok(segments) => {
+                                for seg in segments {
+                                    let _ = handle_emitted_segment(seg, &mut commit_ctx);
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!("streaming stt finish failed: {err}");
+                            }
                         }
                     }
 
@@ -487,7 +643,7 @@ pub fn meeting_start(
                 (Some(tx), Some(jh))
             } else {
                 tracing::info!(
-                    "no local whisper model installed; recording audio without live transcription"
+                    "no local speech model installed; recording audio without live transcription"
                 );
                 (None, None)
             };
@@ -962,5 +1118,66 @@ pub fn meeting_open_audio_folder(
             message: format!("Unable to open recordings folder: {err}"),
             retryable: false,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_title_and_rolling_prompt_when_built_then_skips_untitled_and_bounds_length() {
+        assert_eq!(build_stt_context_prompt("Untitled Meeting", ""), None);
+        assert_eq!(
+            build_stt_context_prompt("SQLite migration sync", ""),
+            Some("SQLite migration sync".to_owned())
+        );
+        assert_eq!(
+            build_stt_context_prompt("Untitled Meeting", "staging deploy"),
+            Some("staging deploy".to_owned())
+        );
+        assert_eq!(
+            build_stt_context_prompt("Release prep", "staging deploy"),
+            Some("Release prep. staging deploy".to_owned())
+        );
+        let long_roll = "a".repeat(300);
+        let bounded = build_stt_context_prompt("Title", &long_roll);
+        assert_eq!(bounded.as_deref().map(|s| s.chars().count()), Some(240));
+    }
+
+    #[test]
+    fn given_tinyasr_files_when_resolved_then_lite_and_balanced_prefer_tinyasr() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "khairn-meeting-stt-test-{}-{unique}",
+            std::process::id()
+        ));
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+
+        assert_eq!(
+            resolve_live_stt_kind(&dir, khairn_domain::HardwareProfile::Lite),
+            None
+        );
+
+        assert!(std::fs::write(dir.join(khairn_stt::TINYASR_MODEL_FILENAME), b"tzf").is_ok());
+        assert!(std::fs::write(dir.join(khairn_stt::TINYASR_VAD_FILENAME), b"vad").is_ok());
+        assert_eq!(
+            resolve_live_stt_kind(&dir, khairn_domain::HardwareProfile::Lite),
+            Some("tinyasr")
+        );
+        assert_eq!(
+            resolve_live_stt_kind(&dir, khairn_domain::HardwareProfile::Balanced),
+            Some("tinyasr")
+        );
+        // Pro falls back to tinyasr when no Whisper model is installed.
+        assert_eq!(
+            resolve_live_stt_kind(&dir, khairn_domain::HardwareProfile::Pro),
+            Some("tinyasr")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

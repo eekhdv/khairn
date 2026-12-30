@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use khairn_domain::{
-    normalize_stt_language, AudioFrame, MeetingId, SegmentId, SttEngine, SttError,
-    TranscriptSegment,
+    normalize_stt_language, AudioFrame, MeetingId, SegmentId, Speaker, StreamingSttSession,
+    SttEngine, SttError, TranscriptSegment,
 };
 
+use crate::vad_gate::VadGate;
 use crate::whisper_cpp_adapter::normalize_pcm_for_stt;
 
 pub const TINYASR_MODEL_FILENAME: &str = "en-ru-uk.tzf";
@@ -274,6 +275,10 @@ impl TinyAsrSttEngine {
 }
 
 impl SttEngine for TinyAsrSttEngine {
+    fn engine_id(&self) -> &str {
+        "tinyasr"
+    }
+
     fn transcribe_frame(
         &self,
         meeting_id: &MeetingId,
@@ -290,6 +295,284 @@ impl SttEngine for TinyAsrSttEngine {
     ) -> Result<Option<TranscriptSegment>, SttError> {
         let (segment, _) = self.transcribe_frame_detailed(meeting_id, frame, prompt)?;
         Ok(segment)
+    }
+
+    fn start_streaming_session<'a>(
+        &'a self,
+        speaker: Speaker,
+    ) -> Result<Option<Box<dyn StreamingSttSession + 'a>>, SttError> {
+        Ok(Some(Box::new(TinyAsrStreamingSession::new(self, speaker)?)))
+    }
+}
+
+/// Maps `tinyasr::Event` updates into Khairn partial/final `TranscriptSegment`s while keeping
+/// one stable `SegmentId` across every partial update and final commit of an utterance.
+#[derive(Debug, Clone)]
+pub struct StreamingSegmentTracker {
+    speaker: Speaker,
+    base_ms: i64,
+    open_segment_id: Option<SegmentId>,
+    last_partial_text: String,
+    last_partial_start_ms: i64,
+    last_partial_end_ms: i64,
+}
+
+impl StreamingSegmentTracker {
+    pub fn new(speaker: Speaker, base_ms: i64) -> Self {
+        Self {
+            speaker,
+            base_ms,
+            open_segment_id: None,
+            last_partial_text: String::new(),
+            last_partial_start_ms: base_ms,
+            last_partial_end_ms: base_ms,
+        }
+    }
+
+    pub fn set_base_ms(&mut self, base_ms: i64) {
+        self.base_ms = base_ms;
+    }
+
+    fn word_span_ms(&self, words: &[tinyasr::Word]) -> (i64, i64) {
+        let start_s = words.first().map(|w| w.start).unwrap_or(0.0).max(0.0);
+        let end_s = words.last().map(|w| w.end).unwrap_or(start_s).max(start_s);
+        let start_ms = self
+            .base_ms
+            .saturating_add((start_s * 1000.0).round() as i64);
+        let end_ms = self.base_ms.saturating_add((end_s * 1000.0).round() as i64);
+        (start_ms, end_ms.max(start_ms))
+    }
+
+    pub fn apply_events(
+        &mut self,
+        meeting_id: &MeetingId,
+        events: Vec<tinyasr::Event>,
+    ) -> Vec<TranscriptSegment> {
+        let mut out = Vec::new();
+        for event in events {
+            match event {
+                tinyasr::Event::Commit(words) => {
+                    let text = format_tinyasr_words(&words);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let (start_ms, end_ms) = self.word_span_ms(&words);
+                    let id = self.open_segment_id.take().unwrap_or_default();
+                    self.last_partial_text.clear();
+                    self.last_partial_start_ms = end_ms;
+                    self.last_partial_end_ms = end_ms;
+                    out.push(TranscriptSegment {
+                        id,
+                        meeting_id: meeting_id.clone(),
+                        speaker: self.speaker,
+                        text,
+                        start_ms,
+                        end_ms,
+                        is_final: true,
+                    });
+                }
+                tinyasr::Event::Partial { open, tail } => {
+                    let mut combined = Vec::with_capacity(open.len() + tail.len());
+                    combined.extend(open);
+                    combined.extend(tail);
+                    let text = format_tinyasr_words(&combined);
+                    if text.is_empty() || text == self.last_partial_text {
+                        continue;
+                    }
+                    let (start_ms, end_ms) = self.word_span_ms(&combined);
+                    let id = self
+                        .open_segment_id
+                        .get_or_insert_with(SegmentId::new)
+                        .clone();
+                    self.last_partial_text = text.clone();
+                    self.last_partial_start_ms = start_ms;
+                    self.last_partial_end_ms = end_ms;
+                    out.push(TranscriptSegment {
+                        id,
+                        meeting_id: meeting_id.clone(),
+                        speaker: self.speaker,
+                        text,
+                        start_ms,
+                        end_ms,
+                        is_final: false,
+                    });
+                }
+                tinyasr::Event::Eou { .. } | tinyasr::Event::Replace(_) => {}
+            }
+        }
+        out
+    }
+
+    pub fn finalize_open(&mut self, meeting_id: &MeetingId) -> Option<TranscriptSegment> {
+        let id = self.open_segment_id.take()?;
+        let text = std::mem::take(&mut self.last_partial_text);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(TranscriptSegment {
+            id,
+            meeting_id: meeting_id.clone(),
+            speaker: self.speaker,
+            text: trimmed.to_owned(),
+            start_ms: self.last_partial_start_ms,
+            end_ms: self.last_partial_end_ms.max(self.last_partial_start_ms),
+            is_final: true,
+        })
+    }
+}
+
+const AUTO_LID_MIN_VOICED_SAMPLES: usize = 8_000; // 0.5s @ 16 kHz
+const AUTO_LID_MIN_BUFFER_SAMPLES: usize = 24_000; // 1.5s @ 16 kHz
+const AUTO_IDLE_PRE_ROLL_SAMPLES: usize = 8_000; // 0.5s @ 16 kHz
+
+/// Stateful per-speaker streaming session backed by `tinyasr::Session`.
+pub struct TinyAsrStreamingSession<'a> {
+    engine: &'a TinyAsrSttEngine,
+    session: Option<tinyasr::Session<'a>>,
+    tracker: StreamingSegmentTracker,
+    pending_auto_pcm: Vec<f32>,
+    voiced_samples: usize,
+    session_origin_ms: Option<i64>,
+    pending_prompt: Option<String>,
+    vad: VadGate,
+}
+
+impl<'a> TinyAsrStreamingSession<'a> {
+    pub fn new(engine: &'a TinyAsrSttEngine, speaker: Speaker) -> Result<Self, SttError> {
+        let session = if engine.language != "auto" {
+            let opt = tinyasr::Options {
+                beam: engine.beam,
+                ..Default::default()
+            };
+            Some(
+                tinyasr::Session::new(&engine.models, &engine.language, opt)
+                    .map_err(|err| SttError::Failed(format!("init tinyasr session: {err}")))?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            engine,
+            session,
+            tracker: StreamingSegmentTracker::new(speaker, 0),
+            pending_auto_pcm: Vec::new(),
+            voiced_samples: 0,
+            session_origin_ms: None,
+            pending_prompt: None,
+            vad: VadGate::default(),
+        })
+    }
+
+    fn apply_prompt_to_session(session: &mut tinyasr::Session<'a>, prompt: Option<&str>) {
+        if let Some(ctx) = prompt.map(str::trim).filter(|s| !s.is_empty()) {
+            session.set_context(&[(ctx, 1.5)], tinyasr::DEFAULT_CONTEXT_SCORE);
+        } else {
+            session.set_context(&[], tinyasr::DEFAULT_CONTEXT_SCORE);
+        }
+    }
+
+    fn maybe_init_auto_session(
+        &mut self,
+        meeting_id: &MeetingId,
+        force: bool,
+    ) -> Result<Vec<TranscriptSegment>, SttError> {
+        if self.session.is_some() || self.pending_auto_pcm.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ready = if force {
+            self.voiced_samples > 0
+        } else {
+            self.voiced_samples >= AUTO_LID_MIN_VOICED_SAMPLES
+                && self.pending_auto_pcm.len() >= AUTO_LID_MIN_BUFFER_SAMPLES
+        };
+        if !ready {
+            return Ok(Vec::new());
+        }
+        let lang = self.engine.detect_language(&self.pending_auto_pcm);
+        let opt = tinyasr::Options {
+            beam: self.engine.beam,
+            ..Default::default()
+        };
+        let mut session = tinyasr::Session::new(&self.engine.models, &lang, opt)
+            .map_err(|err| SttError::Failed(format!("init auto tinyasr session: {err}")))?;
+        Self::apply_prompt_to_session(&mut session, self.pending_prompt.as_deref());
+        if let Some(origin) = self.session_origin_ms {
+            self.tracker.set_base_ms(origin);
+        }
+        let buffered = std::mem::take(&mut self.pending_auto_pcm);
+        let events = session.push(&buffered);
+        self.session = Some(session);
+        Ok(self.tracker.apply_events(meeting_id, events))
+    }
+}
+
+impl StreamingSttSession for TinyAsrStreamingSession<'_> {
+    fn set_prompt(&mut self, prompt: Option<&str>) {
+        self.pending_prompt = prompt
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(ref mut session) = self.session {
+            Self::apply_prompt_to_session(session, self.pending_prompt.as_deref());
+        }
+    }
+
+    #[tracing::instrument(skip(self, frame), fields(meeting_id = %meeting_id, speaker = self.tracker.speaker.as_str()))]
+    fn push_frame(
+        &mut self,
+        meeting_id: &MeetingId,
+        frame: &AudioFrame,
+    ) -> Result<Vec<TranscriptSegment>, SttError> {
+        if frame.samples.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.session_origin_ms.is_none() {
+            self.session_origin_ms = Some(frame.start_ms);
+            self.tracker.set_base_ms(frame.start_ms);
+        }
+        let resampled = resample_to_16khz(&frame.samples, frame.sample_rate_hz);
+        if let Some(ref mut session) = self.session {
+            let events = session.push(&resampled);
+            return Ok(self.tracker.apply_events(meeting_id, events));
+        }
+
+        let is_speech = self.vad.is_speech(&resampled);
+        if is_speech {
+            self.voiced_samples = self.voiced_samples.saturating_add(resampled.len());
+        }
+        self.pending_auto_pcm.extend_from_slice(&resampled);
+
+        // Keep silent idle channels bounded to a 0.5s pre-roll buffer.
+        if self.voiced_samples == 0 && self.pending_auto_pcm.len() > AUTO_IDLE_PRE_ROLL_SAMPLES {
+            let drop_count = self.pending_auto_pcm.len() - AUTO_IDLE_PRE_ROLL_SAMPLES;
+            self.pending_auto_pcm.drain(..drop_count);
+            let drop_ms = i64::try_from(drop_count as u64 * 1000 / u64::from(tinyasr::SAMPLE_RATE))
+                .unwrap_or(0);
+            let next_origin = self
+                .session_origin_ms
+                .unwrap_or(frame.start_ms)
+                .saturating_add(drop_ms);
+            self.session_origin_ms = Some(next_origin);
+            self.tracker.set_base_ms(next_origin);
+        }
+
+        self.maybe_init_auto_session(meeting_id, false)
+    }
+
+    #[tracing::instrument(skip(self), fields(meeting_id = %meeting_id, speaker = self.tracker.speaker.as_str()))]
+    fn finish(&mut self, meeting_id: &MeetingId) -> Result<Vec<TranscriptSegment>, SttError> {
+        let mut out = self.maybe_init_auto_session(meeting_id, true)?;
+        if let Some(ref mut session) = self.session {
+            let events = session.finish();
+            out.extend(self.tracker.apply_events(meeting_id, events));
+        }
+        if let Some(tail) = self.tracker.finalize_open(meeting_id) {
+            out.push(tail);
+        }
+        self.pending_auto_pcm.clear();
+        self.voiced_samples = 0;
+        Ok(out)
     }
 }
 
@@ -393,5 +676,116 @@ mod tests {
 
         let down = resample_to_16khz(&vec![0.5; 480], 48_000);
         assert_eq!(down.len(), 160);
+    }
+
+    #[test]
+    fn given_partial_then_commit_events_when_tracked_then_reuses_segment_id_and_dedups() {
+        let mid = MeetingId::new();
+        let mut tracker = StreamingSegmentTracker::new(Speaker::SelfUser, 5_000);
+
+        let w = |text: &str, start: f32, end: f32, join: bool| tinyasr::Word {
+            text: text.to_owned(),
+            start,
+            end,
+            join,
+        };
+
+        let p1 = tracker.apply_events(
+            &mid,
+            vec![tinyasr::Event::Partial {
+                open: vec![w("Hello", 0.2, 0.5, false)],
+                tail: vec![],
+            }],
+        );
+        assert_eq!(p1.len(), 1);
+        assert!(!p1[0].is_final);
+        assert_eq!(p1[0].start_ms, 5_200);
+        assert_eq!(p1[0].end_ms, 5_500);
+        let id = p1[0].id.clone();
+
+        // Identical partial update is deduplicated.
+        let dup = tracker.apply_events(
+            &mid,
+            vec![tinyasr::Event::Partial {
+                open: vec![w("Hello", 0.2, 0.5, false)],
+                tail: vec![],
+            }],
+        );
+        assert!(dup.is_empty());
+
+        // Updated partial keeps exact same SegmentId.
+        let p2 = tracker.apply_events(
+            &mid,
+            vec![tinyasr::Event::Partial {
+                open: vec![w("Hello", 0.2, 0.5, false)],
+                tail: vec![w("team.", 0.6, 0.9, false)],
+            }],
+        );
+        assert_eq!(p2.len(), 1);
+        assert!(!p2[0].is_final);
+        assert_eq!(p2[0].id, id);
+        assert_eq!(p2[0].text, "Hello team.");
+
+        // Commit finalizes using the exact same SegmentId and clears open state.
+        let fin = tracker.apply_events(
+            &mid,
+            vec![tinyasr::Event::Commit(vec![
+                w("Hello", 0.2, 0.5, false),
+                w("team.", 0.6, 0.9, false),
+            ])],
+        );
+        assert_eq!(fin.len(), 1);
+        assert!(fin[0].is_final);
+        assert_eq!(fin[0].id, id);
+        assert_eq!(fin[0].speaker, Speaker::SelfUser);
+        assert!(tracker.finalize_open(&mid).is_none());
+    }
+
+    #[test]
+    fn given_open_partial_on_finish_when_finalized_then_commits_without_orphan() {
+        let mid = MeetingId::new();
+        let mut tracker = StreamingSegmentTracker::new(Speaker::RemoteParticipants, 1_000);
+        let p = tracker.apply_events(
+            &mid,
+            vec![tinyasr::Event::Partial {
+                open: vec![tinyasr::Word {
+                    text: "Trailing".to_owned(),
+                    start: 1.0,
+                    end: 1.4,
+                    join: false,
+                }],
+                tail: vec![],
+            }],
+        );
+        assert_eq!(p.len(), 1);
+        let open_id = p[0].id.clone();
+
+        let empty_commit = tracker.apply_events(&mid, vec![tinyasr::Event::Commit(vec![])]);
+        assert!(empty_commit.is_empty());
+
+        let flushed = tracker.finalize_open(&mid);
+        assert!(matches!(
+            flushed,
+            Some(TranscriptSegment {
+                id,
+                speaker: Speaker::RemoteParticipants,
+                text,
+                is_final: true,
+                start_ms: 2_000,
+                end_ms: 2_400,
+                ..
+            }) if id == open_id && text == "Trailing"
+        ));
+        assert!(tracker.finalize_open(&mid).is_none());
+    }
+
+    #[test]
+    fn given_mock_engine_when_checked_then_reports_id_and_no_streaming_session() {
+        let mock = crate::MockSttEngine::new();
+        assert_eq!(mock.engine_id(), "mock-stt");
+        assert!(matches!(
+            mock.start_streaming_session(Speaker::SelfUser),
+            Ok(None)
+        ));
     }
 }

@@ -27,7 +27,7 @@ pub use notes::{DiffOp, DiffOpKind, EnhancedBlock, ShorthandBlock};
 pub use ports::{
     AudioCapturePort, AudioFrame, ContextCardRepository, EmbeddingEngine, InferencePriority,
     KnowledgeStore, LlmEngine, LlmRequest, LlmResponse, MeetingRepository, SettingsRepository,
-    SttEngine,
+    StreamingSttSession, SttEngine,
 };
 pub use settings::{
     default_stt_language, normalize_stt_language, HardwareProfile, HardwareProfileProbe,

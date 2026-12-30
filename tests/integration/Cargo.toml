@@ -17,6 +17,10 @@ path = "rag_eval_test.rs"
 name = "multimodal_phase5_test"
 path = "multimodal_phase5_test.rs"
 
+[[test]]
+name = "stt_streaming_test"
+path = "stt_streaming_test.rs"
+
 [lints]
 workspace = true
 
@@ -29,3 +33,4 @@ khairn-rag.workspace = true
 khairn-storage.workspace = true
 khairn-stt.workspace = true
 tempfile.workspace = true
+tinyasr.workspace = true
