@@ -5,6 +5,7 @@ interface AudioSourcePopoverProps {
   captureMode: CaptureMode;
   isRecording: boolean;
   levels: AudioLevels;
+  openUp?: boolean;
   onCaptureModeChange: (mode: CaptureMode) => void;
 }
 
@@ -16,28 +17,16 @@ const SOURCE_OPTIONS: Array<{ value: CaptureMode; label: string; description: st
 
 function ChevronDownIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path
-        d="M3 4.5L6 7.5L9 4.5"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+      <path d="M3 4.5L6 7.5L9 4.5" />
     </svg>
   );
 }
 
 function CheckIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M3.5 8.5L6.5 11.5L12.5 4.5"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
     </svg>
   );
 }
@@ -46,6 +35,7 @@ export function AudioSourcePopover({
   captureMode,
   isRecording,
   levels,
+  openUp = true,
   onCaptureModeChange,
 }: AudioSourcePopoverProps) {
   const [open, setOpen] = useState(false);
@@ -59,8 +49,7 @@ export function AudioSourcePopover({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listboxId = useId();
 
-  const currentOption =
-    SOURCE_OPTIONS.find((o) => o.value === captureMode) ?? SOURCE_OPTIONS[0];
+  const currentOption = SOURCE_OPTIONS.find((o) => o.value === captureMode) ?? SOURCE_OPTIONS[0];
   const micActive = levels.micRms > 0.03;
   const remoteActive = levels.systemRms > 0.03;
 
@@ -121,14 +110,14 @@ export function AudioSourcePopover({
       <button
         ref={triggerRef}
         type="button"
-        className="khairn-source-chip"
+        className="khairn-dock-chip"
         aria-label="Audio source"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         onClick={handleToggle}
       >
-        <span className="khairn-sage-dot" aria-hidden="true" />
+        <span className="khairn-led-dot" aria-hidden="true" />
         <span>{currentOption?.label ?? "Mic + System"}</span>
         <ChevronDownIcon />
       </button>
@@ -138,7 +127,7 @@ export function AudioSourcePopover({
           id={listboxId}
           role="listbox"
           aria-label="Select audio source"
-          className="khairn-source-popover"
+          className={`khairn-popover${openUp ? " khairn-popover-up" : ""}`}
         >
           {SOURCE_OPTIONS.map((option, index) => {
             const selected = option.value === captureMode;
@@ -157,12 +146,12 @@ export function AudioSourcePopover({
               >
                 <span style={{ display: "grid", gap: "1px", minWidth: 0 }}>
                   <span style={{ fontWeight: selected ? 600 : 500 }}>{option.label}</span>
-                  <span style={{ fontSize: "var(--text-xs)", color: "var(--text-muted)" }}>
+                  <span style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
                     {option.description}
                   </span>
                 </span>
                 {selected && (
-                  <span style={{ color: "var(--accent-sage-text)", display: "inline-flex", flexShrink: 0 }}>
+                  <span style={{ color: "var(--sage)", display: "inline-flex", flexShrink: 0 }}>
                     <CheckIcon />
                   </span>
                 )}
@@ -172,13 +161,13 @@ export function AudioSourcePopover({
 
           {isRecording && (
             <div className="khairn-source-meta">
-              <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
                 <span
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
-                    color: micActive ? "var(--accent-sage-text)" : "var(--text-muted)",
+                    color: micActive ? "var(--sage-text)" : "var(--ink-muted)",
                   }}
                 >
                   <span aria-hidden="true">{micActive ? "●" : "○"}</span>
@@ -190,7 +179,7 @@ export function AudioSourcePopover({
                       display: "inline-flex",
                       alignItems: "center",
                       gap: "5px",
-                      color: remoteActive ? "var(--accent-sage-text)" : "var(--text-muted)",
+                      color: remoteActive ? "var(--sage-text)" : "var(--ink-muted)",
                     }}
                   >
                     <span aria-hidden="true">{remoteActive ? "●" : "○"}</span>

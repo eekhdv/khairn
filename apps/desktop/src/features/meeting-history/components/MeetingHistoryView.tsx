@@ -330,11 +330,9 @@ export function MeetingHistoryView({
           <section
             aria-label="Meeting summary"
             style={{
-              padding: "var(--space-4)",
-              marginBottom: "var(--space-6)",
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--border-hairline)",
-              background: "var(--bg-elevated)",
+              padding: "var(--space-3) 0 var(--space-4)",
+              marginBottom: "var(--space-5)",
+              borderBottom: "1px solid var(--hairline)",
             }}
           >
             <h2

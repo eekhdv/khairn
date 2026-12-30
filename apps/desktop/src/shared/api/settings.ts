@@ -1,5 +1,6 @@
 import { callIpc, subscribeIpc } from "./client";
 import type {
+  AutoRecordMode,
   HardwareProfile,
   HardwareProfileProbe,
   ImportedModelResponse,
@@ -12,6 +13,7 @@ import type {
   SttLanguage,
   ThemePreference,
   UserSettings,
+  WatchedAppRule,
 } from "./types";
 
 let fallbackSettings: UserSettings = {
@@ -21,6 +23,18 @@ let fallbackSettings: UserSettings = {
   loopbackEndpoint: null,
   sttLanguage: "auto",
   openQuickNotesOnRecord: true,
+  autoRecordEnabled: false,
+  autoRecordMode: "ask",
+  autoRecordGraceSecs: 20,
+  watchedApps: [
+    { id: "zoom", label: "Zoom", enabled: true, isCustom: false },
+    { id: "browser", label: "Browser calls", enabled: true, isCustom: false },
+    { id: "teams", label: "Teams", enabled: true, isCustom: false },
+    { id: "slack", label: "Slack", enabled: true, isCustom: false },
+    { id: "discord", label: "Discord", enabled: false, isCustom: false },
+  ],
+  suppressedApps: [],
+  followDeviceSwitches: true,
 };
 
 function buildFallbackStatus(): RuntimeStatus {
@@ -47,6 +61,12 @@ export async function updateSettings(input: {
   theme?: ThemePreference;
   sttLanguage?: SttLanguage;
   openQuickNotesOnRecord?: boolean;
+  autoRecordEnabled?: boolean;
+  autoRecordMode?: AutoRecordMode;
+  autoRecordGraceSecs?: number;
+  watchedApps?: WatchedAppRule[];
+  suppressedApps?: string[];
+  followDeviceSwitches?: boolean;
 }): Promise<UserSettings> {
   return callIpc<UserSettings>(
     "settings_update",

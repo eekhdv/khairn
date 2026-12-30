@@ -1,5 +1,14 @@
 export type CaptureMode = "dual" | "micOnly" | "replay";
 export type MeetingState = "recording" | "stopped";
+export type RecordingTrigger = "manual" | "auto";
+export type AutoRecordMode = "ask" | "auto";
+export type AutoRecordPhase =
+  | "idle"
+  | "armed"
+  | "prompting"
+  | "recording"
+  | "endingGrace"
+  | "cooldown";
 export type Speaker = "selfUser" | "remoteParticipants";
 export type HardwareProfile = "lite" | "balanced" | "pro";
 export type ThemePreference = "system" | "light" | "dark";
@@ -20,6 +29,51 @@ export interface IpcErrorInfo {
   retryable: boolean;
 }
 
+export interface WatchedAppRule {
+  id: string;
+  label: string;
+  enabled: boolean;
+  isCustom: boolean;
+}
+
+export interface DetectedCall {
+  appId: string;
+  appLabel: string;
+  processName: string;
+  pid?: number | null;
+}
+
+export interface AutoRecordStatus {
+  phase: AutoRecordPhase;
+  enabled: boolean;
+  mode: AutoRecordMode;
+  activeCall: DetectedCall | null;
+  triggerSource: RecordingTrigger | null;
+  graceRemainingSecs: number | null;
+  graceTotalSecs: number;
+  cooldownUntilMs: number | null;
+  suppressedApps: string[];
+  suppressionNotice: string | null;
+}
+
+export interface AutoRecordPromptPayload {
+  kind: "ask" | "autoStarted" | "discarded" | "hidden";
+  appLabel: string;
+  meetingId: string | null;
+  message: string;
+  autoHideMs: number;
+}
+
+export interface MicMeterPayload {
+  micRms: number;
+}
+
+export interface DiscardMeetingResponse {
+  discarded: boolean;
+  suppressedApp: string | null;
+  suppressionNotice: string | null;
+}
+
 export interface MeetingSummary {
   id: string;
   title: string;
@@ -31,6 +85,8 @@ export interface MeetingSummary {
   segmentCount: number;
   shorthandCount: number;
   summary?: string | null;
+  triggerSource?: RecordingTrigger;
+  detectedApp?: string | null;
 }
 
 export interface MeetingDetail {
@@ -44,6 +100,8 @@ export interface MeetingDetail {
   audioPath: string | null;
   profileUsed: string;
   summary?: string | null;
+  triggerSource?: RecordingTrigger;
+  detectedApp?: string | null;
 }
 
 export interface MeetingSummaryEvent {
@@ -178,6 +236,12 @@ export interface UserSettings {
   loopbackEndpoint: string | null;
   sttLanguage?: SttLanguage;
   openQuickNotesOnRecord?: boolean;
+  autoRecordEnabled?: boolean;
+  autoRecordMode?: AutoRecordMode;
+  autoRecordGraceSecs?: number;
+  watchedApps?: WatchedAppRule[];
+  suppressedApps?: string[];
+  followDeviceSwitches?: boolean;
 }
 
 export interface ProfilePackStatus {

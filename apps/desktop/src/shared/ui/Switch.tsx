@@ -1,6 +1,9 @@
+export type SwitchTone = "periwinkle" | "sage";
+
 interface SwitchProps {
   id?: string;
   checked: boolean;
+  tone?: SwitchTone;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   "aria-labelledby"?: string;
@@ -11,6 +14,7 @@ interface SwitchProps {
 export function Switch({
   id,
   checked,
+  tone = "periwinkle",
   onChange,
   disabled = false,
   ...ariaProps
@@ -22,11 +26,9 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       disabled={disabled}
-      className="khairn-switch"
+      className={`khairn-pebble-switch tone-${tone}`}
       onClick={() => onChange(!checked)}
       {...ariaProps}
-    >
-      <span className="khairn-switch-thumb" aria-hidden="true" />
-    </button>
+    />
   );
 }

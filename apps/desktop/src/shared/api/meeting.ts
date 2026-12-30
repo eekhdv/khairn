@@ -2,11 +2,13 @@ import { callIpc, subscribeIpc } from "./client";
 import type {
   AudioLevels,
   CaptureMode,
+  DiscardMeetingResponse,
   MeetingDetail,
   MeetingDetailPayload,
   MeetingState,
   MeetingSummary,
   MeetingSummaryEvent,
+  RecordingTrigger,
 } from "./types";
 
 const mockMeetings: MeetingSummary[] = [];
@@ -15,6 +17,8 @@ export async function startMeeting(input: {
   title?: string;
   captureMode: CaptureMode;
   resumeDraftMeetingId?: string;
+  triggerSource?: RecordingTrigger;
+  detectedApp?: string;
 }): Promise<MeetingSummary> {
   return callIpc<MeetingSummary>(
     "meeting_start",
@@ -114,6 +118,20 @@ export async function stopMeeting(meetingId: string): Promise<MeetingSummary> {
       found.state = "stopped";
       found.endedAtMs = Date.now();
       return { ...found };
+    },
+  );
+}
+
+export async function discardMeeting(meetingId: string): Promise<DiscardMeetingResponse> {
+  return callIpc<DiscardMeetingResponse>(
+    "meeting_discard",
+    { input: { meetingId } },
+    () => {
+      const idx = mockMeetings.findIndex((m) => m.id === meetingId);
+      if (idx >= 0) {
+        mockMeetings.splice(idx, 1);
+      }
+      return { discarded: true, suppressedApp: null, suppressionNotice: null };
     },
   );
 }

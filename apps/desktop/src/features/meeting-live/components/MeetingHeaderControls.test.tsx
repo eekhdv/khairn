@@ -1,95 +1,71 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MeetingHeaderControls } from "./MeetingHeaderControls";
+import { isRefusalSummary } from "./meetingSummaryGuard";
 
 describe("MeetingHeaderControls", () => {
-  it("keeps top bar quiet on Meeting tab even while recording, and shows Stop pill on other tabs", () => {
+  it("shows Last meeting strip popover, keeps top bar quiet on Meeting, and shows Stop pill on other views", () => {
     const onStop = vi.fn();
+    const onOpenLastMeeting = vi.fn();
 
     const { rerender } = render(
       <MeetingHeaderControls
         title="Weekly Sync"
         activeSection="live"
-        sidebarOpen={true}
+        sidebarOpen={false}
         isRecording={false}
         elapsedMs={0}
+        lastMeeting={{
+          id: "m-1",
+          title: "Design Critique",
+          state: "stopped",
+          captureMode: "dual",
+          startedAtMs: new Date(2026, 11, 29, 11, 44).getTime(),
+          endedAtMs: new Date(2026, 11, 29, 11, 44, 9).getTime(),
+          audioRetained: true,
+          segmentCount: 0,
+          shorthandCount: 0,
+          summary: "The provided transcript contains only a greeting.",
+        }}
         onStop={onStop}
         onToggleSidebar={vi.fn()}
+        onOpenLastMeeting={onOpenLastMeeting}
+      />,
+    );
+
+    expect(
+      isRefusalSummary("The provided transcript contains only a greeting."),
+    ).toBe(true);
+    expect(screen.getByTestId("sidebar-toggle-divider")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Last meeting:/i }));
+    expect(screen.getByText("Design Critique")).toBeInTheDocument();
+    expect(screen.getByText("9s · Audio only")).toBeInTheDocument();
+    expect(screen.queryByText(/The provided transcript/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Open in History/i }));
+    expect(onOpenLastMeeting).toHaveBeenCalledWith("m-1");
+
+    rerender(
+      <MeetingHeaderControls
+        title="Weekly Sync"
+        activeSection="history"
+        sidebarOpen={true}
+        isRecording={true}
+        isMac={false}
+        elapsedMs={12_000}
+        onStop={onStop}
+        onToggleSidebar={vi.fn()}
+        onToggleQa={vi.fn()}
       />,
     );
 
     expect(screen.queryByTestId("sidebar-toggle-divider")).not.toBeInTheDocument();
-    expect(screen.getByText("Meeting")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Stop/ })).not.toBeInTheDocument();
-
-    rerender(
-      <MeetingHeaderControls
-        title="Weekly Sync"
-        activeSection="live"
-        sidebarOpen={true}
-        isRecording={true}
-        elapsedMs={12_000}
-        onStop={onStop}
-        onToggleSidebar={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Meeting")).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("Weekly Sync")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Stop/ })).not.toBeInTheDocument();
-
-    rerender(
-      <MeetingHeaderControls
-        title="Weekly Sync"
-        activeSection="history"
-        sidebarOpen={false}
-        isRecording={true}
-        elapsedMs={12_000}
-        onStop={onStop}
-        onToggleSidebar={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId("sidebar-toggle-divider")).toBeInTheDocument();
     expect(screen.getByText("History")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Collapse sidebar" })).toHaveAttribute(
+      "title",
+      "Collapse sidebar (Ctrl+\\)",
+    );
     fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
     expect(onStop).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows section title on History and wires warning + Settings + Ask buttons with Linux tooltips", () => {
-    const onOpenModelsSettings = vi.fn();
-    const onToggleQa = vi.fn();
-
-    render(
-      <MeetingHeaderControls
-        title="Meeting number 3"
-        activeSection="history"
-        sidebarOpen={false}
-        isRecording={false}
-        isMac={false}
-        elapsedMs={0}
-        showModelWarning={true}
-        onStop={vi.fn()}
-        onToggleSidebar={vi.fn()}
-        onOpenModelsSettings={onOpenModelsSettings}
-        onToggleQa={onToggleQa}
-      />,
-    );
-
-    expect(screen.queryByDisplayValue("Meeting number 3")).not.toBeInTheDocument();
-    expect(screen.getByText("History")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute(
-      "title",
-      "Expand sidebar (Ctrl+\\)",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Local model setup needed" }));
-    expect(onOpenModelsSettings).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-    expect(onOpenModelsSettings).toHaveBeenCalledTimes(2);
-
-    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
-    expect(onToggleQa).toHaveBeenCalledTimes(1);
   });
 });

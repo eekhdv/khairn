@@ -174,10 +174,8 @@ export function KnowledgeBaseView({
               <li
                 key={hit.chunkId}
                 style={{
-                  padding: "var(--space-2) var(--space-3)",
-                  border: "1px solid var(--border-hairline)",
-                  borderRadius: "var(--radius-md)",
-                  background: "var(--bg-canvas)",
+                  padding: "var(--space-2) 0",
+                  borderBottom: "1px solid var(--hairline)",
                   fontSize: "var(--text-sm)",
                   overflowWrap: "break-word",
                 }}

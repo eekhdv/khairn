@@ -1,7 +1,15 @@
-import { formatElapsed } from "@/shared/lib/format-timestamp";
+import { useEffect, useRef, useState } from "react";
+import type { MeetingSummary } from "@/shared/api/types";
+import {
+  formatDuration,
+  formatElapsed,
+  formatMeetingDateTime,
+  pluralize,
+} from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
+import { isRefusalSummary } from "./meetingSummaryGuard";
 
-type SectionKey = "live" | "history" | "knowledge";
+type SectionKey = "live" | "history" | "knowledge" | "settings";
 
 interface MeetingHeaderControlsProps {
   title: string;
@@ -11,10 +19,11 @@ interface MeetingHeaderControlsProps {
   isMac?: boolean;
   elapsedMs: number;
   showModelWarning?: boolean;
-  onTitleChange?: (title: string) => void;
+  lastMeeting?: MeetingSummary | null;
   onStop: () => void;
   onToggleSidebar: () => void;
   onOpenModelsSettings?: () => void;
+  onOpenLastMeeting?: (meetingId: string) => void;
   onToggleQa?: () => void;
 }
 
@@ -22,14 +31,18 @@ const SECTION_LABELS: Record<SectionKey, string> = {
   live: "Meeting",
   history: "History",
   knowledge: "Knowledge",
+  settings: "Settings",
 };
 
 function CairnMark() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-      <ellipse cx="12" cy="17.5" rx="7.5" ry="3.4" fill="#7C8CE8" />
-      <ellipse cx="12" cy="11.8" rx="9" ry="2.2" fill="#78C7A8" />
-      <ellipse cx="12.5" cy="6.8" rx="5.2" ry="2.5" fill="#C4B5FD" />
+    <svg width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path d="M5.5 23.5C5.5 19.8 10.2 17.8 16.2 17.8C22.2 17.8 26.5 20.1 26.5 23.6C26.5 26.9 21.8 29 15.8 29C9.8 29 5.5 27.1 5.5 23.5Z" fill="#6B7CE0" />
+      <path d="M6.3 22.1C8.8 20.7 13.4 20.8 17.1 22.4C20.5 23.8 23.8 23.7 26.1 22.3C25.2 19.5 21.2 17.8 16.2 17.8C11.1 17.8 7.3 19.4 6.3 22.1Z" fill="#909EF0" />
+      <path d="M3.2 15.3C3.2 13.6 9.1 12.8 16 12.8C22.9 12.8 28.8 13.7 28.8 15.3C28.8 16.9 22.9 17.6 16 17.6C9.1 17.6 3.2 16.9 3.2 15.3Z" fill="#3F9E7E" />
+      <path d="M4.2 14.8C8.6 14 14.5 14.2 19.5 15.1C23.5 15.8 26.5 15.7 28.4 15C27.5 13.6 22.2 12.8 16 12.8C9.8 12.8 5.2 13.6 4.2 14.8Z" fill="#75C1A6" />
+      <path d="M9.6 8.8C9.6 6.2 13.8 4.2 18.8 4.2C22.3 4.2 23.6 5.6 23.2 7.7C22.7 10.4 19.1 12.4 14.6 12.4C11.1 12.4 9.6 11.1 9.6 8.8Z" fill="#9D8CF2" />
+      <path d="M10.4 7.7C13.2 6.8 16.2 7.5 18.8 8.3C20.9 9 22.4 8.5 23.2 7.3C23.5 5.4 22.1 4.2 18.8 4.2C14.7 4.2 11.4 5.7 10.4 7.7Z" fill="#C4B8FA" />
     </svg>
   );
 }
@@ -41,28 +54,15 @@ function SidebarToggleIcon({ sidebarOpen }: { sidebarOpen: boolean }) {
       height="16"
       viewBox="0 0 16 16"
       fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
       aria-hidden="true"
       data-sidebar-state={sidebarOpen ? "open" : "closed"}
     >
-      <rect
-        x="1.75"
-        y="2.5"
-        width="12.5"
-        height="11"
-        rx="2"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
+      <rect x="2" y="2.5" width="12" height="11" rx="2.5" />
       {!sidebarOpen && (
-        <line
-          data-testid="sidebar-toggle-divider"
-          x1="6"
-          y1="2.5"
-          x2="6"
-          y2="13.5"
-          stroke="currentColor"
-          strokeWidth="1.4"
-        />
+        <line data-testid="sidebar-toggle-divider" x1="6" y1="2.5" x2="6" y2="13.5" />
       )}
     </svg>
   );
@@ -70,48 +70,88 @@ function SidebarToggleIcon({ sidebarOpen }: { sidebarOpen: boolean }) {
 
 function WarningIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M8 2.2L14 13H2L8 2.2Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <line x1="8" y1="6.3" x2="8" y2="9.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M8 2.2L14 13H2L8 2.2Z" strokeLinejoin="round" />
+      <line x1="8" y1="6.3" x2="8" y2="9.4" strokeLinecap="round" />
       <circle cx="8" cy="11.2" r="0.75" fill="currentColor" />
     </svg>
   );
 }
 
-function SettingsIcon() {
+function SparkIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.35" />
-      <path
-        d="M8 2.1V3.5M8 12.5V13.9M2.1 8H3.5M12.5 8H13.9M3.8 3.8L4.8 4.8M11.2 11.2L12.2 12.2M12.2 3.8L11.2 4.8M4.8 11.2L3.8 12.2"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-      />
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 1.5L9.5 6.5L14.5 8L9.5 9.5L8 14.5L6.5 9.5L1.5 8L6.5 6.5L8 1.5Z" />
     </svg>
+  );
+}
+
+function shortDate(timestampMs: number): string {
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(
+    new Date(timestampMs),
   );
 }
 
 export function MeetingHeaderControls({
   activeSection = "live",
-  sidebarOpen = true,
+  sidebarOpen = false,
   isRecording,
   isMac = true,
   elapsedMs,
   showModelWarning = false,
+  lastMeeting = null,
   onStop,
   onToggleSidebar,
   onOpenModelsSettings,
+  onOpenLastMeeting,
   onToggleQa,
 }: MeetingHeaderControlsProps) {
+  const [lastOpen, setLastOpen] = useState(false);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+
   const sidebarShortcut = isMac ? "⌘\\" : "Ctrl+\\";
-  const settingsShortcut = isMac ? "⌘," : "Ctrl+,";
   const askShortcut = isMac ? "⌘K" : "Ctrl+K";
+
+  useEffect(() => {
+    if (!lastOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (actionsRef.current && !actionsRef.current.contains(event.target as Node)) {
+        setLastOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLastOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [lastOpen]);
+
+  const lastDuration = lastMeeting
+    ? formatDuration(lastMeeting.startedAtMs, lastMeeting.endedAtMs)
+    : null;
+  const lastSummaryClean = lastMeeting?.summary?.trim() ?? "";
+  const showLastSummary = lastSummaryClean.length > 0 && !isRefusalSummary(lastSummaryClean);
+  const lastStripMeta = lastMeeting
+    ? lastDuration
+      ? `${shortDate(lastMeeting.startedAtMs)} · ${lastDuration}`
+      : shortDate(lastMeeting.startedAtMs)
+    : null;
+  const lastPopoverMeta = lastMeeting
+    ? [
+        lastDuration ?? null,
+        lastMeeting.segmentCount > 0
+          ? pluralize(lastMeeting.segmentCount, "segment")
+          : "Audio only",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   return (
     <header className="khairn-topbar">
@@ -120,7 +160,11 @@ export function MeetingHeaderControls({
           type="button"
           className="khairn-icon-btn"
           aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-          title={sidebarOpen ? `Collapse sidebar (${sidebarShortcut})` : `Expand sidebar (${sidebarShortcut})`}
+          title={
+            sidebarOpen
+              ? `Collapse sidebar (${sidebarShortcut})`
+              : `Expand sidebar (${sidebarShortcut})`
+          }
           onClick={onToggleSidebar}
         >
           <SidebarToggleIcon sidebarOpen={sidebarOpen} />
@@ -128,61 +172,98 @@ export function MeetingHeaderControls({
 
         <div className="khairn-topbar-brand">
           <CairnMark />
-          <span style={{ fontWeight: 600, fontSize: "var(--text-md)", letterSpacing: "-0.01em" }}>
-            khairn
-          </span>
+          <span>khairn</span>
         </div>
 
-        <span
-          style={{
-            fontSize: "var(--text-base)",
-            fontWeight: 600,
-            color: "var(--text-primary)",
-            minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {SECTION_LABELS[activeSection]}
-        </span>
+        <span className="khairn-header-sep" aria-hidden="true" />
+        <span className="khairn-view-crumb">{SECTION_LABELS[activeSection]}</span>
       </div>
 
-      <div className="khairn-topbar-actions">
+      <div className="khairn-topbar-actions" ref={actionsRef}>
+        {lastMeeting && lastStripMeta && onOpenLastMeeting && (
+          <>
+            <button
+              type="button"
+              className="khairn-last-strip"
+              aria-expanded={lastOpen}
+              aria-label={`Last meeting: ${lastStripMeta}`}
+              onClick={() => setLastOpen((v) => !v)}
+            >
+              <span className="khairn-last-strip-label">Last:</span>
+              <span className="mono">{lastStripMeta}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+
+            {lastOpen && (
+              <div className="khairn-popover khairn-popover-down-right" role="dialog" aria-label="Last meeting details">
+                <div className="khairn-popover-header">
+                  <span>Last recording</span>
+                  <span className="mono">{formatMeetingDateTime(lastMeeting.startedAtMs)}</span>
+                </div>
+                <div style={{ padding: "8px 10px 10px", display: "grid", gap: "4px" }}>
+                  <div style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--ink-primary)" }}>
+                    {lastMeeting.title}
+                  </div>
+                  <div className="mono" style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
+                    {lastPopoverMeta}
+                  </div>
+                  {showLastSummary && (
+                    <div
+                      style={{
+                        fontSize: "12px",
+                        color: "var(--ink-secondary)",
+                        lineHeight: 1.45,
+                        marginTop: "2px",
+                      }}
+                    >
+                      {lastSummaryClean}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="khairn-source-option"
+                  onClick={() => {
+                    setLastOpen(false);
+                    onOpenLastMeeting(lastMeeting.id);
+                  }}
+                >
+                  <span>Open in History</span>
+                  <span style={{ color: "var(--sage-text)" }} aria-hidden="true">→</span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
         {showModelWarning && onOpenModelsSettings && (
           <button
             type="button"
             className="khairn-icon-btn khairn-warning-btn"
             aria-label="Local model setup needed"
-            title="Local model setup needed — open Settings"
+            title="Local model setup needed. Open Settings"
             onClick={onOpenModelsSettings}
           >
             <WarningIcon />
           </button>
         )}
 
-        {!sidebarOpen && onOpenModelsSettings && (
+        {onToggleQa && (
           <button
             type="button"
-            className="khairn-icon-btn"
-            aria-label="Open Settings"
-            title={`Settings (${settingsShortcut})`}
-            onClick={onOpenModelsSettings}
+            className="khairn-ask-btn"
+            title={`Ask (${askShortcut})`}
+            onClick={onToggleQa}
           >
-            <SettingsIcon />
+            <SparkIcon />
+            <span>Ask</span>
           </button>
-        )}
-
-        {onToggleQa && (
-          <Button variant="quiet" title={`Ask (${askShortcut})`} onClick={onToggleQa}>
-            Ask
-          </Button>
         )}
 
         {isRecording && activeSection !== "live" && (
           <Button variant="recording" onClick={onStop}>
             <span className="khairn-rec-dot" aria-hidden="true" />
-            <span className="tabular-nums">{formatElapsed(elapsedMs)}</span>
+            <span className="mono">{formatElapsed(elapsedMs)}</span>
             <span>Stop</span>
           </Button>
         )}

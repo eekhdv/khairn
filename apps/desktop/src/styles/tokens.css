@@ -1,47 +1,81 @@
-/* Khairn Design System Tokens — docs/DESIGN_SYSTEM.md (ADR-0008) */
+/* Khairn Tactile Instrument Design Tokens — docs/DESIGN_SYSTEM.md (ADR-0010) */
 
 :root {
-  /* Pure Neutral Light Theme (zero-blue, zero-olive) */
-  --bg-canvas: #fafafa;
-  --bg-sidebar: #f3f3f4;
+  /* Light Mode — Warm Chalk (zero blue cast) */
+  --bg-canvas: #f7f6f3;
+  --bg-rail: #efeee9;
   --bg-surface: #ffffff;
-  --bg-active-pill: #e6e6e8;
-  --bg-keycap: #ececee;
-  --border-hairline: #e6e6e8;
-  --accent-primary: #6e61d6;
-  --accent-primary-halo: #ece8fd;
-  --accent-sage: #3f9e7e;
-  --accent-sage-soft: #e6f5ef;
-  --accent-sage-text: #2b755c;
-  --status-recording: #d96574;
-  --status-recording-halo: #fbecef;
-  --text-primary: #18181b;
-  --text-muted: #686870;
-  --hero-icon-color: #ffffff;
+  --bg-dock: rgba(255, 255, 255, 0.82);
+  --bg-popover: rgba(255, 255, 255, 0.92);
+  --bg-subtle: rgba(24, 24, 27, 0.045);
+  --bg-subtle-hover: rgba(24, 24, 27, 0.075);
+  --hairline: rgba(24, 24, 27, 0.08);
+  --hairline-strong: rgba(24, 24, 27, 0.13);
 
-  /* Backwards-compatible semantic aliases */
-  --bg-elevated: var(--bg-surface);
-  --bg-backdrop: rgba(20, 20, 21, 0.38);
-  --ink-primary: var(--text-primary);
+  --ink-primary: #18181b;
   --ink-secondary: #52525b;
-  --ink-muted: var(--text-muted);
+  --ink-muted: #6e6e6a;
+
+  /* Semantic Khairn Logo Palette */
+  --periwinkle: #6b7ce0;
+  --periwinkle-hover: #5b6cd4;
+  --periwinkle-lip: #4f5ec2;
+  --periwinkle-soft: rgba(107, 124, 224, 0.12);
+
+  --sage: #3f9e7e;
+  --sage-soft: #e6f5ef;
+  --sage-text: #2c7a60;
+
+  --lavender: #9d8cf2;
+  --lavender-soft: rgba(157, 140, 242, 0.14);
+  --lavender-text: #6b57d6;
+
+  --coral: #d96574;
+  --coral-hover: #c85665;
+  --coral-halo: rgba(217, 101, 116, 0.16);
+
+  /* Optical Elevation & Hardware Materiality */
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --dock-shadow: 0 12px 32px -6px rgba(24, 24, 27, 0.1), 0 2px 8px -2px rgba(24, 24, 27, 0.05), 0 0 0 1px rgba(24, 24, 27, 0.07);
+  --groove-bg: #e5e4de;
+  --groove-shadow: inset 0 1.5px 3px rgba(24, 24, 27, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.75);
+  --pebble-thumb: #ffffff;
+  --pebble-shadow: 0 1.5px 3px rgba(24, 24, 27, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  /* Legacy Semantic Aliases (secondary views & Quick Notes stay cohesive) */
+  --bg-sidebar: var(--bg-rail);
+  --bg-active-pill: var(--bg-subtle-hover);
+  --bg-keycap: rgba(24, 24, 27, 0.06);
+  --border-hairline: var(--hairline);
+  --accent-primary: var(--periwinkle);
+  --accent-primary-halo: var(--periwinkle-soft);
+  --accent-sage: var(--sage);
+  --accent-sage-soft: var(--sage-soft);
+  --accent-sage-text: var(--sage-text);
+  --status-recording: var(--coral);
+  --status-recording-halo: var(--coral-halo);
+  --text-primary: var(--ink-primary);
+  --text-muted: var(--ink-muted);
+  --hero-icon-color: #ffffff;
+  --bg-elevated: var(--bg-surface);
+  --bg-backdrop: rgba(20, 20, 21, 0.36);
   --ink-on-accent: #ffffff;
-  --border-control: rgba(24, 24, 27, 0.38);
-  --accent-cairn: var(--accent-primary);
-  --accent-cairn-soft: var(--accent-primary-halo);
+  --border-control: rgba(24, 24, 27, 0.22);
+  --accent-cairn: var(--periwinkle);
+  --accent-cairn-soft: var(--periwinkle-soft);
   --diff-added-wash: rgba(63, 158, 126, 0.14);
-  --signal-recording: var(--status-recording);
-  --signal-live: var(--accent-sage);
-  --signal-live-soft: var(--accent-sage-soft);
+  --signal-recording: var(--coral);
+  --signal-live: var(--sage);
+  --signal-live-soft: var(--sage-soft);
   --signal-warning: #925806;
   --signal-warning-soft: rgba(146, 88, 6, 0.12);
   --signal-error: #c23b4a;
   --signal-error-soft: rgba(194, 59, 74, 0.1);
-  --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --shadow-elevated: var(--dock-shadow);
 
-  /* Typography */
-  --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Two-Voice Local Typography (Zero external font requests) */
+  --font-sans: "Plus Jakarta Sans", "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
   --text-md: 0.875rem;
@@ -68,88 +102,149 @@
 
   /* Motion */
   --ease-cairn: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-bounce: cubic-bezier(0.34, 1.4, 0.64, 1);
   --duration-micro: 160ms;
   --duration-panel: 240ms;
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-theme="system"] {
-    /* Pure Neutral Graphite Dark Theme (zero-blue, zero-olive) */
+    /* Dark Mode — Matte Graphite (zero blue cast) */
     --bg-canvas: #141415;
-    --bg-sidebar: #1a1a1b;
+    --bg-rail: #19191b;
     --bg-surface: #202022;
-    --bg-active-pill: #2a2a2d;
-    --bg-keycap: #2a2a2d;
-    --border-hairline: #2e2e30;
-    --accent-primary: #8b7ce8;
-    --accent-primary-halo: #2a2a2d;
-    --accent-sage: #75c1a6;
-    --accent-sage-soft: #1c2925;
-    --accent-sage-text: #75c1a6;
-    --status-recording: #df6877;
-    --status-recording-halo: #2d1e22;
-    --text-primary: #f4f4f5;
-    --text-muted: #9a9aa0;
-    --hero-icon-color: #ffffff;
+    --bg-dock: rgba(32, 32, 35, 0.84);
+    --bg-popover: rgba(30, 30, 33, 0.94);
+    --bg-subtle: rgba(244, 244, 245, 0.055);
+    --bg-subtle-hover: rgba(244, 244, 245, 0.09);
+    --hairline: rgba(244, 244, 245, 0.08);
+    --hairline-strong: rgba(244, 244, 245, 0.14);
 
-    /* Backwards-compatible semantic aliases */
+    --ink-primary: #f4f4f5;
+    --ink-secondary: #c4c4ca;
+    --ink-muted: #9a9aa0;
+
+    --periwinkle: #7d8cf5;
+    --periwinkle-hover: #8c99f8;
+    --periwinkle-lip: #5d6bd1;
+    --periwinkle-soft: rgba(125, 140, 245, 0.16);
+
+    --sage: #75c1a6;
+    --sage-soft: #1a2b26;
+    --sage-text: #8ad0b7;
+
+    --lavender: #b5a6fa;
+    --lavender-soft: rgba(181, 166, 250, 0.14);
+    --lavender-text: #c5b9fc;
+
+    --coral: #e87a88;
+    --coral-hover: #ee8b98;
+    --coral-halo: rgba(232, 122, 136, 0.18);
+
+    --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --dock-shadow: 0 16px 36px -6px rgba(0, 0, 0, 0.55), 0 2px 10px -2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --groove-bg: #0f0f10;
+    --groove-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.65), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    --pebble-thumb: #e8e8ec;
+    --pebble-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
+    --bg-sidebar: var(--bg-rail);
+    --bg-active-pill: var(--bg-subtle-hover);
+    --bg-keycap: rgba(244, 244, 245, 0.08);
+    --border-hairline: var(--hairline);
+    --accent-primary: var(--periwinkle);
+    --accent-primary-halo: var(--periwinkle-soft);
+    --accent-sage: var(--sage);
+    --accent-sage-soft: var(--sage-soft);
+    --accent-sage-text: var(--sage-text);
+    --status-recording: var(--coral);
+    --status-recording-halo: var(--coral-halo);
+    --text-primary: var(--ink-primary);
+    --text-muted: var(--ink-muted);
     --bg-elevated: var(--bg-surface);
     --bg-backdrop: rgba(0, 0, 0, 0.6);
-    --ink-primary: var(--text-primary);
-    --ink-secondary: #c4c4ca;
-    --ink-muted: var(--text-muted);
     --ink-on-accent: #141415;
-    --border-control: rgba(244, 244, 245, 0.36);
-    --accent-cairn: var(--accent-primary);
-    --accent-cairn-soft: rgba(139, 124, 232, 0.16);
+    --border-control: rgba(244, 244, 245, 0.28);
+    --accent-cairn: var(--periwinkle);
+    --accent-cairn-soft: var(--periwinkle-soft);
     --diff-added-wash: rgba(117, 193, 166, 0.16);
-    --signal-recording: var(--status-recording);
-    --signal-live: var(--accent-sage);
-    --signal-live-soft: var(--accent-sage-soft);
+    --signal-recording: var(--coral);
+    --signal-live: var(--sage);
+    --signal-live-soft: var(--sage-soft);
     --signal-warning: #d99b38;
     --signal-warning-soft: rgba(217, 155, 56, 0.16);
     --signal-error: #f07d8b;
     --signal-error-soft: rgba(240, 125, 139, 0.16);
-    --shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.42);
+    --shadow-elevated: var(--dock-shadow);
   }
 }
 
 :root[data-theme="dark"] {
-  /* Pure Neutral Graphite Dark Theme (zero-blue, zero-olive) */
   --bg-canvas: #141415;
-  --bg-sidebar: #1a1a1b;
+  --bg-rail: #19191b;
   --bg-surface: #202022;
-  --bg-active-pill: #2a2a2d;
-  --bg-keycap: #2a2a2d;
-  --border-hairline: #2e2e30;
-  --accent-primary: #8b7ce8;
-  --accent-primary-halo: #2a2a2d;
-  --accent-sage: #75c1a6;
-  --accent-sage-soft: #1c2925;
-  --accent-sage-text: #75c1a6;
-  --status-recording: #df6877;
-  --status-recording-halo: #2d1e22;
-  --text-primary: #f4f4f5;
-  --text-muted: #9a9aa0;
-  --hero-icon-color: #ffffff;
+  --bg-dock: rgba(32, 32, 35, 0.84);
+  --bg-popover: rgba(30, 30, 33, 0.94);
+  --bg-subtle: rgba(244, 244, 245, 0.055);
+  --bg-subtle-hover: rgba(244, 244, 245, 0.09);
+  --hairline: rgba(244, 244, 245, 0.08);
+  --hairline-strong: rgba(244, 244, 245, 0.14);
 
-  /* Backwards-compatible semantic aliases */
+  --ink-primary: #f4f4f5;
+  --ink-secondary: #c4c4ca;
+  --ink-muted: #9a9aa0;
+
+  --periwinkle: #7d8cf5;
+  --periwinkle-hover: #8c99f8;
+  --periwinkle-lip: #5d6bd1;
+  --periwinkle-soft: rgba(125, 140, 245, 0.16);
+
+  --sage: #75c1a6;
+  --sage-soft: #1a2b26;
+  --sage-text: #8ad0b7;
+
+  --lavender: #b5a6fa;
+  --lavender-soft: rgba(181, 166, 250, 0.14);
+  --lavender-text: #c5b9fc;
+
+  --coral: #e87a88;
+  --coral-hover: #ee8b98;
+  --coral-halo: rgba(232, 122, 136, 0.18);
+
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --dock-shadow: 0 16px 36px -6px rgba(0, 0, 0, 0.55), 0 2px 10px -2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --groove-bg: #0f0f10;
+  --groove-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.65), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  --pebble-thumb: #e8e8ec;
+  --pebble-shadow: 0 2px 4px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
+  --bg-sidebar: var(--bg-rail);
+  --bg-active-pill: var(--bg-subtle-hover);
+  --bg-keycap: rgba(244, 244, 245, 0.08);
+  --border-hairline: var(--hairline);
+  --accent-primary: var(--periwinkle);
+  --accent-primary-halo: var(--periwinkle-soft);
+  --accent-sage: var(--sage);
+  --accent-sage-soft: var(--sage-soft);
+  --accent-sage-text: var(--sage-text);
+  --status-recording: var(--coral);
+  --status-recording-halo: var(--coral-halo);
+  --text-primary: var(--ink-primary);
+  --text-muted: var(--ink-muted);
   --bg-elevated: var(--bg-surface);
   --bg-backdrop: rgba(0, 0, 0, 0.6);
-  --ink-primary: var(--text-primary);
-  --ink-secondary: #c4c4ca;
-  --ink-muted: var(--text-muted);
   --ink-on-accent: #141415;
-  --border-control: rgba(244, 244, 245, 0.36);
-  --accent-cairn: var(--accent-primary);
-  --accent-cairn-soft: rgba(139, 124, 232, 0.16);
+  --border-control: rgba(244, 244, 245, 0.28);
+  --accent-cairn: var(--periwinkle);
+  --accent-cairn-soft: var(--periwinkle-soft);
   --diff-added-wash: rgba(117, 193, 166, 0.16);
-  --signal-recording: var(--status-recording);
-  --signal-live: var(--accent-sage);
-  --signal-live-soft: var(--accent-sage-soft);
+  --signal-recording: var(--coral);
+  --signal-live: var(--sage);
+  --signal-live-soft: var(--sage-soft);
   --signal-warning: #d99b38;
   --signal-warning-soft: rgba(217, 155, 56, 0.16);
   --signal-error: #f07d8b;
   --signal-error-soft: rgba(240, 125, 139, 0.16);
-  --shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --shadow-elevated: var(--dock-shadow);
 }

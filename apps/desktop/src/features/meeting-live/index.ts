@@ -1,7 +1,6 @@
 export { AudioSourcePopover } from "./components/AudioSourcePopover";
-export { HeroRecordingStage } from "./components/HeroRecordingStage";
-export { LastMeetingPreviewCard, isRefusalSummary } from "./components/LastMeetingPreviewCard";
 export { LiveTranscriptFooter } from "./components/LiveTranscriptFooter";
 export { MeetingHeaderControls } from "./components/MeetingHeaderControls";
-export { SaveMeetingModal } from "./components/SaveMeetingModal";
+export { isRefusalSummary } from "./components/meetingSummaryGuard";
+export { PebbleDock, type DockSaveFeedback } from "./components/PebbleDock";
 export { TranscriptBar } from "./components/TranscriptBar";

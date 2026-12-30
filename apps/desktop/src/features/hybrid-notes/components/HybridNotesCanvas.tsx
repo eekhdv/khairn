@@ -6,6 +6,8 @@ interface HybridNotesCanvasProps {
   title: string;
   shorthand: ShorthandBlock[];
   enhanced: EnhancedBlock[];
+  metaDateLabel?: string;
+  statusLabel?: string;
   isEnhancing?: boolean;
   footer?: ReactNode | null;
   onTitleChange: (title: string) => void;
@@ -28,13 +30,15 @@ function formatShorthandBlocks(blocks: ShorthandBlock[]): string {
 function autoResizeTextarea(el: HTMLTextAreaElement | null) {
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = `${Math.max(112, el.scrollHeight)}px`;
+  el.style.height = `${Math.max(260, el.scrollHeight)}px`;
 }
 
 export function HybridNotesCanvas({
   title,
   shorthand,
   enhanced,
+  metaDateLabel,
+  statusLabel = "Ready",
   isEnhancing = false,
   footer = null,
   onTitleChange,
@@ -122,7 +126,6 @@ export function HybridNotesCanvas({
     let nextValue: string;
     let nextCursor: number;
     if (afterPrefix.trim().length === 0) {
-      // Pressing Enter on an empty bullet exits bullet continuation cleanly.
       nextValue = editorText.slice(0, lineStart) + editorText.slice(end);
       nextCursor = lineStart;
     } else {
@@ -147,9 +150,17 @@ export function HybridNotesCanvas({
   const expandedBlocks = shorthand.filter((block) => latestByAnchor.has(block.id));
 
   return (
-    <section className="khairn-meeting-card" aria-label="Meeting notes">
+    <section className="khairn-meeting-sheet" aria-label="Meeting notes">
+      {metaDateLabel && (
+        <div className="khairn-meeting-meta mono">
+          <span>{metaDateLabel}</span>
+          <span className="khairn-meta-dot" aria-hidden="true" />
+          <span>{statusLabel}</span>
+        </div>
+      )}
+
       <input
-        className="khairn-meeting-card-title"
+        className="khairn-meeting-sheet-title"
         aria-label="Meeting title"
         placeholder="Untitled Meeting"
         value={title}
@@ -157,14 +168,14 @@ export function HybridNotesCanvas({
         onBlur={onTitleBlur}
       />
 
-      <hr className="khairn-meeting-card-divider" />
+      <hr className="khairn-sheet-hairline" />
 
       <textarea
         ref={textareaRef}
-        className="khairn-meeting-card-notes"
+        className="khairn-meeting-sheet-notes"
         aria-label="Meeting agenda and notes"
         placeholder="Jot agenda bullets before starting..."
-        rows={4}
+        rows={8}
         value={editorText}
         onFocus={() => {
           isFocusedRef.current = true;
@@ -180,15 +191,15 @@ export function HybridNotesCanvas({
       {(isEnhancing || expandedBlocks.length > 0) && (
         <div
           style={{
-            marginTop: "var(--space-4)",
-            paddingTop: "var(--space-3)",
-            borderTop: "1px solid var(--border-hairline)",
+            marginTop: "12px",
+            paddingTop: "12px",
+            borderTop: "1px solid var(--hairline)",
             display: "grid",
-            gap: "var(--space-3)",
+            gap: "12px",
           }}
         >
           {isEnhancing && (
-            <span style={{ color: "var(--accent-sage-text)", fontSize: "var(--text-xs)" }}>
+            <span style={{ color: "var(--sage-text)", fontSize: "var(--text-xs)" }}>
               Enhancing…
             </span>
           )}
@@ -202,7 +213,7 @@ export function HybridNotesCanvas({
                   style={{
                     fontSize: "var(--text-xs)",
                     fontWeight: 600,
-                    color: "var(--text-primary)",
+                    color: "var(--ink-primary)",
                     overflowWrap: "break-word",
                   }}
                 >
@@ -214,8 +225,8 @@ export function HybridNotesCanvas({
                   style={{
                     color: "var(--ink-secondary)",
                     fontSize: "var(--text-sm)",
-                    paddingInlineStart: "var(--space-3)",
-                    borderInlineStart: "2px solid var(--border-hairline)",
+                    paddingInlineStart: "12px",
+                    borderInlineStart: "2px solid var(--hairline)",
                     overflowWrap: "break-word",
                   }}
                 >
