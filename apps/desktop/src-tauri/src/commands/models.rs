@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use flate2::read::GzDecoder;
 use khairn_domain::{
     HardwareProfile, HardwareProfileProbe, InstalledModel, SettingsRepository, UserSettings,
 };
@@ -15,7 +16,11 @@ use khairn_inference::{
     find_embedding_gguf_model, find_gguf_model_for_profile, find_llama_binary,
     find_llama_embedding_binary, probe_hardware, validate_loopback_endpoint, RuntimeStatus,
 };
-use khairn_stt::{default_whisper_filename, discover_whisper_runtime_for_profile};
+use khairn_stt::{
+    default_whisper_filename, discover_parakeet_runtime, discover_tinyasr_runtime,
+    discover_whisper_runtime_for_profile, TINYASR_LID_FILENAME, TINYASR_MODEL_FILENAME,
+    TINYASR_VAD_FILENAME,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
@@ -28,10 +33,6 @@ use crate::ipc_error::IpcError;
 const WHISPER_BASE_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
 const WHISPER_BASE_BYTES: u64 = 147_951_465;
-
-const WHISPER_BALANCED_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
-const WHISPER_BALANCED_BYTES: u64 = 574_041_195;
 
 const WHISPER_PRO_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin";
@@ -58,17 +59,81 @@ const EMBEDDING_GGUF_URL: &str =
 const EMBEDDING_GGUF_BYTES: u64 = 333_590_944;
 const EMBEDDING_GGUF_SIZE_MB: u64 = 318;
 
+const TINYASR_MODEL_URL: &str =
+    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz";
+const TINYASR_MODEL_GZ_BYTES: u64 = 33_400_935;
+const MIN_VALID_TINYASR_MODEL_BYTES: u64 = 20_000_000;
+const TINYASR_MODEL_SIZE_MB: u64 = 32;
+
+const TINYASR_VAD_URL: &str =
+    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz";
+const TINYASR_VAD_GZ_BYTES: u64 = 1_936_861;
+const MIN_VALID_TINYASR_VAD_BYTES: u64 = 1_000_000;
+const TINYASR_VAD_SIZE_MB: u64 = 2;
+
+const TINYASR_LID_URL: &str =
+    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/tinylid.bin.gz";
+const TINYASR_LID_GZ_BYTES: u64 = 3_878_012;
+const MIN_VALID_TINYASR_LID_BYTES: u64 = 2_000_000;
+const TINYASR_LID_SIZE_MB: u64 = 4;
+
+const TINYASR_TOTAL_SIZE_MB: u64 =
+    TINYASR_MODEL_SIZE_MB + TINYASR_VAD_SIZE_MB + TINYASR_LID_SIZE_MB;
+
 const MIN_VALID_WHISPER_BYTES: u64 = 10_000_000;
 const MIN_VALID_GGUF_BYTES: u64 = 50_000_000;
 const CURL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CURL_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(750);
 
+struct TinyAsrComponentSpec {
+    filename: &'static str,
+    label: &'static str,
+    url: &'static str,
+    gz_bytes: u64,
+    min_uncompressed_bytes: u64,
+    size_mb: u64,
+}
+
+const TINYASR_COMPONENTS: &[TinyAsrComponentSpec] = &[
+    TinyAsrComponentSpec {
+        filename: TINYASR_MODEL_FILENAME,
+        label: "speech model",
+        url: TINYASR_MODEL_URL,
+        gz_bytes: TINYASR_MODEL_GZ_BYTES,
+        min_uncompressed_bytes: MIN_VALID_TINYASR_MODEL_BYTES,
+        size_mb: TINYASR_MODEL_SIZE_MB,
+    },
+    TinyAsrComponentSpec {
+        filename: TINYASR_VAD_FILENAME,
+        label: "voice activity model",
+        url: TINYASR_VAD_URL,
+        gz_bytes: TINYASR_VAD_GZ_BYTES,
+        min_uncompressed_bytes: MIN_VALID_TINYASR_VAD_BYTES,
+        size_mb: TINYASR_VAD_SIZE_MB,
+    },
+    TinyAsrComponentSpec {
+        filename: TINYASR_LID_FILENAME,
+        label: "language detection model",
+        url: TINYASR_LID_URL,
+        gz_bytes: TINYASR_LID_GZ_BYTES,
+        min_uncompressed_bytes: MIN_VALID_TINYASR_LID_BYTES,
+        size_mb: TINYASR_LID_SIZE_MB,
+    },
+];
+
+enum SttPackKind {
+    TinyAsrBundle,
+    WhisperFile {
+        filename: &'static str,
+        url: &'static str,
+        bytes: u64,
+        size_mb: u64,
+    },
+}
+
 struct ProfilePackSpec {
     profile: HardwareProfile,
-    stt_filename: &'static str,
-    stt_url: &'static str,
-    stt_bytes: u64,
-    stt_size_mb: u64,
+    stt: SttPackKind,
     llm_filename: &'static str,
     llm_url: &'static str,
     llm_bytes: u64,
@@ -83,10 +148,7 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
     match profile {
         HardwareProfile::Lite => ProfilePackSpec {
             profile,
-            stt_filename: default_whisper_filename(HardwareProfile::Lite),
-            stt_url: WHISPER_BASE_URL,
-            stt_bytes: WHISPER_BASE_BYTES,
-            stt_size_mb: 141,
+            stt: SttPackKind::TinyAsrBundle,
             llm_filename: default_gguf_filename(HardwareProfile::Lite),
             llm_url: GGUF_LITE_URL,
             llm_bytes: GGUF_LITE_BYTES,
@@ -98,10 +160,7 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
         },
         HardwareProfile::Balanced => ProfilePackSpec {
             profile,
-            stt_filename: default_whisper_filename(HardwareProfile::Balanced),
-            stt_url: WHISPER_BALANCED_URL,
-            stt_bytes: WHISPER_BALANCED_BYTES,
-            stt_size_mb: 547,
+            stt: SttPackKind::TinyAsrBundle,
             llm_filename: default_gguf_filename(HardwareProfile::Balanced),
             llm_url: GGUF_BALANCED_URL,
             llm_bytes: GGUF_BALANCED_BYTES,
@@ -113,10 +172,12 @@ fn pack_spec(profile: HardwareProfile) -> ProfilePackSpec {
         },
         HardwareProfile::Pro => ProfilePackSpec {
             profile,
-            stt_filename: default_whisper_filename(HardwareProfile::Pro),
-            stt_url: WHISPER_PRO_URL,
-            stt_bytes: WHISPER_PRO_BYTES,
-            stt_size_mb: 834,
+            stt: SttPackKind::WhisperFile {
+                filename: default_whisper_filename(HardwareProfile::Pro),
+                url: WHISPER_PRO_URL,
+                bytes: WHISPER_PRO_BYTES,
+                size_mb: 834,
+            },
             llm_filename: default_gguf_filename(HardwareProfile::Pro),
             llm_url: GGUF_PRO_URL,
             llm_bytes: GGUF_PRO_BYTES,
@@ -267,8 +328,9 @@ fn build_status_from_parts(
             "mock-local".to_owned()
         }
     };
-    let stt_ready =
-        discover_whisper_runtime_for_profile(models_dir, settings.active_profile).is_some();
+    let stt_ready = discover_tinyasr_runtime(models_dir).is_some()
+        || discover_whisper_runtime_for_profile(models_dir, settings.active_profile).is_some()
+        || discover_parakeet_runtime(models_dir).is_some();
     let llm_ready = active_backend != "mock-local";
     let embedder_ready = settings.loopback_endpoint.is_some()
         || (find_llama_embedding_binary().is_some()
@@ -754,13 +816,181 @@ fn pull_ollama_models(
     Ok(format!("Pulled {llm_model} and embeddinggemma locally."))
 }
 
+fn decompress_gzip_file_atomically(
+    gz_path: &Path,
+    dest_path: &Path,
+    min_uncompressed_bytes: u64,
+) -> Result<u64, IpcError> {
+    let parent = dest_path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to create destination folder: {err}"),
+        retryable: false,
+    })?;
+    let name = dest_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("model");
+    let tmp_path = parent.join(format!(".{name}.tmp"));
+
+    let src = std::fs::File::open(gz_path).map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to open compressed model: {err}"),
+        retryable: true,
+    })?;
+    let mut decoder = GzDecoder::new(src);
+    let mut out = std::fs::File::create(&tmp_path).map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to create temp file: {err}"),
+        retryable: false,
+    })?;
+
+    let copied = match std::io::copy(&mut decoder, &mut out) {
+        Ok(n) => n,
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(IpcError {
+                code: "MODEL_NOT_INSTALLED".to_owned(),
+                message: format!("Failed decompressing downloaded model: {err}"),
+                retryable: true,
+            });
+        }
+    };
+    if copied < min_uncompressed_bytes {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(IpcError {
+            code: "MODEL_NOT_INSTALLED".to_owned(),
+            message: "Decompressed model file appears incomplete.".to_owned(),
+            retryable: true,
+        });
+    }
+    drop(out);
+
+    std::fs::rename(&tmp_path, dest_path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp_path);
+        IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("Unable to save decompressed model: {err}"),
+            retryable: false,
+        }
+    })?;
+
+    Ok(copied)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download_gzip_model_file(
+    app: &AppHandle,
+    target_key: &str,
+    models_dir: &Path,
+    filename: &str,
+    label: &str,
+    url: &str,
+    expected_gz_bytes: u64,
+    min_uncompressed_bytes: u64,
+    cancel_flag: &AtomicBool,
+) -> Result<PathBuf, IpcError> {
+    if cancel_flag.load(Ordering::Acquire) {
+        return Err(cancelled_error());
+    }
+    std::fs::create_dir_all(models_dir).map_err(|err| IpcError {
+        code: "STORAGE_IO_ERROR".to_owned(),
+        message: format!("Unable to create models folder: {err}"),
+        retryable: false,
+    })?;
+    let final_path = models_dir.join(filename);
+    if is_valid_local_file(&final_path, min_uncompressed_bytes) {
+        return Ok(final_path);
+    }
+
+    let part_name = format!("{filename}.gz");
+    let part_path = models_dir.join(format!(".{part_name}.part"));
+    if expected_gz_bytes > 0 {
+        let existing_len = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        if existing_len > expected_gz_bytes {
+            let _ = std::fs::remove_file(&part_path);
+        }
+    }
+
+    let curl =
+        find_binary(&["/usr/bin/curl", "/opt/homebrew/bin/curl"], &["curl"]).ok_or_else(|| {
+            IpcError {
+                code: "MODEL_NOT_INSTALLED".to_owned(),
+                message: "curl is required to download local model files.".to_owned(),
+                retryable: false,
+            }
+        })?;
+
+    let (mut exit_code, mut stderr_text) = run_curl_with_progress(
+        app,
+        &curl,
+        target_key,
+        label,
+        url,
+        &part_path,
+        expected_gz_bytes,
+        cancel_flag,
+        true,
+    )?;
+
+    if exit_code == Some(33) {
+        let _ = std::fs::remove_file(&part_path);
+        let retry = run_curl_with_progress(
+            app,
+            &curl,
+            target_key,
+            label,
+            url,
+            &part_path,
+            expected_gz_bytes,
+            cancel_flag,
+            false,
+        )?;
+        exit_code = retry.0;
+        stderr_text = retry.1;
+    }
+
+    if exit_code != Some(0) {
+        let detail = if stderr_text.is_empty() {
+            format!("curl exited with code {:?}", exit_code)
+        } else {
+            stderr_text
+        };
+        return Err(IpcError {
+            code: "MODEL_NOT_INSTALLED".to_owned(),
+            message: format!("Download failed: {detail}"),
+            retryable: true,
+        });
+    }
+
+    let unpacked_bytes =
+        decompress_gzip_file_atomically(&part_path, &final_path, min_uncompressed_bytes)?;
+    let _ = std::fs::remove_file(&part_path);
+
+    emit_models_install_progress(
+        app,
+        ModelInstallProgressPayload {
+            target: target_key.to_owned(),
+            stage: "downloading".to_owned(),
+            message: format!("Finished {label}."),
+            error: None,
+            downloaded_bytes: Some(expected_gz_bytes.max(1)),
+            total_bytes: Some(expected_gz_bytes.max(1)),
+            percent: Some(100),
+            speed_mbps: None,
+        },
+    );
+    let _ = unpacked_bytes;
+    Ok(final_path)
+}
+
 fn pick_model_file() -> Result<Option<PathBuf>, IpcError> {
     #[cfg(target_os = "macos")]
     {
         let output = Command::new("/usr/bin/osascript")
             .args([
                 "-e",
-                "POSIX path of (choose file with prompt \"Select a local Whisper, GGUF, or LiteRT-LM model file\")",
+                "POSIX path of (choose file with prompt \"Select a local TinyASR (.tzf), Whisper, GGUF, or LiteRT-LM model file\")",
             ])
             .output()
             .map_err(|err| IpcError {
@@ -893,8 +1123,44 @@ pub(crate) fn compute_profile_packs(
     .into_iter()
     .map(|profile| {
         let spec = pack_spec(profile);
-        let stt_installed = has_whisper_bin
-            && is_valid_local_file(&models_dir.join(spec.stt_filename), MIN_VALID_WHISPER_BYTES);
+        let (stt_installed, stt_total_mb, stt_missing_mb) = match spec.stt {
+            SttPackKind::TinyAsrBundle => {
+                let mut all_present = true;
+                let mut missing_mb = 0u64;
+                for comp in TINYASR_COMPONENTS {
+                    let ok = is_valid_local_file(
+                        &models_dir.join(comp.filename),
+                        comp.min_uncompressed_bytes,
+                    );
+                    if !ok {
+                        all_present = false;
+                        let part = part_file_bytes(
+                            models_dir,
+                            &format!("{}.gz", comp.filename),
+                            comp.gz_bytes,
+                        );
+                        missing_mb += comp.size_mb.saturating_sub(part / (1024 * 1024));
+                    }
+                }
+                (all_present, TINYASR_TOTAL_SIZE_MB, missing_mb)
+            }
+            SttPackKind::WhisperFile {
+                filename,
+                bytes,
+                size_mb,
+                ..
+            } => {
+                let ok = has_whisper_bin
+                    && is_valid_local_file(&models_dir.join(filename), MIN_VALID_WHISPER_BYTES);
+                let missing = if ok {
+                    0
+                } else {
+                    let partial = part_file_bytes(models_dir, filename, bytes);
+                    size_mb.saturating_sub(partial / (1024 * 1024))
+                };
+                (ok, size_mb, missing)
+            }
+        };
         let llm_installed = has_llama_bin
             && is_valid_local_file(&models_dir.join(spec.llm_filename), MIN_VALID_GGUF_BYTES);
         let embedding_installed = has_llama_embedding_bin
@@ -903,13 +1169,7 @@ pub(crate) fn compute_profile_packs(
                 MIN_VALID_GGUF_BYTES,
             ) || find_embedding_gguf_model(models_dir)
                 .is_some_and(|p| is_valid_local_file(&p, MIN_VALID_GGUF_BYTES)));
-        let total_size_mb = spec.stt_size_mb + spec.llm_size_mb + spec.embedding_size_mb;
-        let stt_missing_mb = if stt_installed {
-            0
-        } else {
-            let partial = part_file_bytes(models_dir, spec.stt_filename, spec.stt_bytes);
-            spec.stt_size_mb.saturating_sub(partial / (1024 * 1024))
-        };
+        let total_size_mb = stt_total_mb + spec.llm_size_mb + spec.embedding_size_mb;
         let llm_missing_mb = if llm_installed {
             0
         } else {
@@ -1079,18 +1339,34 @@ pub fn models_import_local_file(
         message: format!("Unable to create models folder: {err}"),
         retryable: false,
     })?;
-    let dest = state.paths.models_dir.join(&filename);
-    std::fs::copy(&source_path, &dest).map_err(|err| IpcError {
-        code: "STORAGE_IO_ERROR".to_owned(),
-        message: format!("Unable to copy model into Khairn models folder: {err}"),
-        retryable: false,
-    })?;
+    let lower_name = filename.to_ascii_lowercase();
+    let imported_filename = if lower_name.ends_with(".tzf.gz")
+        || lower_name.ends_with(".onnx.gz")
+        || lower_name.ends_with(".bin.gz")
+    {
+        let stem = filename
+            .strip_suffix(".gz")
+            .or_else(|| filename.strip_suffix(".GZ"))
+            .unwrap_or(&filename)
+            .to_owned();
+        let dest = state.paths.models_dir.join(&stem);
+        let _ = decompress_gzip_file_atomically(&source_path, &dest, 1_024)?;
+        stem
+    } else {
+        let dest = state.paths.models_dir.join(&filename);
+        std::fs::copy(&source_path, &dest).map_err(|err| IpcError {
+            code: "STORAGE_IO_ERROR".to_owned(),
+            message: format!("Unable to copy model into Khairn models folder: {err}"),
+            retryable: false,
+        })?;
+        filename
+    };
     let settings = state.db.get_settings()?;
     emit_models_status(&app, build_runtime_status(&state, &settings));
     crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
     Ok(ImportedModelResponse {
         imported: true,
-        filename: Some(filename),
+        filename: Some(imported_filename),
         models: discover_installed_models(&state.paths.models_dir),
     })
 }
@@ -1131,18 +1407,45 @@ pub async fn models_install_profile(
             }
             let spec = pack_spec(profile);
 
-            ensure_whisper_binary(&worker_app, &worker_target)?;
-            download_model_file(
-                &worker_app,
-                &worker_target,
-                &models_dir,
-                spec.stt_filename,
-                "speech model",
-                spec.stt_url,
-                spec.stt_bytes,
-                MIN_VALID_WHISPER_BYTES,
-                &worker_cancel,
-            )?;
+            match spec.stt {
+                SttPackKind::TinyAsrBundle => {
+                    for comp in TINYASR_COMPONENTS {
+                        if worker_cancel.load(Ordering::Acquire) {
+                            return Err(cancelled_error());
+                        }
+                        download_gzip_model_file(
+                            &worker_app,
+                            &worker_target,
+                            &models_dir,
+                            comp.filename,
+                            comp.label,
+                            comp.url,
+                            comp.gz_bytes,
+                            comp.min_uncompressed_bytes,
+                            &worker_cancel,
+                        )?;
+                    }
+                }
+                SttPackKind::WhisperFile {
+                    filename,
+                    url,
+                    bytes,
+                    ..
+                } => {
+                    ensure_whisper_binary(&worker_app, &worker_target)?;
+                    download_model_file(
+                        &worker_app,
+                        &worker_target,
+                        &models_dir,
+                        filename,
+                        "speech model",
+                        url,
+                        bytes,
+                        MIN_VALID_WHISPER_BYTES,
+                        &worker_cancel,
+                    )?;
+                }
+            }
 
             if worker_cancel.load(Ordering::Acquire) {
                 return Err(cancelled_error());
@@ -1353,55 +1656,105 @@ mod tests {
     }
 
     #[test]
-    fn given_partial_v030_install_when_packs_computed_then_marks_not_fully_installed_with_318mb_missing(
-    ) {
+    fn given_option_a_packs_when_computed_then_lite_balanced_need_no_whisper_bin() {
         let dir = TestDir::new("packs");
         let lite_spec = pack_spec(HardwareProfile::Lite);
+        let balanced_spec = pack_spec(HardwareProfile::Balanced);
+        let pro_spec = pack_spec(HardwareProfile::Pro);
+
+        // Install all 3 tinyasr files + Lite LLM + shared embedding (no whisper-cli!).
+        for comp in TINYASR_COMPONENTS {
+            let Ok(file) = std::fs::File::create(dir.path().join(comp.filename)) else {
+                panic!("create tinyasr file failed");
+            };
+            assert!(file.set_len(comp.min_uncompressed_bytes).is_ok());
+        }
         for (name, len) in [
-            (lite_spec.stt_filename, MIN_VALID_WHISPER_BYTES),
             (lite_spec.llm_filename, MIN_VALID_GGUF_BYTES),
+            (lite_spec.embedding_filename, MIN_VALID_GGUF_BYTES),
         ] {
             let Ok(file) = std::fs::File::create(dir.path().join(name)) else {
-                panic!("create failed");
+                panic!("create gguf failed");
             };
             assert!(file.set_len(len).is_ok());
         }
 
-        let packs = compute_profile_packs(dir.path(), true, true, true);
-        let lite = &packs[0];
-        assert!(lite.stt_installed);
-        assert!(lite.llm_installed);
-        assert!(!lite.embedding_installed);
-        assert!(!lite.fully_installed);
-        assert_eq!(lite.total_size_mb, 1682);
-        assert_eq!(lite.missing_size_mb, EMBEDDING_GGUF_SIZE_MB);
+        let packs = compute_profile_packs(dir.path(), false, true, true);
+        assert!(packs[0].stt_installed);
+        assert!(packs[0].llm_installed);
+        assert!(packs[0].embedding_installed);
+        assert!(packs[0].fully_installed);
+        assert_eq!(packs[0].total_size_mb, 1579);
+        assert_eq!(packs[0].missing_size_mb, 0);
+        assert!(packs[1].stt_installed);
+        assert_eq!(packs[1].total_size_mb, 2970);
+        assert_eq!(packs[2].total_size_mb, 5947);
+        assert!(!packs[2].stt_installed);
 
-        // Partial .part file reduces missing_size_mb.
-        let part_path = dir
+        // Pro still requires whisper-cli + ggml-large-v3-turbo-q8_0.bin.
+        if let SttPackKind::WhisperFile { filename, .. } = pro_spec.stt {
+            let Ok(wf) = std::fs::File::create(dir.path().join(filename)) else {
+                panic!("create pro whisper failed");
+            };
+            assert!(wf.set_len(MIN_VALID_WHISPER_BYTES).is_ok());
+        }
+        let no_whisper_bin = compute_profile_packs(dir.path(), false, true, true);
+        assert!(!no_whisper_bin[2].stt_installed);
+        let with_whisper_bin = compute_profile_packs(dir.path(), true, true, true);
+        assert!(with_whisper_bin[2].stt_installed);
+
+        // Balanced with LLM + embedding installed and missing tinyasr reports 38 MB missing.
+        let upgrade_dir = TestDir::new("upgrade");
+        for name in [balanced_spec.llm_filename, balanced_spec.embedding_filename] {
+            let Ok(file) = std::fs::File::create(upgrade_dir.path().join(name)) else {
+                panic!("create balanced gguf failed");
+            };
+            assert!(file.set_len(MIN_VALID_GGUF_BYTES).is_ok());
+        }
+        let up_packs = compute_profile_packs(upgrade_dir.path(), true, true, true);
+        assert!(!up_packs[1].stt_installed);
+        assert!(up_packs[1].llm_installed);
+        assert!(up_packs[1].embedding_installed);
+        assert_eq!(up_packs[1].missing_size_mb, TINYASR_TOTAL_SIZE_MB);
+
+        // Partial .en-ru-uk.tzf.gz.part reduces missing_size_mb.
+        let part_path = upgrade_dir
             .path()
-            .join(format!(".{}.part", lite_spec.embedding_filename));
+            .join(format!(".{TINYASR_MODEL_FILENAME}.gz.part"));
         write_sized_file(&part_path, 10 * 1024 * 1024);
-        let packs_with_part = compute_profile_packs(dir.path(), true, true, true);
-        assert_eq!(
-            packs_with_part[0].missing_size_mb,
-            EMBEDDING_GGUF_SIZE_MB - 10
-        );
+        let up_with_part = compute_profile_packs(upgrade_dir.path(), true, true, true);
+        assert_eq!(up_with_part[1].missing_size_mb, TINYASR_TOTAL_SIZE_MB - 10);
+    }
 
-        // Once embedding file exists, requires llama-embedding binary too.
-        let Ok(emb_file) = std::fs::File::create(dir.path().join(lite_spec.embedding_filename))
-        else {
-            panic!("create emb failed");
+    #[test]
+    fn given_gzip_file_when_decompressed_then_verifies_min_size_and_cleans_tmp() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let dir = TestDir::new("gzip");
+        let gz_path = dir.path().join("sample.tzf.gz");
+        let dest_path = dir.path().join("sample.tzf");
+        let payload = vec![42u8; 4096];
+
+        let Ok(file) = std::fs::File::create(&gz_path) else {
+            panic!("create gz failed");
         };
-        assert!(emb_file.set_len(MIN_VALID_GGUF_BYTES).is_ok());
-        let without_bin = compute_profile_packs(dir.path(), true, true, false);
-        assert!(!without_bin[0].embedding_installed);
-        assert!(!without_bin[0].fully_installed);
+        let mut encoder = GzEncoder::new(file, Compression::default());
+        assert!(encoder.write_all(&payload).is_ok());
+        assert!(encoder.finish().is_ok());
 
-        let complete = compute_profile_packs(dir.path(), true, true, true);
-        assert!(complete[0].embedding_installed);
-        assert!(complete[0].fully_installed);
-        assert_eq!(complete[0].missing_size_mb, 0);
-        assert_eq!(complete[1].total_size_mb, 3479);
-        assert_eq!(complete[2].total_size_mb, 5947);
+        let Ok(len) = decompress_gzip_file_atomically(&gz_path, &dest_path, 2048) else {
+            panic!("decompress failed");
+        };
+        assert_eq!(len, 4096);
+        assert!(dest_path.is_file());
+        assert!(!dir.path().join(".sample.tzf.tmp").exists());
+
+        let bad_dest = dir.path().join("short.tzf");
+        let short_res = decompress_gzip_file_atomically(&gz_path, &bad_dest, 10_000);
+        assert!(short_res.is_err());
+        assert!(!bad_dest.exists());
+        assert!(!dir.path().join(".short.tzf.tmp").exists());
     }
 }

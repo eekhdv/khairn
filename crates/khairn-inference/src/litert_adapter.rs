@@ -293,6 +293,9 @@ pub fn classify_model(file_name: &str, ext: &str) -> Option<(&'static str, &'sta
             let role = if is_embedding { "embedding" } else { "llm" };
             Some(("litert-lm", role))
         }
+        "tzf" => Some(("tinyasr", "stt")),
+        "onnx" if lower.contains("silero") || lower.contains("vad") => Some(("tinyasr", "vad")),
+        "bin" if lower.contains("tinylid") => Some(("tinyasr", "lid")),
         "gguf" => {
             if is_embedding {
                 Some(("llama-cpp", "embedding"))
@@ -305,6 +308,49 @@ pub fn classify_model(file_name: &str, ext: &str) -> Option<(&'static str, &'sta
         "bin" if is_whisper => Some(("whisper-cpp", "stt")),
         _ => None,
     }
+}
+
+fn discover_parakeet_bundle_dir(path: &Path, dir_name: &str) -> Option<InstalledModel> {
+    let lower = dir_name.to_ascii_lowercase();
+    let has_encoder =
+        path.join("encoder.int8.onnx").is_file() || path.join("encoder.onnx").is_file();
+    let has_tokens = path.join("tokens.txt").is_file();
+    if !lower.starts_with("parakeet-tdt-") && !(has_encoder && has_tokens) {
+        return None;
+    }
+    if !(has_encoder && has_tokens) {
+        return None;
+    }
+    let mut size_bytes = 0u64;
+    let mut hasher = blake3::Hasher::new();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(path)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            std::fs::symlink_metadata(p)
+                .map(|m| !m.file_type().is_symlink() && m.is_file())
+                .unwrap_or(false)
+        })
+        .collect();
+    files.sort();
+    for file in files {
+        if let Ok(meta) = std::fs::symlink_metadata(&file) {
+            size_bytes = size_bytes.saturating_add(meta.len());
+            if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+                hasher.update(name.as_bytes());
+            }
+            hasher.update(&meta.len().to_le_bytes());
+        }
+    }
+    Some(InstalledModel {
+        id: dir_name.to_owned(),
+        runtime: "sherpa-onnx".to_owned(),
+        role: "stt".to_owned(),
+        path: path.to_string_lossy().into_owned(),
+        size_bytes,
+        blake3_prefix: hasher.finalize().to_hex()[..16].to_owned(),
+    })
 }
 
 /// Safely scans `models_dir` (skipping symlinks and hidden files) and returns discovered
@@ -320,7 +366,7 @@ pub fn discover_installed_models(models_dir: &Path) -> Vec<InstalledModel> {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        if meta.file_type().is_symlink() {
             continue;
         }
         let Some(name_os) = path.file_name() else {
@@ -328,6 +374,15 @@ pub fn discover_installed_models(models_dir: &Path) -> Vec<InstalledModel> {
         };
         let file_name = name_os.to_string_lossy().into_owned();
         if file_name.starts_with('.') {
+            continue;
+        }
+        if meta.is_dir() {
+            if let Some(bundle) = discover_parakeet_bundle_dir(&path, &file_name) {
+                models.push(bundle);
+            }
+            continue;
+        }
+        if !meta.is_file() {
             continue;
         }
         let ext = path
@@ -472,5 +527,35 @@ mod tests {
             classify_model("Qwen3-1.7B-Q4_K_M.gguf", "gguf"),
             Some(("llama-cpp", "llm"))
         );
+    }
+
+    #[test]
+    fn given_tinyasr_files_and_parakeet_dir_when_discovered_then_classifies_all_stt_runtimes() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        assert!(std::fs::write(dir.path().join("en-ru-uk.tzf"), b"tzf").is_ok());
+        assert!(std::fs::write(dir.path().join("silero_vad.onnx"), b"vad").is_ok());
+        assert!(std::fs::write(dir.path().join("tinylid.bin"), b"lid").is_ok());
+        let pk = dir.path().join("parakeet-tdt-0.6b-v3-int8");
+        assert!(std::fs::create_dir_all(&pk).is_ok());
+        assert!(std::fs::write(pk.join("encoder.int8.onnx"), b"enc").is_ok());
+        assert!(std::fs::write(pk.join("tokens.txt"), b"tok").is_ok());
+
+        let found = discover_installed_models(dir.path());
+        assert_eq!(found.len(), 4);
+        assert_eq!(found[0].id, "en-ru-uk.tzf");
+        assert_eq!(found[0].runtime, "tinyasr");
+        assert_eq!(found[0].role, "stt");
+        assert_eq!(found[1].id, "parakeet-tdt-0.6b-v3-int8");
+        assert_eq!(found[1].runtime, "sherpa-onnx");
+        assert_eq!(found[1].role, "stt");
+        assert_eq!(found[1].size_bytes, 6);
+        assert_eq!(found[2].id, "silero_vad.onnx");
+        assert_eq!(found[2].runtime, "tinyasr");
+        assert_eq!(found[2].role, "vad");
+        assert_eq!(found[3].id, "tinylid.bin");
+        assert_eq!(found[3].runtime, "tinyasr");
+        assert_eq!(found[3].role, "lid");
     }
 }

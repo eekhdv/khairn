@@ -34,7 +34,7 @@ describe("SettingsView", () => {
             llmInstalled: false,
             embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 1682,
+            totalSizeMb: 1579,
             missingSizeMb: 1541,
           },
           {
@@ -43,8 +43,8 @@ describe("SettingsView", () => {
             llmInstalled: false,
             embeddingInstalled: false,
             fullyInstalled: false,
-            totalSizeMb: 3479,
-            missingSizeMb: 3479,
+            totalSizeMb: 2970,
+            missingSizeMb: 2970,
           },
           {
             profile: "pro",
@@ -107,7 +107,7 @@ describe("SettingsView", () => {
             llmInstalled: true,
             embeddingInstalled: true,
             fullyInstalled: true,
-            totalSizeMb: 3479,
+            totalSizeMb: 2970,
             missingSizeMb: 0,
           },
         ]}
@@ -237,7 +237,7 @@ describe("SettingsView", () => {
             llmInstalled: true,
             embeddingInstalled: true,
             fullyInstalled: true,
-            totalSizeMb: 3479,
+            totalSizeMb: 2970,
             missingSizeMb: 0,
           },
         ]}
@@ -307,5 +307,55 @@ describe("SettingsView", () => {
     expect(
       screen.queryByText("Using installed fallback models until this mode is downloaded."),
     ).not.toBeInTheDocument();
+  });
+
+  it("prompts to download only the 38 MB tinyasr speech bundle on v0.4.0 upgrades with Whisper fallback", () => {
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "balanced",
+          loopbackEndpoint: null,
+          sttLanguage: "auto",
+        }}
+        probe={null}
+        profilePacks={[
+          {
+            profile: "balanced",
+            sttInstalled: false,
+            llmInstalled: true,
+            embeddingInstalled: true,
+            fullyInstalled: false,
+            totalSizeMb: 2970,
+            missingSizeMb: 38,
+          },
+        ]}
+        runtimeStatus={{
+          activeProfile: "balanced",
+          activeBackend: "llama-cpp:Qwen3.5-4B-Q4_K_M.gguf",
+          sttReady: true,
+          llmReady: true,
+          embedderReady: true,
+          schedulerDepth: 0,
+          scheduler: { p0: 0, p1: 0, p2: 0, p3: 0, total: 0 },
+        }}
+        onUpdateSettings={vi.fn()}
+        onInstallProfile={vi.fn()}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("Ready · Installed on this device")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
+    expect(screen.getByText(/~38 MB remaining · speech model needed \(notes & embedding installed\)/i)).toBeInTheDocument();
+    expect(
+      screen.getByText("Using installed fallback models until this mode is downloaded."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Khairn works offline. The internet is only used when you click Install here to download local model files.",
+      ),
+    ).toBeInTheDocument();
   });
 });

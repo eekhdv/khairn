@@ -1745,6 +1745,7 @@ dependencies = [
 name = "khairn-desktop"
 version = "0.4.0"
 dependencies = [
+ "flate2",
  "khairn-audio",
  "khairn-domain",
  "khairn-inference",
@@ -1795,6 +1796,7 @@ dependencies = [
  "khairn-storage",
  "khairn-stt",
  "tempfile",
+ "tinyasr",
 ]
 
 [[package]]
