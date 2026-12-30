@@ -1,73 +1,121 @@
 <div align="center">
-  <img src="docs/assets/khairn-logo.png" width="124" alt="Khairn logo" />
+  <img src="docs/assets/khairn-logo.png" width="112" alt="Khairn logo" />
   <h1>Khairn</h1>
-  <p>A local meeting and knowledge companion for Linux and macOS.<br />Records dual-channel audio, transcribes speech, writes summaries, and searches your files on your own hardware.</p>
+  <p>Private meeting notes for Mac and Linux.<br />Records your calls, writes live captions and summaries, and searches your notes locally. No meeting bots, no cloud.</p>
 
   <p>
     <img src="docs/assets/badges/macos.svg" alt="macOS 14.2+ Apple Silicon" />
-    <img src="docs/assets/badges/linux.svg" alt="Linux PipeWire x86_64" />
-    <img src="docs/assets/badges/local.svg" alt="100% local inference" />
+    <img src="docs/assets/badges/linux.svg" alt="Linux x86_64" />
+    <img src="docs/assets/badges/local.svg" alt="Runs locally" />
     <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT License" /></a>
   </p>
 
   <p>
-    <a href="#install">Install</a> &middot;
-    <a href="#what-it-does">What it does</a> &middot;
-    <a href="#local-models">Local models</a> &middot;
+    <a href="#download-and-setup">Download</a> &middot;
+    <a href="#what-khairn-does">What it does</a> &middot;
+    <a href="#privacy">Privacy</a> &middot;
+    <a href="#choosing-a-mode">Modes</a> &middot;
     <a href="#roadmap">Roadmap</a> &middot;
     <a href="CHANGELOG.md">Changelog</a> &middot;
     <a href="#development">Development</a>
   </p>
 </div>
 
-Khairn records directly from your microphone and system playback without joining calls as a bot or uploading audio to a server. The name combines `kh` (from Khadiev) and `cairn`, a stack of trail stones.
+<p align="center">
+  <img src="docs/assets/screenshots/meeting.png" width="840" alt="Khairn meeting workspace showing notes, Watching status, and the bottom recording bar" />
+</p>
 
-## Install
+## Download and setup
 
-Download the latest release from [GitHub Releases](https://github.com/eekhdv/khairn/releases/latest):
+1. Download the latest release from [GitHub Releases](https://github.com/eekhdv/khairn/releases/latest):
+   - Mac (Apple Silicon, macOS 14.2 or newer): `Khairn_<version>_macos_arm64.dmg`
+   - Linux (Ubuntu or Debian, 64-bit): `Khairn_<version>_amd64.deb`
+   - Linux (other 64-bit distros): `Khairn_<version>_amd64.AppImage`
+2. Open Khairn, go to **Settings** (bottom left, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**.
+3. Start a call or press **Record** (`Cmd+R` on Mac, `Ctrl+R` on Linux).
 
-- **macOS 14.2+ (Apple Silicon)**: `Khairn_<version>_macos_arm64.dmg`
-- **Linux (`x86_64`)**: `Khairn_<version>_amd64.deb` or `Khairn_<version>_amd64.AppImage`
-- **Checksums**: `SHA256SUMS.txt` (verify with `shasum -a 256 -c SHA256SUMS.txt` on macOS or `sha256sum -c SHA256SUMS.txt` on Linux; pass `--ignore-missing` if you downloaded one file)
-
-Open **Settings** (bottom of the left menu, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**. Khairn downloads the matching speech, text, and embedding models into your local app data folder and skips files you already have. Khairn works offline after setup: the internet is only used when you click **Install** in **Settings**. If you already have model files on disk, import them offline under **Settings > Advanced > Import local model…**.
+Windows and Intel Macs are not supported yet.
 
 <details>
-<summary>First launch on macOS (ad-hoc signed pre-release)</summary>
+<summary>First time opening Khairn on Mac?</summary>
 
 <br />
 
-If Gatekeeper warns on first launch, right-click `Khairn.app` and pick **Open**, or run:
+Because pre-releases are not notarized by Apple yet, macOS may show a warning the first time you open the app. Right-click `Khairn.app` in Applications and choose **Open** (or allow it in **System Settings > Privacy & Security**).
+
+If you prefer Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Khairn.app
 ```
 
-When you start your first dual-channel recording, macOS asks for Microphone and System Audio Recording permissions. Khairn does not ask for Screen Recording.
+When you start your first recording, macOS asks for **Microphone** and **System Audio Recording** permissions. Khairn never asks for Screen Recording.
 
 </details>
 
-## What it does
+<details>
+<summary>Verify downloads (SHA256) or import model files manually</summary>
 
-- **Auto-record and 3-state tray**: Optional call detection watches OS audio stream metadata only (zero microphone capture and no orange mic dot while idle). Ask before recording is the default. Start automatically adds a 6s toast with `Open notes` and trace-free `Discard`. Closing the window hides Khairn to the tray while armed or recording.
-- **Tactile split-screen UI**: Warm Chalk (light) and Matte Graphite (dark) borderless surfaces, a collapsible `56px` left icon rail, and a Floating Frosted Pebble Dock tuned to fit `440px` to `540px` beside a call window.
-- **Live transcript and automatic summary**: Lite and Balanced stream partial and final captions directly in-process with `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`, zero external speech CLI). Pro uses `whisper.cpp` (`ggml-large-v3-turbo-q8_0.bin`) for heavy bilingual calls with unpredictable English terms. Stopping a meeting generates a concise summary in the background with no manual click needed.
-- **Layered notes**: Bullets you type stay untouched in their own layer. Local AI writes expanded drafts alongside them as separate revisions.
-- **Full Markdown export**: Export saves Summary, Notes, Sources, and the timestamped Transcript to a `.md` file in `~/Downloads` (or your app exports folder).
-- **Local file grounding**: Links Markdown, TXT, PDF, DOCX, HTML, `.ics`, PPTX/ODP slides, and images inside one SQLite WAL database (`FTS5` plus dense `EmbeddingGemma` cosine similarity).
-- **Offline at runtime**: Khairn sends zero audio, transcripts, notes, or files to any server. The only outbound network request happens when you click **Install** in **Settings** to download local model files. Custom endpoints are checked at the socket layer and accept only `127.0.0.1`, `::1`, or `unix:///` URLs.
+<br />
 
-## Local models
+Each release includes `SHA256SUMS.txt`. To verify your download:
 
-Lite and Balanced pair the built-in `tinyasr` speech bundle (38 MiB downloaded as `.gz`, unpacked locally, no `whisper-cli` install needed) with a `Qwen3` or `Qwen3.5` GGUF text model run through `llama-completion` (thinking disabled, `q4_0` KV cache) and `embeddinggemma-300M-Q8_0.gguf` (318 MiB) run through `llama-embedding`. Pro pairs `ggml-large-v3-turbo-q8_0.bin` (`whisper.cpp`) with `Qwen3-8B` and the same shared embedding file. Custom loopback Ollama endpoints remain available under **Settings > Advanced**.
+- macOS: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
+- Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`
 
-| Mode | Speech model | Text model | Embedding model | Download | Best for |
-| --- | --- | --- | --- | --- | --- |
-| **Lite** | `tinyasr` (`en-ru-uk.tzf` + VAD/LID, 38 MiB) | `Qwen3-1.7B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~1.5 GB | 8 GB RAM and fast streaming |
-| **Balanced** | `tinyasr` (`en-ru-uk.tzf` + VAD/LID, 38 MiB) | `Qwen3.5-4B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~2.9 GB | Fast everyday EN/RU calls |
-| **Pro** | `ggml-large-v3-turbo-q8_0.bin` | `Qwen3-8B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~5.8 GB | Unhinted EN/RU code-switching |
+If you already have local model files on disk, you can import them offline under **Settings > Advanced > Import local model…**.
 
-When you upgrade from v0.4.0 on Lite or Balanced, **Settings** prompts only for the 38 MiB `tinyasr` files. Already installed Whisper models keep working until you install them. `Parakeet TDT 0.6B v3` (`sherpa-onnx-offline`) is also supported when installed manually, though it is not bundled in default packs (see [`ADR-0009`](docs/adr/0009-fast-multilingual-local-stt-backends.md)).
+</details>
+
+## What Khairn does
+
+Khairn records both your microphone and the other people on a call straight from your computer. Nothing joins your Zoom, Teams, Slack, or browser call as a bot.
+
+- Watches for calls in Zoom, Teams, Slack, or your browser when Auto-record is turned on (Discord is optional and starts off). It asks before recording by default. If you set it to start on its own, a small floating notice lets you jump to your notes or discard the recording right away, deleting the temporary audio and leaving nothing in History.
+- Turns speech into live captions as you talk, then writes a summary in the background as soon as the call ends.
+- Keeps the rough bullets you type untouched in their own layer while AI writes expanded notes beside them.
+- Searches past meetings alongside your own folders of Markdown, TXT, PDF, Word docs, slides, HTML, calendar files, and images, linking each answer back to the exact file or transcript line.
+- Fits beside a video call when you collapse the slim sidebar (`Cmd+\` or `Ctrl+\`), and tucks into the Mac menu bar or Linux system tray when you close the window during a call or while watching.
+- Exports any meeting (summary, notes, sources, and timestamped transcript) to a Markdown file in your Downloads folder.
+
+<p align="center">
+  <img src="docs/assets/screenshots/settings.png" width="840" alt="Khairn Settings screen showing Auto-record toggles, grace period slider, and watched call apps" />
+</p>
+
+## Privacy
+
+Khairn works offline. Your recordings, transcripts, notes, and linked files stay on your computer, and no account is required.
+
+The internet is only used when you click **Install** in Settings to download local models. While Auto-record is waiting for a call, Khairn checks which apps are using audio and never records your microphone (on Mac, the orange microphone light stays off until recording starts).
+
+## Choosing a mode
+
+Pick a mode in **Settings** based on your computer's memory and the languages you speak. You can switch later.
+
+| Mode | Download size | Best for |
+| --- | --- | --- |
+| **Lite** | ~1.5 GB | Laptops with 8 GB RAM and fastest live captions |
+| **Balanced** | ~2.9 GB | Everyday English and Russian calls |
+| **Pro** | ~5.8 GB | Highest accuracy on mixed-language calls |
+
+<details>
+<summary>Technical details: exact models, local storage, and Ollama</summary>
+
+<br />
+
+| Mode | Speech model | Text model | Embedding model |
+| --- | --- | --- | --- |
+| **Lite** | `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`, 38 MiB) | `Qwen3-1.7B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) |
+| **Balanced** | `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`, 38 MiB) | `Qwen3.5-4B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) |
+| **Pro** | `whisper.cpp` (`ggml-large-v3-turbo-q8_0.bin`) | `Qwen3-8B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) |
+
+- Lite and Balanced run `tinyasr` in-process (no separate speech CLI needed) alongside `llama-completion` (thinking disabled, `q4_0` KV cache) and `llama-embedding` (`embeddinggemma-300M-Q8_0.gguf`, 318 MiB).
+- Pro uses `whisper.cpp` with `Qwen3-8B` and the same shared embedding file.
+- Local knowledge search uses a single SQLite WAL database combining FTS5 keyword search with dense `EmbeddingGemma` cosine similarity.
+- `Parakeet TDT 0.6B v3` (`sherpa-onnx-offline`) is also supported when installed manually (see [`ADR-0009`](docs/adr/0009-fast-multilingual-local-stt-backends.md)).
+- Custom local Ollama endpoints are available under **Settings > Advanced**. Custom URLs are checked at the socket layer and allow only `127.0.0.1`, `::1`, or `unix:///` addresses.
+
+</details>
 
 ## Roadmap
 
@@ -85,7 +133,7 @@ When you upgrade from v0.4.0 on Lite or Balanced, **Settings** prompts only for 
   <tr>
     <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.7.0</strong></td>
     <td><strong>Speakers, calendar, and Pause</strong> (<a href="https://github.com/eekhdv/khairn/issues/7">#7</a>, <a href="https://github.com/eekhdv/khairn/issues/8">#8</a>)</td>
-    <td>Split multiple remote speakers, add optional local calendar (<code>.ics</code> / CalDAV) sync, and add Pause/Resume during recordings.</td>
+    <td>Tell different speakers apart on a call, connect a local calendar (<code>.ics</code> / CalDAV), and pause or resume a recording.</td>
   </tr>
 </table>
 
@@ -136,6 +184,8 @@ Docs:
 
 </details>
 
-## License
+## About the name and license
 
-MIT. See [`LICENSE`](LICENSE).
+The name combines `kh` (from Khadiev) and `cairn`, a stack of trail stones.
+
+Licensed under the [MIT License](LICENSE).
