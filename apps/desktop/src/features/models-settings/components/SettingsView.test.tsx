@@ -358,4 +358,74 @@ describe("SettingsView", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("toggles Auto-record, Ask mode, grace slider, watched apps, custom process, suppression, and mic meter", () => {
+    const onUpdateSettings = vi.fn();
+    const onUnsuppressApp = vi.fn();
+
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "light",
+          activeProfile: "balanced",
+          loopbackEndpoint: null,
+          autoRecordEnabled: true,
+          autoRecordMode: "ask",
+          autoRecordGraceSecs: 20,
+          followDeviceSwitches: true,
+          suppressedApps: ["slack"],
+        }}
+        probe={null}
+        micMeterRms={0.25}
+        onUpdateSettings={onUpdateSettings}
+        onUnsuppressApp={onUnsuppressApp}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Watching")).toBeInTheDocument();
+    expect(screen.getByText("3 active")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-record meetings" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ autoRecordEnabled: false });
+
+    fireEvent.click(screen.getByRole("switch", { name: "Ask before recording" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ autoRecordMode: "auto" });
+
+    fireEvent.click(screen.getByRole("radio", { name: "30s" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ autoRecordGraceSecs: 30 });
+
+    fireEvent.click(screen.getByRole("switch", { name: "Watch Discord" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        watchedApps: expect.arrayContaining([
+          expect.objectContaining({ id: "discord", enabled: true }),
+        ]),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add process" }));
+    fireEvent.change(screen.getByLabelText("Process or app name"), {
+      target: { value: "Element Call" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        watchedApps: expect.arrayContaining([
+          expect.objectContaining({ id: "element-call", label: "Element Call", isCustom: true }),
+        ]),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Re-enable slack" }));
+    expect(onUnsuppressApp).toHaveBeenCalledWith("slack");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Follow device switches" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ followDeviceSwitches: false });
+
+    const meter = screen.getByRole("meter", { name: "Live microphone level" });
+    expect(meter).toHaveAttribute("aria-valuenow", "25");
+    expect(meter.querySelectorAll('[data-lit="true"]').length).toBeGreaterThan(0);
+  });
 });

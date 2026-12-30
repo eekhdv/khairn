@@ -5,14 +5,14 @@ import { KnowledgeBaseView } from "@/features/knowledge-base";
 import { LiveQaPanel } from "@/features/live-qa";
 import { MeetingHistoryView } from "@/features/meeting-history";
 import {
-  HeroRecordingStage,
-  LastMeetingPreviewCard,
   LiveTranscriptFooter,
   MeetingHeaderControls,
-  SaveMeetingModal,
+  PebbleDock,
+  type DockSaveFeedback,
 } from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
+  acceptAutoRecordPrompt,
   addKbSource,
   askQa,
   cancelModelInstall,
@@ -22,26 +22,35 @@ import {
   deleteMeeting,
   deleteMeetingAudio,
   deleteShorthandBlock,
+  discardMeeting,
   dismissContextCard,
   enhanceNotesNow,
   formatIpcError,
+  getActiveMeeting,
+  getAutoRecordStatus,
   getHardwareProbe,
   getMeetingDetail,
   getModelsStatus,
   getProfilePacks,
   getSettings,
+  ignoreAutoRecordPrompt,
   importLocalModelFile,
   installProfileModels,
+  keepAutoRecording,
   listContextCards,
   listInstalledModels,
   listKbSources,
   listMeetings,
   listTranscript,
   onAudioLevels,
+  onAutoRecordPrompt,
+  onAutoRecordState,
   onContextCard,
   onKbIndexProgress,
   onMarkdownExported,
+  onMeetingStateChanged,
   onMeetingSummary,
+  onMicMeterLevel,
   onModelInstallProgress,
   onModelsStatus,
   onNotesEnhanced,
@@ -50,6 +59,7 @@ import {
   onQaToken,
   onShorthandChanged,
   onTranscriptSegment,
+  onTrayNavigate,
   openMeetingAudioFolder,
   openModelsFolder,
   parseIpcError,
@@ -65,12 +75,19 @@ import {
   selectHardwareProfile,
   setLoopbackEndpoint,
   startMeeting,
+  startMicMeter,
+  stopAutoRecordingNow,
   stopMeeting,
+  stopMicMeter,
+  unsuppressAutoRecordApp,
   updateSettings,
   upsertShorthandBlock,
 } from "@/shared/api";
 import type {
   AudioLevels,
+  AutoRecordMode,
+  AutoRecordPromptPayload,
+  AutoRecordStatus,
   CaptureMode,
   ContextCard,
   EnhancedBlock,
@@ -93,8 +110,9 @@ import type {
   ThemePreference,
   TranscriptSegment,
   UserSettings,
+  WatchedAppRule,
 } from "@/shared/api/types";
-import { formatDefaultMeetingTitle } from "@/shared/lib/format-timestamp";
+import { formatMeetingDateTime } from "@/shared/lib/format-timestamp";
 import { formatShortcutBadge, isMacPlatform } from "@/shared/lib/platform-shortcut";
 import { Button } from "@/shared/ui/Button";
 import { WorkspaceLayout, type NavSection } from "./WorkspaceLayout";
@@ -102,7 +120,9 @@ import { WorkspaceLayout, type NavSection } from "./WorkspaceLayout";
 type ToastState =
   | { kind: "saved"; filename: string; path: string }
   | { kind: "exportQueued"; meetingId: string; filename: string }
-  | { kind: "undoBullet"; block: ShorthandBlock };
+  | { kind: "undoBullet"; block: ShorthandBlock }
+  | { kind: "autoPrompt"; prompt: AutoRecordPromptPayload }
+  | { kind: "notice"; title: string; message: string; tone?: "sage" | "coral" };
 
 function applyThemeWithoutTransition(theme: ThemePreference) {
   const style = document.createElement("style");
@@ -115,10 +135,15 @@ function applyThemeWithoutTransition(theme: ThemePreference) {
   });
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function App() {
   const [section, setSection] = useState<NavSection>("live");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const previousSectionRef = useRef<Exclude<NavSection, "settings">>("live");
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [qaOpen, setQaOpen] = useState(false);
 
@@ -129,7 +154,7 @@ export function App() {
   const [captureError, setCaptureError] = useState<IpcErrorInfo | null>(null);
   const [activeMeeting, setActiveMeeting] = useState<MeetingSummary | null>(null);
   const activeMeetingRef = useRef<MeetingSummary | null>(null);
-  const [pendingSaveMeeting, setPendingSaveMeeting] = useState<MeetingSummary | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<DockSaveFeedback>("idle");
   const [toast, setToast] = useState<ToastState | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
@@ -138,12 +163,17 @@ export function App() {
     systemRms: 0,
     echoRisk: false,
   });
+  const [micMeterRms, setMicMeterRms] = useState(0);
+  const [autoRecordStatus, setAutoRecordStatus] = useState<AutoRecordStatus | null>(null);
 
   const [shorthand, setShorthand] = useState<ShorthandBlock[]>([]);
   const shorthandRef = useRef<ShorthandBlock[]>([]);
+  const preCallDraftLinesRef = useRef<string[]>([]);
   const draftPromiseRef = useRef<Promise<MeetingSummary> | null>(null);
   const startRef = useRef<() => void>(() => {});
   const stopRef = useRef<() => void>(() => {});
+  const saveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
   const [summarizingMeetingId, setSummarizingMeetingId] = useState<string | null>(null);
   const [queuedExportMeetingId, setQueuedExportMeetingId] = useState<string | null>(null);
@@ -170,6 +200,10 @@ export function App() {
     loopbackEndpoint: null,
     sttLanguage: "auto",
     openQuickNotesOnRecord: true,
+    autoRecordEnabled: false,
+    autoRecordMode: "ask",
+    autoRecordGraceSecs: 20,
+    followDeviceSwitches: true,
   });
   const [probe, setProbe] = useState<HardwareProfileProbe | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
@@ -179,6 +213,25 @@ export function App() {
   const [isInstallingModel, setIsInstallingModel] = useState(false);
   const enhanceTimerRef = useRef<number | null>(null);
   const themeInitializedRef = useRef(false);
+
+  const showTransientNotice = (
+    noticeTitle: string,
+    message: string,
+    tone: "sage" | "coral" = "sage",
+    autoHideMs = 4500,
+  ) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast({ kind: "notice", title: noticeTitle, message, tone });
+    if (autoHideMs > 0) {
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast((prev) => (prev?.kind === "notice" ? null : prev));
+      }, autoHideMs);
+    }
+  };
 
   const refreshModelState = async () => {
     const [models, packs, status, nextSettings] = await Promise.all([
@@ -191,6 +244,66 @@ export function App() {
     setProfilePacks(packs);
     setRuntimeStatus(status);
     setSettings(nextSettings);
+  };
+
+  const hydrateActiveMeeting = async () => {
+    const detail = await getActiveMeeting();
+    if (!detail) return;
+    const summary: MeetingSummary = {
+      id: detail.meeting.id,
+      title: detail.meeting.title,
+      state: detail.meeting.state,
+      captureMode: detail.meeting.captureMode,
+      startedAtMs: detail.meeting.startedAtMs,
+      endedAtMs: detail.meeting.endedAtMs,
+      audioRetained: detail.meeting.audioRetained,
+      segmentCount: detail.segments.length,
+      shorthandCount: detail.shorthand.length,
+      summary: detail.meeting.summary,
+      triggerSource: detail.meeting.triggerSource,
+      detectedApp: detail.meeting.detectedApp,
+    };
+    activeMeetingRef.current = summary;
+    setActiveMeeting(summary);
+    setTitle(summary.title);
+    setSegments(detail.segments);
+    shorthandRef.current = detail.shorthand;
+    setShorthand(detail.shorthand);
+    setEnhanced(detail.enhanced);
+    setElapsedMs(Math.max(0, Date.now() - summary.startedAtMs));
+    setMeetings(await listMeetings());
+  };
+
+  const resetMeetingSheet = () => {
+    activeMeetingRef.current = null;
+    shorthandRef.current = [];
+    preCallDraftLinesRef.current = [];
+    setActiveMeeting(null);
+    setTitle("Untitled Meeting");
+    setShorthand([]);
+    setEnhanced([]);
+    setSegments([]);
+    setCards([]);
+    setElapsedMs(0);
+    setTranscriptOpen(false);
+  };
+
+  const selectSection = (next: NavSection) => {
+    if (next !== "settings") {
+      previousSectionRef.current = next;
+    } else {
+      void refreshModelState();
+    }
+    setSection(next);
+  };
+
+  const toggleSettingsSection = () => {
+    if (section === "settings") {
+      setSection(previousSectionRef.current);
+    } else {
+      void refreshModelState();
+      setSection("settings");
+    }
   };
 
   useEffect(() => {
@@ -223,6 +336,9 @@ export function App() {
     void getSettings().then((s) => {
       if (active) setSettings(s);
     });
+    void getAutoRecordStatus().then((st) => {
+      if (active) setAutoRecordStatus(st);
+    });
     void getHardwareProbe().then((p) => {
       if (active) setProbe(p);
     });
@@ -243,22 +359,48 @@ export function App() {
     });
     return () => {
       active = false;
-      if (enhanceTimerRef.current !== null) {
-        window.clearTimeout(enhanceTimerRef.current);
-      }
+      if (enhanceTimerRef.current !== null) window.clearTimeout(enhanceTimerRef.current);
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
+  // Live microphone check runs strictly while Settings is open and no recording is active.
+  const isRecording = activeMeeting?.state === "recording";
+  useEffect(() => {
+    if (section !== "settings" || isRecording) {
+      setMicMeterRms(0);
+      return;
+    }
+    let mounted = true;
+    void startMicMeter().catch(() => {
+      if (mounted) setMicMeterRms(0);
+    });
+    return () => {
+      mounted = false;
+      setMicMeterRms(0);
+      void stopMicMeter();
+    };
+  }, [section, isRecording]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setToast((prev) =>
+          prev?.kind === "notice" || prev?.kind === "saved" || prev?.kind === "autoPrompt"
+            ? null
+            : prev,
+        );
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey)) return;
       const key = event.key.toLowerCase();
       if (event.key === "\\") {
         event.preventDefault();
-        setSidebarOpen((v) => !v);
+        setSidebarExpanded((v) => !v);
       } else if (event.key === ",") {
         event.preventDefault();
-        setSettingsOpen((v) => !v);
+        toggleSettingsSection();
       } else if (key === "t") {
         event.preventDefault();
         setTranscriptOpen((v) => !v);
@@ -266,7 +408,7 @@ export function App() {
         event.preventDefault();
         setQaOpen((v) => !v);
       } else if (key === "r" && !event.shiftKey && !event.altKey) {
-        if (settingsOpen || pendingSaveMeeting !== null) return;
+        if (section === "settings") return;
         event.preventDefault();
         if (activeMeetingRef.current?.state === "recording") {
           stopRef.current();
@@ -277,12 +419,12 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pendingSaveMeeting, settingsOpen]);
+  });
 
   useEffect(() => {
     if (!activeMeeting || activeMeeting.state !== "recording") return;
     const timer = window.setInterval(() => {
-      setElapsedMs(Date.now() - activeMeeting.startedAtMs);
+      setElapsedMs(Math.max(0, Date.now() - activeMeeting.startedAtMs));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeMeeting]);
@@ -296,6 +438,77 @@ export function App() {
         else fn();
       });
     };
+
+    track(
+      onMeetingStateChanged((payload) => {
+        if (!active) return;
+        if (payload.state === "recording") {
+          if (activeMeetingRef.current?.id !== payload.meetingId) {
+            void hydrateActiveMeeting();
+          }
+        } else if (activeMeetingRef.current?.id === payload.meetingId) {
+          void listMeetings().then((list) => {
+            if (active) setMeetings(list);
+          });
+          resetMeetingSheet();
+        }
+      }),
+    );
+
+    track(
+      onAutoRecordState((status) => {
+        if (!active) return;
+        setAutoRecordStatus(status);
+        setSettings((prev) => ({
+          ...prev,
+          autoRecordEnabled: status.enabled,
+          autoRecordMode: status.mode,
+          suppressedApps: status.suppressedApps,
+        }));
+      }),
+    );
+
+    track(
+      onAutoRecordPrompt((prompt) => {
+        if (!active) return;
+        if (prompt.kind === "hidden") {
+          setToast((prev) => (prev?.kind === "autoPrompt" ? null : prev));
+          return;
+        }
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = null;
+        }
+        setToast({ kind: "autoPrompt", prompt });
+        if (prompt.autoHideMs > 0) {
+          toastTimerRef.current = window.setTimeout(() => {
+            toastTimerRef.current = null;
+            setToast((prev) => (prev?.kind === "autoPrompt" ? null : prev));
+          }, prompt.autoHideMs);
+        }
+      }),
+    );
+
+    track(
+      onMicMeterLevel((payload) => {
+        if (!active) return;
+        setMicMeterRms(payload.micRms);
+      }),
+    );
+
+    track(
+      onTrayNavigate((payload) => {
+        if (!active) return;
+        if (
+          payload.section === "live" ||
+          payload.section === "history" ||
+          payload.section === "knowledge" ||
+          payload.section === "settings"
+        ) {
+          selectSection(payload.section);
+        }
+      }),
+    );
 
     track(
       onTranscriptSegment((payload) => {
@@ -324,11 +537,7 @@ export function App() {
       onMarkdownExported((payload) => {
         if (!active) return;
         setQueuedExportMeetingId((prev) => (prev === payload.meetingId ? null : prev));
-        setToast({
-          kind: "saved",
-          filename: payload.filename,
-          path: payload.savedPath,
-        });
+        setToast({ kind: "saved", filename: payload.filename, path: payload.savedPath });
       }),
     );
 
@@ -469,11 +678,6 @@ export function App() {
     };
   }, []);
 
-  const handleOpenSettings = () => {
-    setSettingsOpen(true);
-    void refreshModelState();
-  };
-
   const handleStart = async () => {
     setCaptureError(null);
     const current = activeMeetingRef.current;
@@ -483,15 +687,17 @@ export function App() {
         current.segmentCount === 0 &&
         segments.length === 0,
     );
+    preCallDraftLinesRef.current = shorthandRef.current.map((b) => b.text);
     try {
       const started = await startMeeting({
         title,
         captureMode,
         resumeDraftMeetingId: isUnrecordedDraft && current ? current.id : undefined,
+        triggerSource: "manual",
       });
       activeMeetingRef.current = started;
       setActiveMeeting(started);
-      setSection("live");
+      selectSection("live");
       setElapsedMs(0);
       if (!isUnrecordedDraft) {
         shorthandRef.current = [];
@@ -505,42 +711,72 @@ export function App() {
       setCaptureError(
         parseIpcError(
           err,
-          "Unable to start recording. Check microphone and system audio permissions or switch Capture mode and try again.",
+          "Unable to start recording. Check microphone and system audio permissions or switch audio source and try again.",
         ),
       );
     }
   };
 
-  const handleStop = async () => {
-    if (!activeMeeting) return;
-    const stopped = await stopMeeting(activeMeeting.id);
-    activeMeetingRef.current = stopped;
-    setActiveMeeting(stopped);
-    setMeetings(await listMeetings());
-    setPendingSaveMeeting(stopped);
+  const runInlineSaveTransition = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (prefersReducedMotion()) {
+      setSaveFeedback("idle");
+      return;
+    }
+    setSaveFeedback("saved");
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      setSaveFeedback("idle");
+    }, 650);
   };
 
-  const handleCommitStopTitle = async (chosenTitle: string) => {
-    if (!pendingSaveMeeting) return;
-    const targetId = pendingSaveMeeting.id;
-    setPendingSaveMeeting(null);
-    await renameMeeting(targetId, chosenTitle);
-    const updatedMeetings = await listMeetings();
-    setMeetings(updatedMeetings);
+  const handleStop = async () => {
+    if (!activeMeeting || saveFeedback !== "idle") return;
+    setSaveFeedback("saving");
+    try {
+      await stopMeeting(activeMeeting.id);
+      setMeetings(await listMeetings());
+      resetMeetingSheet();
+      runInlineSaveTransition();
+    } catch (err) {
+      setSaveFeedback("idle");
+      setCaptureError(parseIpcError(err, "Unable to stop recording cleanly."));
+    }
+  };
 
-    // Reset Meeting tab cleanly for the next call and route directly to the finished review in History.
-    activeMeetingRef.current = null;
-    shorthandRef.current = [];
-    setActiveMeeting(null);
-    setTitle("Untitled Meeting");
-    setShorthand([]);
-    setEnhanced([]);
-    setSegments([]);
-    setCards([]);
-    setElapsedMs(0);
+  const handleDiscard = async (meetingIdOverride?: string) => {
+    const targetId = meetingIdOverride ?? activeMeetingRef.current?.id;
+    if (!targetId) return;
+    const savedPreCallLines = [...preCallDraftLinesRef.current];
+    const savedTitle = title;
+    const res = await discardMeeting(targetId);
+    setMeetings(await listMeetings());
+    resetMeetingSheet();
 
-    setSection("history");
-    setSelectedDetail(await getMeetingDetail(targetId));
+    // Preserve pre-call Layer 0 user notes so discarding an accidental recording never loses drafts.
+    if (savedPreCallLines.length > 0) {
+      const draft = await createDraftMeeting(savedTitle);
+      activeMeetingRef.current = draft;
+      setActiveMeeting(draft);
+      setTitle(draft.title);
+      const restored: ShorthandBlock[] = [];
+      for (let i = 0; i < savedPreCallLines.length; i += 1) {
+        const text = savedPreCallLines[i];
+        if (!text) continue;
+        restored.push(
+          await upsertShorthandBlock({ meetingId: draft.id, text, orderIndex: i }),
+        );
+      }
+      shorthandRef.current = restored;
+      setShorthand(restored);
+      setMeetings(await listMeetings());
+    }
+
+    const message = res.suppressionNotice ?? "No audio saved · 5m cooldown for this app";
+    showTransientNotice("Recording discarded", message, "coral", 4500);
   };
 
   const scheduleAutoEnhance = (meetingId: string) => {
@@ -619,7 +855,9 @@ export function App() {
     const trimmed = title.trim();
     if (!current || !trimmed || trimmed === current.title) return;
     const updated = await renameMeeting(current.id, trimmed);
-    setActiveMeeting((prev) => (prev && prev.id === current.id ? { ...prev, title: updated.title } : prev));
+    setActiveMeeting((prev) =>
+      prev && prev.id === current.id ? { ...prev, title: updated.title } : prev,
+    );
     setMeetings(await listMeetings());
   };
 
@@ -676,7 +914,7 @@ export function App() {
   };
 
   const handleOpenLastMeeting = async (meetingId: string) => {
-    setSection("history");
+    selectSection("history");
     setSelectedDetail(await getMeetingDetail(meetingId));
   };
 
@@ -702,12 +940,7 @@ export function App() {
       setSelectedDetail(null);
     }
     if (activeMeeting?.id === meetingId) {
-      activeMeetingRef.current = null;
-      setActiveMeeting(null);
-      setShorthand([]);
-      setEnhanced([]);
-      setSegments([]);
-      setCards([]);
+      resetMeetingSheet();
     }
     setMeetings(await listMeetings());
   };
@@ -823,8 +1056,25 @@ export function App() {
     theme?: ThemePreference;
     sttLanguage?: SttLanguage;
     openQuickNotesOnRecord?: boolean;
+    autoRecordEnabled?: boolean;
+    autoRecordMode?: AutoRecordMode;
+    autoRecordGraceSecs?: number;
+    watchedApps?: WatchedAppRule[];
+    suppressedApps?: string[];
+    followDeviceSwitches?: boolean;
   }) => {
     setSettings(await updateSettings(patch));
+  };
+
+  const handleUnsuppressApp = async (appId: string) => {
+    const status = await unsuppressAutoRecordApp(appId);
+    setAutoRecordStatus(status);
+    setSettings((prev) => ({ ...prev, suppressedApps: status.suppressedApps }));
+  };
+
+  const handleToggleAuto = () => {
+    const next = !(settings.autoRecordEnabled ?? false);
+    void handleUpdateSettings({ autoRecordEnabled: next });
   };
 
   const handleSelectProfile = async (profile: HardwareProfile) => {
@@ -937,7 +1187,7 @@ export function App() {
   const isMac = isMacPlatform(probe?.os);
   const recordShortcutLabel = formatShortcutBadge("R", isMac);
   const settingsShortcutLabel = formatShortcutBadge(",", isMac);
-  const isRecording = activeMeeting?.state === "recording";
+  const isArmed = Boolean(settings.autoRecordEnabled || autoRecordStatus?.enabled);
   const lastMeeting =
     meetings.find(
       (m) =>
@@ -947,14 +1197,15 @@ export function App() {
   const showModelWarning = Boolean(
     runtimeStatus && (!runtimeStatus.sttReady || !runtimeStatus.llmReady),
   );
-  const trimmedLiveTitle = title.trim();
-  const defaultStopTitle = pendingSaveMeeting
-    ? trimmedLiveTitle && trimmedLiveTitle !== "Untitled Meeting"
-      ? trimmedLiveTitle
-      : pendingSaveMeeting.title && pendingSaveMeeting.title !== "Untitled Meeting"
-        ? pendingSaveMeeting.title
-        : formatDefaultMeetingTitle(pendingSaveMeeting.startedAtMs)
-    : "";
+  const sheetStatusLabel = isRecording
+    ? "Recording live"
+    : isArmed
+      ? "Watching for meetings"
+      : "Ready";
+  const graceRemainingSecs =
+    autoRecordStatus?.phase === "endingGrace"
+      ? autoRecordStatus.graceRemainingSecs
+      : null;
 
   const visibleCards = cards.filter((c) => !c.dismissed && c.citations.length > 0);
   const rightRailContent =
@@ -982,38 +1233,62 @@ export function App() {
   return (
     <WorkspaceLayout
       activeSection={section}
-      sidebarOpen={sidebarOpen}
-      settingsOpen={settingsOpen}
+      sidebarExpanded={sidebarExpanded}
       isRecording={isRecording}
+      isArmed={isArmed}
       settingsShortcutLabel={settingsShortcutLabel}
       rightRailContent={rightRailContent}
-      onSelectSection={setSection}
-      onOpenSettings={handleOpenSettings}
+      onSelectSection={selectSection}
       topBar={
         <MeetingHeaderControls
           title={title}
           activeSection={section}
-          sidebarOpen={sidebarOpen}
+          sidebarOpen={sidebarExpanded}
           isRecording={isRecording}
           isMac={isMac}
           elapsedMs={elapsedMs}
           showModelWarning={showModelWarning}
+          lastMeeting={lastMeeting}
           onStop={() => void handleStop()}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
-          onOpenModelsSettings={handleOpenSettings}
+          onToggleSidebar={() => setSidebarExpanded((v) => !v)}
+          onOpenModelsSettings={() => selectSection("settings")}
+          onOpenLastMeeting={(id) => void handleOpenLastMeeting(id)}
           onToggleQa={() => setQaOpen((v) => !v)}
         />
       }
-      bottomBar={null}
+      floatingOverlay={
+        section === "live" ? (
+          <PebbleDock
+            isRecording={isRecording}
+            isArmed={isArmed}
+            saveFeedback={saveFeedback}
+            elapsedMs={elapsedMs}
+            segmentCount={segments.length}
+            transcriptOpen={transcriptOpen}
+            levels={levels}
+            captureMode={captureMode}
+            shortcutLabel={recordShortcutLabel}
+            graceRemainingSecs={graceRemainingSecs}
+            onStart={() => void handleStart()}
+            onStop={() => void handleStop()}
+            onDiscard={() => void handleDiscard()}
+            onToggleAuto={handleToggleAuto}
+            onToggleTranscript={() => setTranscriptOpen((v) => !v)}
+            onCaptureModeChange={setCaptureMode}
+            onKeepRecording={() => void keepAutoRecording().then(setAutoRecordStatus)}
+            onStopNow={() => void stopAutoRecordingNow().then(() => void hydrateActiveMeeting())}
+          />
+        ) : null
+      }
     >
       {captureError && (
         <div role="alert" className="khairn-alert-banner">
           <span style={{ minWidth: 0, flex: "1 1 14rem", overflowWrap: "break-word" }}>
             {captureError.message}
           </span>
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
             {captureError.code === "MODEL_NOT_INSTALLED" && (
-              <Button variant="default" onClick={handleOpenSettings}>
+              <Button variant="default" onClick={() => selectSection("settings")}>
                 Open Settings
               </Button>
             )}
@@ -1033,50 +1308,33 @@ export function App() {
           </div>
         </div>
       )}
+
       {section === "live" && (
-        <div className="khairn-sanctuary-inner">
-          <HeroRecordingStage
-            isRecording={isRecording}
-            elapsedMs={elapsedMs}
-            levels={levels}
-            captureMode={captureMode}
-            shortcutLabel={recordShortcutLabel}
-            onStart={() => void handleStart()}
-            onStop={() => void handleStop()}
-            onCaptureModeChange={setCaptureMode}
-          />
-
-          <HybridNotesCanvas
-            title={title}
-            shorthand={shorthand}
-            enhanced={enhanced}
-            isEnhancing={isEnhancing}
-            onTitleChange={setTitle}
-            onTitleBlur={() => void handleTitleBlur()}
-            onSyncLines={(lines) => void handleSyncShorthandLines(lines)}
-            footer={
-              isRecording ? (
-                <LiveTranscriptFooter
-                  segments={segments}
-                  levels={levels}
-                  isOpen={transcriptOpen}
-                  sttReady={runtimeStatus?.sttReady ?? true}
-                  onToggle={() => setTranscriptOpen((v) => !v)}
-                  onOpenSettings={handleOpenSettings}
-                />
-              ) : null
-            }
-          />
-
-          {lastMeeting && (
-            <LastMeetingPreviewCard
-              meeting={lastMeeting}
-              isSummarizing={summarizingMeetingId === lastMeeting.id}
-              onOpen={(id) => void handleOpenLastMeeting(id)}
-            />
-          )}
-        </div>
+        <HybridNotesCanvas
+          title={title}
+          shorthand={shorthand}
+          enhanced={enhanced}
+          isEnhancing={isEnhancing}
+          metaDateLabel={formatMeetingDateTime(activeMeeting?.startedAtMs ?? Date.now())}
+          statusLabel={sheetStatusLabel}
+          onTitleChange={setTitle}
+          onTitleBlur={() => void handleTitleBlur()}
+          onSyncLines={(lines) => void handleSyncShorthandLines(lines)}
+          footer={
+            isRecording && transcriptOpen ? (
+              <LiveTranscriptFooter
+                segments={segments}
+                levels={levels}
+                isOpen={true}
+                sttReady={runtimeStatus?.sttReady ?? true}
+                onToggle={() => setTranscriptOpen((v) => !v)}
+                onOpenSettings={() => selectSection("settings")}
+              />
+            ) : null
+          }
+        />
       )}
+
       {section === "history" && (
         <MeetingHistoryView
           meetings={meetings}
@@ -1095,6 +1353,7 @@ export function App() {
           onExportWithoutSummary={(id) => void handleExportMarkdown(id, true)}
         />
       )}
+
       {section === "knowledge" && (
         <KnowledgeBaseView
           sources={kbSources}
@@ -1108,7 +1367,7 @@ export function App() {
         />
       )}
 
-      {settingsOpen && (
+      {section === "settings" && (
         <SettingsView
           settings={settings}
           probe={probe}
@@ -1117,85 +1376,192 @@ export function App() {
           profilePacks={profilePacks}
           installProgress={installProgress}
           isInstallingModel={isInstallingModel}
+          micMeterRms={isRecording ? levels.micRms : micMeterRms}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
+          onUnsuppressApp={(appId) => void handleUnsuppressApp(appId)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
           onInstallProfile={(p) => void handleInstallProfile(p)}
           onCancelInstall={() => void handleCancelInstall()}
           onSaveEndpoint={(url) => void handleSaveEndpoint(url)}
           onImportModel={() => void handleImportModel()}
           onOpenModelsFolder={() => void openModelsFolder()}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {pendingSaveMeeting && (
-        <SaveMeetingModal
-          defaultTitle={defaultStopTitle}
-          onSave={(chosen) => void handleCommitStopTitle(chosen)}
-          onSkip={() =>
-            void handleCommitStopTitle(formatDefaultMeetingTitle(pendingSaveMeeting.startedAtMs))
-          }
         />
       )}
 
       <div className="khairn-toast-region" role="status" aria-live="polite">
+        {toast?.kind === "autoPrompt" && (
+          <div className="khairn-os-toast" role="alert">
+            <div className="khairn-toast-top">
+              <div className="khairn-toast-title">
+                <span
+                  className={`khairn-led-dot${toast.prompt.kind === "autoStarted" ? " coral" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {toast.prompt.kind === "autoStarted"
+                    ? `Recording · ${toast.prompt.appLabel}`
+                    : `${toast.prompt.appLabel} detected`}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="khairn-icon-btn"
+                aria-label="Dismiss notification"
+                onClick={() => setToast(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="khairn-toast-sub">{toast.prompt.message}</div>
+            <div className="khairn-toast-actions">
+              {toast.prompt.kind === "ask" ? (
+                <>
+                  <button
+                    type="button"
+                    className="khairn-toast-btn primary"
+                    onClick={() => {
+                      setToast(null);
+                      void acceptAutoRecordPrompt().then(() => void hydrateActiveMeeting());
+                    }}
+                  >
+                    Record
+                  </button>
+                  <button
+                    type="button"
+                    className="khairn-toast-btn"
+                    onClick={() => {
+                      setToast(null);
+                      void ignoreAutoRecordPrompt().then(setAutoRecordStatus);
+                    }}
+                  >
+                    Ignore
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="khairn-toast-btn"
+                    onClick={() => {
+                      setToast(null);
+                      selectSection("live");
+                    }}
+                  >
+                    Open notes
+                  </button>
+                  {toast.prompt.meetingId && (
+                    <button
+                      type="button"
+                      className="khairn-toast-btn danger"
+                      onClick={() => {
+                        const targetId = toast.prompt.meetingId;
+                        setToast(null);
+                        if (targetId) void handleDiscard(targetId);
+                      }}
+                    >
+                      Discard
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {toast?.kind === "notice" && (
+          <div className="khairn-os-toast">
+            <div className="khairn-toast-top">
+              <div className="khairn-toast-title">
+                <span
+                  className={`khairn-led-dot${toast.tone === "coral" ? " coral" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>{toast.title}</span>
+              </div>
+              <button
+                type="button"
+                className="khairn-icon-btn"
+                aria-label="Dismiss notification"
+                onClick={() => setToast(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="khairn-toast-sub">{toast.message}</div>
+          </div>
+        )}
+
         {toast?.kind === "exportQueued" && (
-          <div className="khairn-toast">
-            <span>Exporting {toast.filename} once summary finishes…</span>
-            <Button
-              variant="quiet"
-              style={{ minHeight: 28, padding: "2px 8px" }}
-              onClick={() => void handleExportMarkdown(toast.meetingId, true)}
-            >
-              Export now
-            </Button>
-            <Button
-              variant="quiet"
-              style={{ minHeight: 28, padding: "2px 8px" }}
-              onClick={() => void handleCancelQueuedExport(toast.meetingId)}
-            >
-              Cancel
-            </Button>
+          <div className="khairn-os-toast">
+            <div className="khairn-toast-sub">
+              Exporting {toast.filename} once summary finishes…
+            </div>
+            <div className="khairn-toast-actions">
+              <button
+                type="button"
+                className="khairn-toast-btn"
+                onClick={() => void handleExportMarkdown(toast.meetingId, true)}
+              >
+                Export now
+              </button>
+              <button
+                type="button"
+                className="khairn-toast-btn"
+                onClick={() => void handleCancelQueuedExport(toast.meetingId)}
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
+
         {toast?.kind === "saved" && (
-          <div className="khairn-toast">
-            <span>Saved {toast.filename}</span>
-            <Button
-              variant="quiet"
-              style={{ minHeight: 28, padding: "2px 8px" }}
-              onClick={() => void revealSavedMarkdownFile(toast.path)}
-            >
-              Reveal in folder
-            </Button>
-            <Button
-              variant="quiet"
-              aria-label="Dismiss notification"
-              style={{ minHeight: 28, padding: "2px 8px" }}
-              onClick={() => setToast(null)}
-            >
-              ×
-            </Button>
+          <div className="khairn-os-toast">
+            <div className="khairn-toast-top">
+              <div className="khairn-toast-title">
+                <span className="khairn-led-dot" aria-hidden="true" />
+                <span>Saved {toast.filename}</span>
+              </div>
+              <button
+                type="button"
+                className="khairn-icon-btn"
+                aria-label="Dismiss notification"
+                onClick={() => setToast(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="khairn-toast-actions">
+              <button
+                type="button"
+                className="khairn-toast-btn"
+                onClick={() => void revealSavedMarkdownFile(toast.path)}
+              >
+                Reveal in folder
+              </button>
+            </div>
           </div>
         )}
+
         {toast?.kind === "undoBullet" && (
-          <div className="khairn-toast">
-            <span>Bullet removed</span>
-            <Button
-              variant="quiet"
-              style={{ minHeight: 28, padding: "2px 8px" }}
-              onClick={() => void handleUndoDeleteShorthand()}
-            >
-              Undo
-            </Button>
-            <Button
-              variant="quiet"
-              aria-label="Dismiss notification"
-              style={{ minHeight: 28, padding: "2px 8px" }}
-              onClick={() => setToast(null)}
-            >
-              ×
-            </Button>
+          <div className="khairn-os-toast">
+            <div className="khairn-toast-sub">Bullet removed</div>
+            <div className="khairn-toast-actions">
+              <button
+                type="button"
+                className="khairn-toast-btn"
+                onClick={() => void handleUndoDeleteShorthand()}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                className="khairn-toast-btn"
+                onClick={() => setToast(null)}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
       </div>
