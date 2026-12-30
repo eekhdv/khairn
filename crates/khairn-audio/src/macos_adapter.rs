@@ -71,6 +71,14 @@ pub struct MacOsAudioAdapter {
 impl MacOsAudioAdapter {
     #[cfg(target_os = "macos")]
     pub fn start(mode: CaptureMode) -> Result<Self, AudioError> {
+        Self::start_with_options(mode, true)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn start_with_options(
+        mode: CaptureMode,
+        follow_device_switches: bool,
+    ) -> Result<Self, AudioError> {
         let mode_arg = match mode {
             CaptureMode::Dual => "dual",
             CaptureMode::MicOnly => "mic-only",
@@ -88,8 +96,12 @@ impl MacOsAudioAdapter {
             )
         })?;
 
-        let mut child = Command::new(bin)
-            .args(["--mode", mode_arg])
+        let mut cmd = Command::new(bin);
+        cmd.args(["--mode", mode_arg]);
+        if follow_device_switches {
+            cmd.arg("--follow-device-switches");
+        }
+        let mut child = cmd
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -144,6 +156,14 @@ impl MacOsAudioAdapter {
 
     #[cfg(not(target_os = "macos"))]
     pub fn start(_mode: CaptureMode) -> Result<Self, AudioError> {
+        Self::start_with_options(_mode, true)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn start_with_options(
+        _mode: CaptureMode,
+        _follow_device_switches: bool,
+    ) -> Result<Self, AudioError> {
         Err(AudioError::DeviceUnavailable(
             "CoreAudio Process Tap capture requires macOS 14.2 or later".to_owned(),
         ))

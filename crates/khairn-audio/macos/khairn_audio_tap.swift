@@ -1,6 +1,8 @@
+import AppKit
 import AVFoundation
 import AudioToolbox
 import CoreAudio
+import Darwin
 import Foundation
 
 // Tagged stdout framing: [channel: u8 (0 = mic, 1 = system)] [byte_len: u32 LE] [pcm16le bytes]
@@ -303,6 +305,184 @@ private func runProbe() {
     }
 }
 
+private func resolveProcessName(pid: Int32) -> String {
+    if pid > 0, let running = NSRunningApplication(processIdentifier: pid),
+       let name = running.localizedName, !name.isEmpty {
+        return name
+    }
+    var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    let len = proc_pidpath(pid, &buf, UInt32(buf.count))
+    if len > 0 {
+        let full = String(cString: buf)
+        let last = URL(fileURLWithPath: full).lastPathComponent
+        if !last.isEmpty {
+            return last
+        }
+    }
+    return "pid-\(pid)"
+}
+
+private func runActiveClients() {
+    var results: [[String: Any]] = []
+    if #available(macOS 14.2, *) {
+        var listAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        let sizeStatus = AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &listAddr,
+            0,
+            nil,
+            &dataSize
+        )
+        if sizeStatus == noErr, dataSize > 0 {
+            let count = Int(dataSize) / MemoryLayout<AudioObjectID>.size
+            var objects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+            let getStatus = AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &listAddr,
+                0,
+                nil,
+                &dataSize,
+                &objects
+            )
+            if getStatus == noErr {
+                for obj in objects where obj != kAudioObjectUnknown {
+                    var isInput: UInt32 = 0
+                    var inputSize = UInt32(MemoryLayout<UInt32>.size)
+                    var inputAddr = AudioObjectPropertyAddress(
+                        mSelector: kAudioProcessPropertyIsRunningInput,
+                        mScope: kAudioObjectPropertyScopeGlobal,
+                        mElement: kAudioObjectPropertyElementMain
+                    )
+                    _ = AudioObjectGetPropertyData(obj, &inputAddr, 0, nil, &inputSize, &isInput)
+
+                    var isOutput: UInt32 = 0
+                    var outputSize = UInt32(MemoryLayout<UInt32>.size)
+                    var outputAddr = AudioObjectPropertyAddress(
+                        mSelector: kAudioProcessPropertyIsRunningOutput,
+                        mScope: kAudioObjectPropertyScopeGlobal,
+                        mElement: kAudioObjectPropertyElementMain
+                    )
+                    _ = AudioObjectGetPropertyData(obj, &outputAddr, 0, nil, &outputSize, &isOutput)
+
+                    if isInput == 0 && isOutput == 0 {
+                        continue
+                    }
+
+                    var pid: pid_t = 0
+                    var pidSize = UInt32(MemoryLayout<pid_t>.size)
+                    var pidAddr = AudioObjectPropertyAddress(
+                        mSelector: kAudioProcessPropertyPID,
+                        mScope: kAudioObjectPropertyScopeGlobal,
+                        mElement: kAudioObjectPropertyElementMain
+                    )
+                    _ = AudioObjectGetPropertyData(obj, &pidAddr, 0, nil, &pidSize, &pid)
+
+                    var bundleID = ""
+                    var bundleAddr = AudioObjectPropertyAddress(
+                        mSelector: kAudioProcessPropertyBundleID,
+                        mScope: kAudioObjectPropertyScopeGlobal,
+                        mElement: kAudioObjectPropertyElementMain
+                    )
+                    var unmanagedBundle: Unmanaged<CFString>?
+                    var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+                    if AudioObjectGetPropertyData(obj, &bundleAddr, 0, nil, &bundleSize, &unmanagedBundle) == noErr,
+                       let cfBundle = unmanagedBundle?.takeRetainedValue() {
+                        bundleID = cfBundle as String
+                    }
+
+                    let procName = resolveProcessName(pid: pid)
+                    if bundleID.isEmpty {
+                        bundleID = procName
+                    }
+
+                    results.append([
+                        "pid": Int(pid),
+                        "bundleOrAppId": bundleID,
+                        "processName": procName,
+                        "mediaName": NSNull(),
+                        "isInputActive": isInput != 0,
+                        "isOutputActive": isOutput != 0,
+                    ])
+                }
+            }
+        }
+    }
+
+    if let jsonData = try? JSONSerialization.data(withJSONObject: results, options: [.sortedKeys]),
+       let text = String(data: jsonData, encoding: .utf8) {
+        print(text)
+    } else {
+        print("[]")
+    }
+}
+
+private func runMicMeter() {
+    let meterEngine = AVAudioEngine()
+    let input = meterEngine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+        fputs("No valid microphone input format available.\n", stderr)
+        exit(1)
+    }
+
+    var lastEmit = DispatchTime.now().uptimeNanoseconds
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        let frames = Int(buffer.frameLength)
+        guard frames > 0, let channels = buffer.floatChannelData else { return }
+        let chCount = Int(buffer.format.channelCount)
+        var sumSq: Float = 0.0
+        let total = frames * chCount
+        for ch in 0..<chCount {
+            let ptr = channels[ch]
+            for i in 0..<frames {
+                let s = ptr[i]
+                sumSq += s * s
+            }
+        }
+        let rms = sqrt(sumSq / Float(max(1, total)))
+        let now = DispatchTime.now().uptimeNanoseconds
+        if now - lastEmit >= 80_000_000 {
+            lastEmit = now
+            let line = String(format: "{\"micRms\":%.4f}\n", min(1.0, max(0.0, rms)))
+            fputs(line, stdout)
+            fflush(stdout)
+        }
+    }
+
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let stopInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    stopInt.setEventHandler {
+        meterEngine.inputNode.removeTap(onBus: 0)
+        meterEngine.stop()
+        exit(0)
+    }
+    stopInt.resume()
+    let stopTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    stopTerm.setEventHandler {
+        meterEngine.inputNode.removeTap(onBus: 0)
+        meterEngine.stop()
+        exit(0)
+    }
+    stopTerm.resume()
+
+    do {
+        meterEngine.prepare()
+        try meterEngine.start()
+        RunLoop.main.run()
+    } catch {
+        meterEngine.inputNode.removeTap(onBus: 0)
+        meterEngine.stop()
+        fputs("\(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
+}
+
 private func startMicCapture(engine: AVAudioEngine) throws {
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
@@ -505,25 +685,79 @@ let args = CommandLine.arguments
 if let idx = args.firstIndex(of: "--mode"), idx + 1 < args.count {
     mode = args[idx + 1]
 }
+private let followDeviceSwitches = args.contains("--follow-device-switches")
 
 if mode == "probe" {
     runProbe()
     exit(0)
 }
 
+if mode == "active-clients" {
+    runActiveClients()
+    exit(0)
+}
+
+if mode == "mic-meter" {
+    runMicMeter()
+    exit(0)
+}
+
 if mode != "mic-only" && mode != "dual" {
-    fputs("Usage: khairn-audio-tap --mode <probe|mic-only|dual>\n", stderr)
+    fputs("Usage: khairn-audio-tap --mode <probe|active-clients|mic-meter|mic-only|dual> [--follow-device-switches]\n", stderr)
     exit(2)
 }
 
-let engine = AVAudioEngine()
+private var engine = AVAudioEngine()
 private var tapHandle: SystemTapHandle?
+private let switchQueue = DispatchQueue(label: "dev.khairn.audio-tap.device-switch")
+private var pendingRestart: DispatchWorkItem?
+private var inputListenerAddr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+)
+private var outputListenerAddr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+)
 
 let cleanup = {
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     tapHandle?.stop()
+    tapHandle = nil
     flushAccumulatedFrames()
+}
+
+private func restartForDefaultDeviceChange() {
+    switchQueue.async {
+        pendingRestart?.cancel()
+        let work = DispatchWorkItem {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            let nextEngine = AVAudioEngine()
+            do {
+                try startMicCapture(engine: nextEngine)
+                engine = nextEngine
+            } catch {
+                fputs("device switch mic restart failed: \(error.localizedDescription)\n", stderr)
+            }
+            if mode == "dual" {
+                tapHandle?.stop()
+                tapHandle = nil
+                if #available(macOS 14.2, *) {
+                    do {
+                        tapHandle = try startSystemTap()
+                    } catch {
+                        fputs("device switch system tap restart failed: \(error.localizedDescription)\n", stderr)
+                    }
+                }
+            }
+        }
+        pendingRestart = work
+        switchQueue.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
+    }
 }
 
 signal(SIGINT, SIG_IGN)
@@ -553,6 +787,24 @@ do {
                 code: 3,
                 userInfo: [NSLocalizedDescriptionKey: "System audio capture requires macOS 14.2 or later."]
             )
+        }
+    }
+    if followDeviceSwitches {
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &inputListenerAddr,
+            switchQueue
+        ) { _, _ in
+            restartForDefaultDeviceChange()
+        }
+        if mode == "dual" {
+            AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &outputListenerAddr,
+                switchQueue
+            ) { _, _ in
+                restartForDefaultDeviceChange()
+            }
         }
     }
 } catch {

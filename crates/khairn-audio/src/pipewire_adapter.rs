@@ -38,6 +38,15 @@ impl PipeWireAudioAdapter {
     /// Starts dual-channel or mic-only capture via PipeWire (`pw-record` / `parec`).
     #[cfg(target_os = "linux")]
     pub fn start(mode: CaptureMode) -> Result<Self, AudioError> {
+        Self::start_with_options(mode, true)
+    }
+
+    /// Starts dual-channel or mic-only capture with optional default-device following.
+    #[cfg(target_os = "linux")]
+    pub fn start_with_options(
+        mode: CaptureMode,
+        follow_device_switches: bool,
+    ) -> Result<Self, AudioError> {
         if mode == CaptureMode::Replay {
             return Err(AudioError::InvalidFixture(
                 "use WavReplayAudioAdapter for replay mode".to_owned(),
@@ -49,8 +58,15 @@ impl PipeWireAudioAdapter {
         let started = Instant::now();
         let mut children = Vec::new();
 
+        // When following device switches, omit static hardware target so WirePlumber routes
+        // the stream dynamically if headphones or Bluetooth headsets connect mid-call.
+        let mic_target = if follow_device_switches {
+            None
+        } else {
+            topology.default_mic.as_deref()
+        };
         let mic_child = spawn_pcm_reader(
-            topology.default_mic.as_deref(),
+            mic_target,
             khairn_domain::Speaker::SelfUser,
             tx.clone(),
             started,
@@ -82,6 +98,15 @@ impl PipeWireAudioAdapter {
     /// Returns `DeviceUnavailable` cleanly on non-Linux hosts.
     #[cfg(not(target_os = "linux"))]
     pub fn start(_mode: CaptureMode) -> Result<Self, AudioError> {
+        Self::start_with_options(_mode, true)
+    }
+
+    /// Returns `DeviceUnavailable` cleanly on non-Linux hosts.
+    #[cfg(not(target_os = "linux"))]
+    pub fn start_with_options(
+        _mode: CaptureMode,
+        _follow_device_switches: bool,
+    ) -> Result<Self, AudioError> {
         Err(AudioError::DeviceUnavailable(
             "PipeWire capture requires Linux with pw-record or parec installed".to_owned(),
         ))
