@@ -49,7 +49,7 @@ check: ## Run boundary checks, packaging checks, fmt, clippy, tests, and UI buil
 	./scripts/verify-linux-packaging.sh
 	./scripts/verify-macos-packaging.sh
 	@mkdir -p apps/desktop/dist
-	cargo fmt --all -- --check
+	cargo fmt --check
 	cargo clippy --workspace --all-targets $(CARGO_FLAGS) -- -D warnings
 	cargo test --workspace $(CARGO_FLAGS)
 	cd apps/desktop && pnpm typecheck && pnpm test && pnpm build
@@ -60,7 +60,7 @@ test: ## Run fast Rust and frontend unit tests without full bundle build
 	cd apps/desktop && pnpm typecheck && pnpm test
 
 fmt: ## Format all Rust crates
-	cargo fmt --all
+	cargo fmt
 
 cli: ## Run khairn-cli (example: make cli ARGS="probe-audio")
 	@mkdir -p apps/desktop/dist

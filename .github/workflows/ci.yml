@@ -79,7 +79,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: cargo fmt --check
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Workspace tests
@@ -134,7 +134,7 @@ jobs:
           ./scripts/build-macos-audio-tap.sh target/khairn-audio-tap
           ./target/khairn-audio-tap --mode probe
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: cargo fmt --check
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Workspace tests

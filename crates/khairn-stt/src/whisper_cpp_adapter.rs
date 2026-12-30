@@ -261,7 +261,7 @@ impl WhisperCppEngine {
     }
 }
 
-fn write_mono_pcm16_wav(
+pub(crate) fn write_mono_pcm16_wav(
     file: &mut tempfile::NamedTempFile,
     sample_rate_hz: u32,
     samples: &[f32],

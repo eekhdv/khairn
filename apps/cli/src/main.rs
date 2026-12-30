@@ -46,6 +46,26 @@ enum Commands {
         #[arg(long)]
         models_dir: Option<String>,
     },
+    /// Benchmark discovered local STT backends (whisper.cpp, tinyasr, Parakeet) on a WAV manifest.
+    BenchStt {
+        /// Path to manifest.json describing evaluation clips and reference transcripts.
+        manifest: String,
+        /// Optional override directory for local STT models instead of $XDG_DATA_HOME/khairn/models.
+        #[arg(long)]
+        models_dir: Option<String>,
+        /// Backends to run: all, whisper, tinyasr, or parakeet.
+        #[arg(long, default_value = "all")]
+        backends: String,
+        /// Worker threads passed to engines that support it.
+        #[arg(long, default_value_t = 4)]
+        threads: usize,
+        /// Output format: markdown, json, or table.
+        #[arg(long, default_value = "markdown")]
+        format: String,
+        /// Optional global context prompt/hotwords for context-biasing comparison.
+        #[arg(long)]
+        context_prompt: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -63,5 +83,20 @@ fn main() -> Result<()> {
             question,
             models_dir,
         } => commands::rag_demo::run(&path, &question, models_dir.as_deref()),
+        Commands::BenchStt {
+            manifest,
+            models_dir,
+            backends,
+            threads,
+            format,
+            context_prompt,
+        } => commands::bench_stt::run(
+            &manifest,
+            models_dir.as_deref(),
+            &backends,
+            threads,
+            &format,
+            context_prompt.as_deref(),
+        ),
     }
 }

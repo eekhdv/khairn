@@ -9,5 +9,8 @@ workspace = true
 
 [dependencies]
 khairn-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+tinyasr.workspace = true
 tracing.workspace = true

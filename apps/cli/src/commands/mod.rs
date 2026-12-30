@@ -1,3 +1,4 @@
+pub mod bench_stt;
 pub mod check_loopback;
 pub mod models;
 pub mod probe;

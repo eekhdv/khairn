@@ -1737,6 +1737,7 @@ dependencies = [
  "khairn-rag",
  "khairn-storage",
  "khairn-stt",
+ "serde",
  "serde_json",
 ]
 
@@ -1831,7 +1832,10 @@ name = "khairn-stt"
 version = "0.4.0"
 dependencies = [
  "khairn-domain",
+ "serde",
+ "serde_json",
  "tempfile",
+ "tinyasr",
  "tracing",
 ]
 
@@ -3465,6 +3469,10 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"
