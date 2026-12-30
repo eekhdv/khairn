@@ -1,6 +1,6 @@
 use khairn_domain::{
-    AudioLevels, Citation, ContextCard, DiffOp, EnhancedBlock, MeetingId, MeetingState,
-    ShorthandBlock, TranscriptSegment,
+    AudioLevels, AutoRecordStatus, Citation, ContextCard, DiffOp, EnhancedBlock, MeetingId,
+    MeetingState, ShorthandBlock, TranscriptSegment,
 };
 use khairn_inference::RuntimeStatus;
 use khairn_rag::IndexProgress;
@@ -23,6 +23,10 @@ pub const EVENT_CONTEXT_CARD: &str = "khairn://context/card";
 pub const EVENT_QA_TOKEN: &str = "khairn://qa/token";
 pub const EVENT_QA_COMPLETE: &str = "khairn://qa/complete";
 pub const EVENT_QA_ERROR: &str = "khairn://qa/error";
+pub const EVENT_AUTO_RECORD_STATE: &str = "khairn://auto-record/state";
+pub const EVENT_AUTO_RECORD_PROMPT: &str = "khairn://auto-record/prompt";
+pub const EVENT_MIC_METER_LEVEL: &str = "khairn://audio/mic-meter";
+pub const EVENT_APP_NAVIGATE: &str = "khairn://app/navigate";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -265,5 +269,56 @@ pub fn emit_qa_complete(
 pub fn emit_qa_error(app: &AppHandle, request_id: String, error: IpcError) {
     if let Err(err) = app.emit(EVENT_QA_ERROR, QaErrorPayload { request_id, error }) {
         tracing::warn!("failed to emit qa error event: {err}");
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRecordPromptPayload {
+    pub kind: String,
+    pub app_label: String,
+    pub meeting_id: Option<String>,
+    pub message: String,
+    pub auto_hide_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MicMeterPayload {
+    pub mic_rms: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppNavigatePayload {
+    pub section: String,
+}
+
+pub fn emit_auto_record_state(app: &AppHandle, status: AutoRecordStatus) {
+    if let Err(err) = app.emit(EVENT_AUTO_RECORD_STATE, status) {
+        tracing::warn!("failed to emit auto-record state event: {err}");
+    }
+}
+
+pub fn emit_auto_record_prompt(app: &AppHandle, payload: AutoRecordPromptPayload) {
+    if let Err(err) = app.emit(EVENT_AUTO_RECORD_PROMPT, payload) {
+        tracing::warn!("failed to emit auto-record prompt event: {err}");
+    }
+}
+
+pub fn emit_mic_meter_level(app: &AppHandle, mic_rms: f32) {
+    if let Err(err) = app.emit(EVENT_MIC_METER_LEVEL, MicMeterPayload { mic_rms }) {
+        tracing::warn!("failed to emit mic meter event: {err}");
+    }
+}
+
+pub fn emit_app_navigate(app: &AppHandle, section: &str) {
+    if let Err(err) = app.emit(
+        EVENT_APP_NAVIGATE,
+        AppNavigatePayload {
+            section: section.to_owned(),
+        },
+    ) {
+        tracing::warn!("failed to emit app navigate event: {err}");
     }
 }

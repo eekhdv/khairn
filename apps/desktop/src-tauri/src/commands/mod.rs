@@ -1,3 +1,4 @@
+pub mod auto_record;
 pub mod context;
 pub mod history;
 pub mod kb;

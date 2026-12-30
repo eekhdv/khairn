@@ -5,12 +5,13 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use khairn_audio::{
-    safe_recording_path, start_live_capture, WavRecordingWriter, WavReplayAudioAdapter,
+    promote_staged_recording, remove_staged_recording_safely, safe_staging_recording_path,
+    start_live_capture_with_options, WavRecordingWriter, WavReplayAudioAdapter,
 };
 use khairn_domain::{
-    AudioCapturePort, AudioFrame, CaptureMode, ContextCardRepository, EnhancedBlock, Meeting,
-    MeetingId, MeetingRepository, MeetingState, MeetingSummary, SettingsRepository, ShorthandBlock,
-    Speaker, SttEngine, TranscriptSegment,
+    AudioCapturePort, AudioFrame, CaptureMode, ContextCardRepository, DetectedCall, EnhancedBlock,
+    Meeting, MeetingId, MeetingRepository, MeetingState, MeetingSummary, RecordingTrigger,
+    SettingsRepository, ShorthandBlock, Speaker, SttEngine, TranscriptSegment,
 };
 use khairn_inference::resolve_embedding_engine_with_models_dir;
 use khairn_rag::ContextCardGate;
@@ -22,15 +23,17 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::app_state::{ActiveRecordingSession, AppState};
+use crate::call_toast_window::hide_call_toast_window;
 use crate::commands::notes::run_summary_and_queued_export;
 use crate::events::{
-    emit_audio_levels, emit_context_card, emit_meeting_state, emit_meeting_summary,
-    emit_transcript_segment,
+    emit_audio_levels, emit_auto_record_state, emit_context_card, emit_meeting_state,
+    emit_meeting_summary, emit_transcript_segment,
 };
 use crate::ipc_error::IpcError;
 use crate::quick_notes_window::{
     close_quick_notes_window, open_or_focus_quick_notes_window, QUICK_NOTES_WINDOW_LABEL,
 };
+use crate::tray::sync_tray_state;
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -45,6 +48,16 @@ pub struct StartMeetingInput {
     pub title: Option<String>,
     pub capture_mode: CaptureMode,
     pub resume_draft_meeting_id: Option<String>,
+    pub trigger_source: Option<RecordingTrigger>,
+    pub detected_app: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscardMeetingResponse {
+    pub discarded: bool,
+    pub suppressed_app: Option<String>,
+    pub suppression_notice: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -434,23 +447,33 @@ fn format_title_with_app(title: &str, detected_app: Option<&str>) -> String {
     clean.to_owned()
 }
 
-#[tauri::command]
-pub fn meeting_start(
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub fn start_meeting_internal(
+    app: &AppHandle,
+    state: &AppState,
     input: StartMeetingInput,
+    detected_call: Option<DetectedCall>,
 ) -> Result<MeetingSummary, IpcError> {
+    state.stop_mic_meter();
     state.stop_active_recording(None, false);
+    hide_call_toast_window(app);
 
     let settings = state.db.get_settings()?;
     let title = input.title.as_deref().unwrap_or("Untitled Meeting");
+    let trigger_source = input.trigger_source.unwrap_or(RecordingTrigger::Manual);
+    let detected_app = input
+        .detected_app
+        .clone()
+        .or_else(|| detected_call.as_ref().map(|c| c.app_label.clone()));
 
     // Start live OS audio before creating the DB row so device/permission failures
     // never leave orphan meetings behind.
     let live_adapter = if input.capture_mode == CaptureMode::Replay {
         None
     } else {
-        Some(start_live_capture(input.capture_mode)?)
+        Some(start_live_capture_with_options(
+            input.capture_mode,
+            settings.follow_device_switches,
+        )?)
     };
 
     let started_ts = now_ms();
@@ -482,23 +505,36 @@ pub fn meeting_start(
         )?,
     };
 
+    if let Err(err) =
+        state
+            .db
+            .set_meeting_trigger_metadata(&meeting.id, trigger_source, detected_app.as_deref())
+    {
+        tracing::warn!("unable to persist meeting trigger metadata: {err}");
+    } else {
+        meeting.trigger_source = trigger_source;
+        meeting.detected_app = detected_app.clone();
+    }
+
     let mut seg_count = 0u64;
 
+    let mut staged_audio_path = None;
     let mut writer = if settings.retain_audio_by_default {
-        match safe_recording_path(&state.paths.recordings_dir, &meeting.id)
+        match safe_staging_recording_path(&state.paths.staging_dir, &meeting.id)
             .and_then(|path| WavRecordingWriter::create(&path, 16_000).map(|w| (path, w)))
         {
             Ok((path, w)) => {
                 let path_str = path.to_string_lossy().into_owned();
                 if let Err(err) = state.db.set_meeting_audio_path(&meeting.id, Some(&path_str)) {
-                    tracing::warn!("unable to persist meeting audio path: {err}");
+                    tracing::warn!("unable to persist staged meeting audio path: {err}");
                 } else {
                     meeting.audio_path = Some(path_str);
                 }
+                staged_audio_path = Some(path);
                 Some(w)
             }
             Err(err) => {
-                tracing::warn!("unable to initialize local recording writer: {err}");
+                tracing::warn!("unable to initialize staged recording writer: {err}");
                 None
             }
         }
@@ -713,13 +749,16 @@ pub fn meeting_start(
                 stop_flag,
                 summarize_on_finish,
                 audio_stopped_rx: Some(audio_stopped_rx),
+                staged_audio_path: staged_audio_path.clone(),
+                trigger_source,
+                detected_app: detected_app.clone(),
             });
         }
     } else if input.capture_mode == CaptureMode::Replay {
         let mut replay = WavReplayAudioAdapter::synthetic_demo();
         let mut stabilizer = TranscriptStabilizer::new(VadGate::default(), 600, 8_000);
         while let Ok(Some(frame)) = replay.next_frame() {
-            emit_audio_levels(&app, meeting.id.clone(), replay.levels());
+            emit_audio_levels(app, meeting.id.clone(), replay.levels());
             if let Some(ref mut wav) = writer {
                 if let Err(err) = wav.write_frame(&frame) {
                     tracing::warn!("failed writing replay frame to wav: {err}");
@@ -736,17 +775,25 @@ pub fn meeting_start(
                     if seg.is_final {
                         state.db.append_segment(&seg)?;
                     }
-                    emit_transcript_segment(&app, meeting.id.clone(), seg);
+                    emit_transcript_segment(app, meeting.id.clone(), seg);
                 }
             }
         }
         for committed in stabilizer.flush(&meeting.id) {
             state.db.append_segment(&committed)?;
-            emit_transcript_segment(&app, meeting.id.clone(), committed);
+            emit_transcript_segment(app, meeting.id.clone(), committed);
         }
         if let Some(wav) = writer {
             if let Err(err) = wav.finish() {
                 tracing::warn!("failed finalizing local wav recording: {err}");
+            }
+        }
+        if let Some(ref staged) = staged_audio_path {
+            if let Ok(promoted_path) =
+                promote_staged_recording(staged, &state.paths.recordings_dir, &meeting.id)
+            {
+                let path_str = promoted_path.to_string_lossy().into_owned();
+                let _ = state.db.set_meeting_audio_path(&meeting.id, Some(&path_str));
             }
         }
         let segments = state.db.list_segments(&meeting.id)?;
@@ -763,17 +810,23 @@ pub fn meeting_start(
                 embedder.as_ref(),
             ) {
                 if state.db.save_context_card(&card).is_ok() {
-                    emit_context_card(&app, meeting.id.clone(), card);
+                    emit_context_card(app, meeting.id.clone(), card);
                 }
             }
         }
     }
 
-    emit_meeting_state(&app, meeting.id.clone(), MeetingState::Recording, 0);
-    crate::commands::kb::spawn_background_embedding_reindex_if_needed(&app);
+    if let Ok(mut sm) = state.auto_record.lock() {
+        sm.on_recording_started(meeting.id.clone(), trigger_source, detected_call);
+        emit_auto_record_state(app, sm.status(now_ms()));
+    }
+    sync_tray_state(app);
+
+    emit_meeting_state(app, meeting.id.clone(), MeetingState::Recording, 0);
+    crate::commands::kb::spawn_background_embedding_reindex_if_needed(app);
 
     if settings.open_quick_notes_on_record {
-        open_or_focus_quick_notes_window(&app);
+        open_or_focus_quick_notes_window(app);
     }
 
     let sh_count = u64::try_from(state.db.list_shorthand(&meeting.id)?.len()).unwrap_or(0);
@@ -795,17 +848,24 @@ pub fn meeting_start(
 }
 
 #[tauri::command]
-pub fn meeting_stop(
+pub fn meeting_start(
     app: AppHandle,
     state: State<'_, AppState>,
-    input: MeetingIdInput,
+    input: StartMeetingInput,
 ) -> Result<MeetingSummary, IpcError> {
-    let id = parse_meeting_id(&input.meeting_id)?;
+    start_meeting_internal(&app, &state, input, None)
+}
+
+pub fn stop_meeting_internal(
+    app: &AppHandle,
+    state: &AppState,
+    id: &MeetingId,
+) -> Result<MeetingSummary, IpcError> {
     let has_live_session = state
         .active_recording
         .lock()
         .ok()
-        .map(|guard| guard.as_ref().is_some_and(|s| s.meeting_id == id))
+        .map(|guard| guard.as_ref().is_some_and(|s| &s.meeting_id == id))
         .unwrap_or(false);
     if has_live_session {
         if let Ok(mut guard) = state.summarizing_meetings.lock() {
@@ -813,26 +873,48 @@ pub fn meeting_stop(
         }
     }
 
-    let had_live_worker = state.stop_active_recording(Some(&id), true);
-    close_quick_notes_window(&app);
+    let stopped_session = state.stop_active_recording(Some(id), true);
+    let had_live_worker = stopped_session.is_some();
+    if let Some(ref info) = stopped_session {
+        if let Some(ref staged) = info.staged_audio_path {
+            match promote_staged_recording(staged, &state.paths.recordings_dir, id) {
+                Ok(dest) => {
+                    let path_str = dest.to_string_lossy().into_owned();
+                    let _ = state.db.set_meeting_audio_path(id, Some(&path_str));
+                }
+                Err(err) => {
+                    tracing::warn!("unable to promote staged recording: {err}");
+                }
+            }
+        }
+    }
+
+    close_quick_notes_window(app);
+    hide_call_toast_window(app);
     let ended_ms = now_ms();
-    let meeting = state.db.stop_meeting(&id, ended_ms)?;
-    let seg_count = u64::try_from(state.db.list_segments(&id)?.len()).unwrap_or(0);
-    let sh_count = u64::try_from(state.db.list_shorthand(&id)?.len()).unwrap_or(0);
+    let meeting = state.db.stop_meeting(id, ended_ms)?;
+    let seg_count = u64::try_from(state.db.list_segments(id)?.len()).unwrap_or(0);
+    let sh_count = u64::try_from(state.db.list_shorthand(id)?.len()).unwrap_or(0);
     emit_meeting_state(
-        &app,
+        app,
         meeting.id.clone(),
         MeetingState::Stopped,
         ended_ms.saturating_sub(meeting.started_at_ms),
     );
 
+    if let Ok(mut sm) = state.auto_record.lock() {
+        sm.on_stop_saved(Some(id));
+        emit_auto_record_state(app, sm.status(ended_ms));
+    }
+    sync_tray_state(app);
+
     if had_live_worker {
-        emit_meeting_summary(&app, meeting.id.clone(), None, "generating");
+        emit_meeting_summary(app, meeting.id.clone(), None, "generating");
     } else if seg_count > 0 || sh_count > 0 {
         if let Ok(mut guard) = state.summarizing_meetings.lock() {
             guard.insert(meeting.id.clone());
         }
-        emit_meeting_summary(&app, meeting.id.clone(), None, "generating");
+        emit_meeting_summary(app, meeting.id.clone(), None, "generating");
         let sum_app = app.clone();
         let sum_db = state.db.clone();
         let sum_models_dir = state.paths.models_dir.clone();
@@ -869,6 +951,82 @@ pub fn meeting_stop(
         trigger_source: meeting.trigger_source,
         detected_app: meeting.detected_app,
     })
+}
+
+#[tauri::command]
+pub fn meeting_stop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: MeetingIdInput,
+) -> Result<MeetingSummary, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    stop_meeting_internal(&app, &state, &id)
+}
+
+pub fn discard_meeting_internal(
+    app: &AppHandle,
+    state: &AppState,
+    id: &MeetingId,
+) -> Result<DiscardMeetingResponse, IpcError> {
+    let stopped_session = state.stop_active_recording(Some(id), false);
+    if let Some(ref info) = stopped_session {
+        if let Some(ref staged) = info.staged_audio_path {
+            if let Err(err) = remove_staged_recording_safely(&state.paths.staging_dir, staged) {
+                tracing::warn!("unable to remove staged recording on discard: {err}");
+            }
+        }
+    }
+    if let Ok(existing) = state.db.get_meeting(id) {
+        if let Some(ref raw_audio_path) = existing.audio_path {
+            let p = std::path::Path::new(raw_audio_path);
+            let _ = remove_staged_recording_safely(&state.paths.staging_dir, p);
+        }
+    }
+    let _ = state.db.discard_meeting_completely(id);
+    close_quick_notes_window(app);
+    hide_call_toast_window(app);
+    emit_meeting_state(app, id.clone(), MeetingState::Stopped, 0);
+
+    let now = now_ms();
+    let mut suppressed_app = None;
+    let mut suppression_notice = None;
+    if let Ok(mut sm) = state.auto_record.lock() {
+        if let Some(crate::auto_record::AutoRecordEffect::SuppressApp { app_id, .. }) =
+            sm.on_discard(now)
+        {
+            suppressed_app = Some(app_id.clone());
+            if let Ok(mut settings) = state.db.get_settings() {
+                if !settings
+                    .suppressed_apps
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(&app_id))
+                {
+                    settings.suppressed_apps.push(app_id);
+                    let _ = state.db.update_settings(&settings);
+                }
+            }
+        }
+        let status = sm.status(now);
+        suppression_notice = status.suppression_notice.clone();
+        emit_auto_record_state(app, status);
+    }
+    sync_tray_state(app);
+
+    Ok(DiscardMeetingResponse {
+        discarded: true,
+        suppressed_app,
+        suppression_notice,
+    })
+}
+
+#[tauri::command]
+pub fn meeting_discard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: MeetingIdInput,
+) -> Result<DiscardMeetingResponse, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    discard_meeting_internal(&app, &state, &id)
 }
 
 #[tauri::command]

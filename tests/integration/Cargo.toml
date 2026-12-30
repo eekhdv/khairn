@@ -21,6 +21,10 @@ path = "multimodal_phase5_test.rs"
 name = "stt_streaming_test"
 path = "stt_streaming_test.rs"
 
+[[test]]
+name = "auto_record_test"
+path = "auto_record_test.rs"
+
 [lints]
 workspace = true
 

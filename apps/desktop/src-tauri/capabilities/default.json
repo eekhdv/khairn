@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for Khairn local desktop window",
-  "windows": ["main", "quick-notes"],
+  "windows": ["main", "quick-notes", "call-toast"],
   "permissions": ["core:default"]
 }

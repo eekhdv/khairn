@@ -1,13 +1,26 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use khairn_domain::{
-    normalize_stt_language, MeetingRepository, MeetingState, SettingsRepository, ThemePreference,
-    UserSettings,
+    normalize_grace_period_secs, normalize_stt_language, AutoRecordMode, MeetingRepository,
+    MeetingState, SettingsRepository, ThemePreference, UserSettings, WatchedAppRule,
 };
 use serde::Deserialize;
 use tauri::{AppHandle, State};
 
 use crate::app_state::AppState;
+use crate::auto_record::AutoRecordEffect;
+use crate::call_toast_window::hide_call_toast_window;
+use crate::events::emit_auto_record_state;
 use crate::ipc_error::IpcError;
 use crate::quick_notes_window::{close_quick_notes_window, open_or_focus_quick_notes_window};
+use crate::tray::sync_tray_state;
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(0))
+        .unwrap_or(0)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +29,12 @@ pub struct UpdateSettingsInput {
     pub theme: Option<ThemePreference>,
     pub stt_language: Option<String>,
     pub open_quick_notes_on_record: Option<bool>,
+    pub auto_record_enabled: Option<bool>,
+    pub auto_record_mode: Option<AutoRecordMode>,
+    pub auto_record_grace_secs: Option<u16>,
+    pub watched_apps: Option<Vec<WatchedAppRule>>,
+    pub suppressed_apps: Option<Vec<String>>,
+    pub follow_device_switches: Option<bool>,
 }
 
 #[tauri::command]
@@ -43,7 +62,36 @@ pub fn settings_update(
     if let Some(open_quick_notes) = quick_notes_toggled {
         current.open_quick_notes_on_record = open_quick_notes;
     }
+    if let Some(enabled) = input.auto_record_enabled {
+        current.auto_record_enabled = enabled;
+    }
+    if let Some(mode) = input.auto_record_mode {
+        current.auto_record_mode = mode;
+    }
+    if let Some(grace) = input.auto_record_grace_secs {
+        current.auto_record_grace_secs = normalize_grace_period_secs(grace);
+    }
+    if let Some(rules) = input.watched_apps {
+        current.watched_apps = rules;
+    }
+    if let Some(suppressed) = input.suppressed_apps {
+        current.suppressed_apps = suppressed;
+    }
+    if let Some(follow) = input.follow_device_switches {
+        current.follow_device_switches = follow;
+    }
     let updated = state.db.update_settings(&current)?;
+
+    if let Ok(mut sm) = state.auto_record.lock() {
+        let effects = sm.sync_settings(&updated);
+        for effect in effects {
+            if matches!(effect, AutoRecordEffect::HidePrompt) {
+                hide_call_toast_window(&app);
+            }
+        }
+        emit_auto_record_state(&app, sm.status(now_ms()));
+    }
+    sync_tray_state(&app);
 
     if let Some(open_quick_notes) = quick_notes_toggled {
         let has_live_session = state
