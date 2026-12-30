@@ -490,7 +490,7 @@ pub fn meeting_start(
         {
             Ok((path, w)) => {
                 let path_str = path.to_string_lossy().into_owned();
-                if let Err(err) = state.db.set_meeting_audio_path(&meeting.id, &path_str) {
+                if let Err(err) = state.db.set_meeting_audio_path(&meeting.id, Some(&path_str)) {
                     tracing::warn!("unable to persist meeting audio path: {err}");
                 } else {
                     meeting.audio_path = Some(path_str);
@@ -789,6 +789,8 @@ pub fn meeting_start(
         segment_count: seg_count,
         shorthand_count: sh_count,
         summary: meeting.summary,
+        trigger_source: meeting.trigger_source,
+        detected_app: meeting.detected_app,
     })
 }
 
@@ -864,6 +866,8 @@ pub fn meeting_stop(
         segment_count: seg_count,
         shorthand_count: sh_count,
         summary: meeting.summary,
+        trigger_source: meeting.trigger_source,
+        detected_app: meeting.detected_app,
     })
 }
 
@@ -1023,6 +1027,8 @@ pub fn meeting_create_draft(
         segment_count: 0,
         shorthand_count: 0,
         summary: None,
+        trigger_source: stopped.trigger_source,
+        detected_app: stopped.detected_app,
     })
 }
 

@@ -29,6 +29,73 @@ pub fn safe_recording_path(
     Ok(recordings_dir.join(format!("{raw}.wav")))
 }
 
+/// Validates a `MeetingId` and builds `<staging_dir>/<meeting_id>.wav.part`.
+pub fn safe_staging_recording_path(
+    staging_dir: &Path,
+    meeting_id: &MeetingId,
+) -> Result<PathBuf, AudioError> {
+    let raw = meeting_id.as_str();
+    if raw.is_empty()
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(AudioError::InvalidFixture(format!(
+            "unsafe meeting id for staging path: {raw}"
+        )));
+    }
+    Ok(staging_dir.join(format!("{raw}.wav.part")))
+}
+
+/// Promotes a finalized staged `.wav.part` file into `<recordings_dir>/<meeting_id>.wav`.
+/// Falls back from `rename` to `copy + remove_file` for cross-filesystem mounts.
+pub fn promote_staged_recording(
+    staged_path: &Path,
+    recordings_dir: &Path,
+    meeting_id: &MeetingId,
+) -> Result<PathBuf, AudioError> {
+    let dest = safe_recording_path(recordings_dir, meeting_id)?;
+    std::fs::create_dir_all(recordings_dir)
+        .map_err(|err| AudioError::InvalidFixture(format!("create recordings dir: {err}")))?;
+    if !staged_path.exists() {
+        return Err(AudioError::InvalidFixture(
+            "staged recording file does not exist".to_owned(),
+        ));
+    }
+    match std::fs::rename(staged_path, &dest) {
+        Ok(()) => Ok(dest),
+        Err(_) => {
+            std::fs::copy(staged_path, &dest)
+                .map_err(|err| AudioError::InvalidFixture(format!("copy staged wav: {err}")))?;
+            let _ = std::fs::remove_file(staged_path);
+            Ok(dest)
+        }
+    }
+}
+
+/// Deletes a staged recording file only after confirming canonical containment inside `staging_dir`.
+pub fn remove_staged_recording_safely(
+    staging_dir: &Path,
+    staged_path: &Path,
+) -> Result<(), AudioError> {
+    if !staged_path.exists() {
+        return Ok(());
+    }
+    let canonical_root = staging_dir
+        .canonicalize()
+        .map_err(|err| AudioError::InvalidFixture(format!("canonicalize staging dir: {err}")))?;
+    let canonical_target = staged_path
+        .canonicalize()
+        .map_err(|err| AudioError::InvalidFixture(format!("canonicalize staged path: {err}")))?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err(AudioError::InvalidFixture(
+            "refusing to delete staged path outside staging directory".to_owned(),
+        ));
+    }
+    std::fs::remove_file(canonical_target)
+        .map_err(|err| AudioError::InvalidFixture(format!("remove staged wav: {err}")))
+}
+
 /// Streams dual-channel 16-bit PCM audio frames into a time-aligned RIFF/WAVE stereo file
 /// (left channel = `SelfUser`, right channel = `RemoteParticipants`).
 #[derive(Debug)]
@@ -298,5 +365,47 @@ mod tests {
         assert_eq!(writer.data_bytes, 400);
         assert!(writer.finish().is_ok());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn given_staged_wav_when_promoted_then_moves_to_recordings_dir() {
+        let root = std::env::temp_dir().join(format!("khairn_stage_promote_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let staging_dir = root.join("staging");
+        let recordings_dir = root.join("recordings");
+        assert!(std::fs::create_dir_all(&staging_dir).is_ok());
+        let id = MeetingId::try_from_str("mtg-promote-1").unwrap_or_default();
+        let Ok(staged) = safe_staging_recording_path(&staging_dir, &id) else {
+            panic!("staging path failed");
+        };
+        assert!(std::fs::write(&staged, b"RIFFdata").is_ok());
+
+        let promoted = promote_staged_recording(&staged, &recordings_dir, &id);
+        assert!(matches!(
+            promoted,
+            Ok(ref p) if p == &recordings_dir.join("mtg-promote-1.wav") && p.exists()
+        ));
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn given_staged_path_outside_staging_dir_when_removed_then_rejects() {
+        let root = std::env::temp_dir().join(format!("khairn_stage_remove_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let staging_dir = root.join("staging");
+        assert!(std::fs::create_dir_all(&staging_dir).is_ok());
+        let outside = root.join("keep.wav");
+        assert!(std::fs::write(&outside, b"keep").is_ok());
+
+        let res = remove_staged_recording_safely(&staging_dir, &outside);
+        assert!(matches!(res, Err(AudioError::InvalidFixture(_))));
+        assert!(outside.exists());
+
+        let inside = staging_dir.join("drop.wav.part");
+        assert!(std::fs::write(&inside, b"drop").is_ok());
+        assert!(remove_staged_recording_safely(&staging_dir, &inside).is_ok());
+        assert!(!inside.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

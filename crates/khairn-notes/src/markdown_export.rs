@@ -134,6 +134,8 @@ mod tests {
             audio_path: None,
             profile_used: "balanced".to_owned(),
             summary: Some("Aligned on the Friday ship checklist.".to_owned()),
+            trigger_source: khairn_domain::RecordingTrigger::Manual,
+            detected_app: None,
         };
         let sh = ShorthandBlock {
             id: ShorthandBlockId::new(),

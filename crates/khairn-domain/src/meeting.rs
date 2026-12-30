@@ -1,6 +1,67 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{MeetingId, SegmentId};
+use crate::settings::AutoRecordMode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordingTrigger {
+    #[default]
+    Manual,
+    Auto,
+}
+
+impl RecordingTrigger {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Self::Auto,
+            _ => Self::Manual,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoRecordPhase {
+    #[default]
+    Idle,
+    Armed,
+    Prompting,
+    Recording,
+    EndingGrace,
+    Cooldown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedCall {
+    pub app_id: String,
+    pub app_label: String,
+    pub process_name: String,
+    pub pid: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRecordStatus {
+    pub phase: AutoRecordPhase,
+    pub enabled: bool,
+    pub mode: AutoRecordMode,
+    pub active_call: Option<DetectedCall>,
+    pub trigger_source: Option<RecordingTrigger>,
+    pub grace_remaining_secs: Option<u16>,
+    pub grace_total_secs: u16,
+    pub cooldown_until_ms: Option<i64>,
+    pub suppressed_apps: Vec<String>,
+    pub suppression_notice: Option<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +164,10 @@ pub struct Meeting {
     pub profile_used: String,
     #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default)]
+    pub trigger_source: RecordingTrigger,
+    #[serde(default)]
+    pub detected_app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +184,10 @@ pub struct MeetingSummary {
     pub shorthand_count: u64,
     #[serde(default)]
     pub summary: Option<String>,
+    #[serde(default)]
+    pub trigger_source: RecordingTrigger,
+    #[serde(default)]
+    pub detected_app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

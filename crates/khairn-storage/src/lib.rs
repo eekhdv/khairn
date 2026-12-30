@@ -589,4 +589,118 @@ mod tests {
             Ok(ref list) if list.len() == 1 && list[0].text == "Confirm launch blockers"
         ));
     }
+
+    #[test]
+    fn given_fresh_db_when_auto_record_settings_updated_then_persists_rules_and_grace_secs() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(mut settings) = db.get_settings() else {
+            panic!("read settings failed");
+        };
+        assert!(!settings.auto_record_enabled);
+        assert_eq!(settings.auto_record_mode, khairn_domain::AutoRecordMode::Ask);
+        assert_eq!(settings.auto_record_grace_secs, 20);
+        assert!(settings.follow_device_switches);
+        assert_eq!(settings.watched_apps.len(), 5);
+
+        settings.auto_record_enabled = true;
+        settings.auto_record_mode = khairn_domain::AutoRecordMode::Auto;
+        settings.auto_record_grace_secs = 42;
+        settings.follow_device_switches = false;
+        settings.suppressed_apps = vec!["slack".to_owned()];
+        settings.watched_apps.push(khairn_domain::WatchedAppRule {
+            id: "element".to_owned(),
+            label: "Element Call".to_owned(),
+            enabled: true,
+            is_custom: true,
+        });
+
+        let saved = db.update_settings(&settings);
+        assert!(matches!(
+            saved,
+            Ok(ref s)
+                if s.auto_record_enabled
+                    && s.auto_record_mode == khairn_domain::AutoRecordMode::Auto
+                    && s.auto_record_grace_secs == 20
+                    && !s.follow_device_switches
+                    && s.suppressed_apps == vec!["slack".to_owned()]
+                    && s.watched_apps.len() == 6
+        ));
+        let reloaded = db.get_settings();
+        assert!(matches!(
+            reloaded,
+            Ok(ref s)
+                if s.auto_record_enabled
+                    && s.auto_record_mode == khairn_domain::AutoRecordMode::Auto
+                    && !s.follow_device_switches
+                    && s.watched_apps.iter().any(|r| r.id == "element" && r.is_custom)
+        ));
+    }
+
+    #[test]
+    fn given_auto_meeting_when_discarded_then_removes_meeting_segments_and_fts_rows() {
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(meeting) =
+            db.create_meeting("Zoom · 14:00", CaptureMode::Dual, 100, "balanced", None)
+        else {
+            panic!("create meeting failed");
+        };
+        assert!(db
+            .set_meeting_trigger_metadata(
+                &meeting.id,
+                khairn_domain::RecordingTrigger::Auto,
+                Some("Zoom"),
+            )
+            .is_ok());
+        let fetched = db.get_meeting(&meeting.id);
+        assert!(matches!(
+            fetched,
+            Ok(ref m)
+                if m.trigger_source == khairn_domain::RecordingTrigger::Auto
+                    && m.detected_app.as_deref() == Some("Zoom")
+        ));
+
+        let seg = TranscriptSegment {
+            id: SegmentId::new(),
+            meeting_id: meeting.id.clone(),
+            speaker: Speaker::RemoteParticipants,
+            text: "accidental discard marker".to_owned(),
+            start_ms: 0,
+            end_ms: 1_000,
+            is_final: true,
+        };
+        assert!(db.append_segment(&seg).is_ok());
+        assert!(db.discard_meeting_completely(&meeting.id).is_ok());
+        assert!(matches!(
+            db.get_meeting(&meeting.id),
+            Err(khairn_domain::StorageError::NotFound(_))
+        ));
+        assert!(matches!(db.search_history("accidental discard", 5), Ok(ref h) if h.is_empty()));
+        assert!(db.discard_meeting_completely(&meeting.id).is_ok());
+    }
+
+    #[test]
+    fn given_orphaned_staging_files_when_cleaned_then_removes_wav_part_only() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("tempdir failed");
+        };
+        let paths = KhairnPaths::from_roots(
+            &dir.path().join("data"),
+            &dir.path().join("config"),
+            &dir.path().join("cache"),
+        );
+        assert!(paths.ensure_dirs().is_ok());
+        let orphan = paths.staging_dir.join("abc.wav.part");
+        let keep = paths.staging_dir.join("note.txt");
+        assert!(std::fs::write(&orphan, b"RIFF").is_ok());
+        assert!(std::fs::write(&keep, b"keep").is_ok());
+
+        let removed = paths.cleanup_staging_orphans();
+        assert_eq!(removed, 1);
+        assert!(!orphan.exists());
+        assert!(keep.exists());
+    }
 }

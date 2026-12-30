@@ -1,7 +1,7 @@
 use khairn_domain::{
     CaptureMode, DiffOp, EnhancedBlock, EnhancedBlockId, Meeting, MeetingId, MeetingRepository,
-    MeetingSearchHit, MeetingState, MeetingSummary, SegmentId, ShorthandBlock, ShorthandBlockId,
-    Speaker, StorageError, TranscriptSegment,
+    MeetingSearchHit, MeetingState, MeetingSummary, RecordingTrigger, SegmentId, ShorthandBlock,
+    ShorthandBlockId, Speaker, StorageError, TranscriptSegment,
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -12,7 +12,7 @@ impl StorageDb {
     pub fn set_meeting_audio_path(
         &self,
         meeting_id: &MeetingId,
-        audio_path: &str,
+        audio_path: Option<&str>,
     ) -> Result<(), StorageError> {
         self.with_conn(|conn| {
             conn.execute(
@@ -20,6 +20,41 @@ impl StorageDb {
                 params![audio_path, meeting_id.as_str()],
             )
             .map_err(|err| StorageError::Database(format!("set meeting audio path: {err}")))?;
+            Ok(())
+        })
+    }
+
+    /// Persists trigger origin (`manual` or `auto`) and detected call app name.
+    pub fn set_meeting_trigger_metadata(
+        &self,
+        meeting_id: &MeetingId,
+        trigger_source: RecordingTrigger,
+        detected_app: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let clean_app = detected_app.map(str::trim).filter(|s| !s.is_empty());
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE meetings SET trigger_source = ?1, detected_app = ?2 WHERE id = ?3",
+                params![trigger_source.as_str(), clean_app, meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("set meeting trigger metadata: {err}")))?;
+            Ok(())
+        })
+    }
+
+    /// Deletes a meeting and all associated transcript, FTS, note, and card rows without leaving traces.
+    pub fn discard_meeting_completely(&self, meeting_id: &MeetingId) -> Result<(), StorageError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM transcript_segments_fts WHERE meeting_id = ?1",
+                params![meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("discard transcript fts: {err}")))?;
+            conn.execute(
+                "DELETE FROM meetings WHERE id = ?1",
+                params![meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("discard meeting: {err}")))?;
             Ok(())
         })
     }
@@ -88,6 +123,8 @@ impl MeetingRepository for StorageDb {
             audio_path: retain_audio.1,
             profile_used: profile_used.to_owned(),
             summary: None,
+            trigger_source: RecordingTrigger::Manual,
+            detected_app: None,
         })
     }
 
@@ -232,7 +269,8 @@ impl MeetingRepository for StorageDb {
             let row = conn
                 .query_row(
                     "SELECT id, title, state, capture_mode, started_at_ms, ended_at_ms,
-                            audio_retained, audio_path, profile_used, summary
+                            audio_retained, audio_path, profile_used, summary,
+                            trigger_source, detected_app
                      FROM meetings WHERE id = ?1",
                     params![meeting_id.as_str()],
                     |row| {
@@ -246,6 +284,8 @@ impl MeetingRepository for StorageDb {
                         let audio_path: Option<String> = row.get(7)?;
                         let profile_used: String = row.get(8)?;
                         let summary: Option<String> = row.get(9)?;
+                        let trigger_raw: String = row.get(10)?;
+                        let detected_app: Option<String> = row.get(11)?;
                         Ok(Meeting {
                             id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
                             title,
@@ -257,6 +297,8 @@ impl MeetingRepository for StorageDb {
                             audio_path,
                             profile_used,
                             summary,
+                            trigger_source: RecordingTrigger::from_db(&trigger_raw),
+                            detected_app,
                         })
                     },
                 )
@@ -274,7 +316,7 @@ impl MeetingRepository for StorageDb {
                             m.audio_retained,
                             (SELECT COUNT(*) FROM transcript_segments t WHERE t.meeting_id = m.id),
                             (SELECT COUNT(*) FROM shorthand_blocks s WHERE s.meeting_id = m.id),
-                            m.summary
+                            m.summary, m.trigger_source, m.detected_app
                      FROM meetings m
                      ORDER BY m.started_at_ms DESC
                      LIMIT ?1",
@@ -293,6 +335,8 @@ impl MeetingRepository for StorageDb {
                     let seg_count: i64 = row.get(7)?;
                     let sh_count: i64 = row.get(8)?;
                     let summary: Option<String> = row.get(9)?;
+                    let trigger_raw: String = row.get(10)?;
+                    let detected_app: Option<String> = row.get(11)?;
                     Ok(MeetingSummary {
                         id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
                         title,
@@ -304,6 +348,8 @@ impl MeetingRepository for StorageDb {
                         segment_count: seg_count.max(0) as u64,
                         shorthand_count: sh_count.max(0) as u64,
                         summary,
+                        trigger_source: RecordingTrigger::from_db(&trigger_raw),
+                        detected_app,
                     })
                 })
                 .map_err(|err| StorageError::Database(format!("query list meetings: {err}")))?;

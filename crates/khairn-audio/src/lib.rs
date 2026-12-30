@@ -21,7 +21,10 @@ pub use pipewire_probe::{
 };
 pub use ring_buffer::{compute_rms, detect_echo_risk, PcmRingBuffer};
 pub use wav_replay_adapter::WavReplayAudioAdapter;
-pub use wav_writer::{safe_recording_path, WavRecordingWriter};
+pub use wav_writer::{
+    promote_staged_recording, remove_staged_recording_safely, safe_recording_path,
+    safe_staging_recording_path, WavRecordingWriter,
+};
 
 /// Starts live OS-native audio capture (`PipeWire` on Linux, `CoreAudio Tap` on macOS 14.2+).
 pub fn start_live_capture(mode: CaptureMode) -> Result<Box<dyn AudioCapturePort>, AudioError> {

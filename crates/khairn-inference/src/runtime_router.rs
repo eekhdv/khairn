@@ -142,8 +142,6 @@ pub fn resolve_embedding_engine_with_models_dir(
 
 #[cfg(test)]
 mod tests {
-    use khairn_domain::ThemePreference;
-
     use super::*;
 
     #[test]
@@ -159,12 +157,9 @@ mod tests {
     #[test]
     fn given_loopback_endpoint_when_resolved_then_selects_profile_matched_ollama_model() {
         let settings = UserSettings {
-            retain_audio_by_default: true,
-            theme: ThemePreference::System,
             active_profile: HardwareProfile::Pro,
             loopback_endpoint: Some("http://127.0.0.1:11434".to_owned()),
-            stt_language: "auto".to_owned(),
-            open_quick_notes_on_record: true,
+            ..UserSettings::default()
         };
         let engine = resolve_llm_engine(&settings);
         assert!(engine.is_ok());
