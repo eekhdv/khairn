@@ -2,6 +2,29 @@
 
 Release notes for Khairn. Every version is also published under GitHub Releases.
 
+## [0.5.0] - 2026-12-30
+
+Lite and Balanced now transcribe live meetings with vendored, in-process `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`) instead of requiring `whisper-cli`. Captions stream as live partials and commit cleanly per speaker with context biasing.
+
+### Added
+
+- Vendored pure-Rust `tinyasr` (`Apache-2.0`, commit `c2e03f26`, zero Cargo dependencies, zero model weights committed) under `vendor/tinyasr/` to avoid crates.io `0.1.0` (`GPL-3.0-or-later`) and upstream's 1.25 GB git history.
+- `TinyAsrSttEngine`, `TinyAsrStreamingSession`, and `StreamingSegmentTracker` in `khairn-stt`, plus `StreamingSttSession` (no `Send` bound) in `khairn-domain` (`#5`). `SelfUser` and `RemoteParticipants` run separate streaming sessions with independent `tinylid` language detection, stable `SegmentId` updates, and `set_context` biasing seeded from the meeting title and recent lines.
+- `ParakeetSttEngine` (`sherpa-onnx-offline`) discovery adapter in `khairn-stt` for users who install `sherpa-onnx-offline` manually.
+- Pure-Rust WER, raw WER, and CER metrics (`crates/khairn-stt/src/metrics.rs`) and `khairn bench-stt` CLI command (`apps/cli/src/commands/bench_stt.rs`) with a chunk-walking PCM16 WAV reader (`#4`).
+- `ADR-0009` recording the Apple M1 (8 GB) benchmark comparing `whisper.cpp`, `tinyasr`, and `Parakeet TDT 0.6B v3` across EN, RU, mixed EN/RU code-switching, auto-switch, and silence clips.
+- Atomic gzip decompression (`flate2`) for the 38 MiB `tinyasr` bundle inside Lite (~1.5 GB) and Balanced (~2.9 GB) mode packs, plus `.tzf.gz`/`.onnx.gz`/`.bin.gz` support in offline local model import.
+
+### Changed
+
+- Lite and Balanced prefer `tinyasr` (183 ms load, ~118 MB RSS, 0.016x RTF, zero silence hallucinations, zero `whisper-cli` prerequisite). Pro stays on `ggml-large-v3-turbo-q8_0.bin` for unhinted bilingual code-switching (`3.3%` mixed WER). Existing installed Whisper models continue to work as fallbacks.
+- `classify_model` and `discover_installed_models` now recognize `.tzf`, `silero_vad.onnx`, `tinylid.bin`, and `parakeet-tdt-*` directories.
+- `Makefile` and CI run `cargo fmt` without `--all` so `rustfmt` skips excluded `vendor/tinyasr`.
+
+### Fixed
+
+- Linux download filename casing in `README.md` now matches Tauri bundler output (`Khairn_<version>_amd64.deb` and `Khairn_<version>_amd64.AppImage`).
+
 ## [0.4.0] - 2026-12-29
 
 Local semantic search now runs through `llama-embedding` and `EmbeddingGemma` (`Q8_0`) with no Ollama server needed. Existing knowledge chunks reindex in the background whenever the embedding model changes.

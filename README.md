@@ -27,7 +27,7 @@ Khairn records directly from your microphone and system playback without joining
 Download the latest release from [GitHub Releases](https://github.com/eekhdv/khairn/releases/latest):
 
 - **macOS 14.2+ (Apple Silicon)**: `Khairn_<version>_macos_arm64.dmg`
-- **Linux (`x86_64`)**: `khairn_<version>_amd64.deb` or `khairn_<version>_amd64.AppImage`
+- **Linux (`x86_64`)**: `Khairn_<version>_amd64.deb` or `Khairn_<version>_amd64.AppImage`
 - **Checksums**: `SHA256SUMS.txt` (verify with `shasum -a 256 -c SHA256SUMS.txt` on macOS or `sha256sum -c SHA256SUMS.txt` on Linux; pass `--ignore-missing` if you downloaded one file)
 
 Open **Settings** (bottom of the left menu, or `Cmd+,`), pick **Lite**, **Balanced**, or **Pro**, and click **Install**. Khairn downloads the matching speech, text, and embedding models into your local app data folder and skips files you already have. Khairn works offline after setup: the internet is only used when you click **Install** in **Settings**. If you already have model files on disk, import them offline under **Settings > Advanced > Import local model…**.
@@ -50,7 +50,7 @@ When you start your first dual-channel recording, macOS asks for Microphone and 
 ## What it does
 
 - **Dual-channel audio**: Separates your mic (`You`) from system playback (`Remote`) using PipeWire on Linux or CoreAudio Process Tap (`CATapDescription`) on macOS 14.2+. Recordings stay on disk under your OS data folder and can be deleted per meeting without losing transcripts or notes.
-- **Live transcript and automatic summary**: Buffers speech locally with `whisper.cpp` (auto-detect, English, or Russian). Stopping a meeting generates a concise summary in the background with no manual click needed.
+- **Live transcript and automatic summary**: Lite and Balanced stream partial and final captions directly in-process with `tinyasr` (`en-ru-uk.tzf`, `silero_vad.onnx`, `tinylid.bin`, zero external speech CLI). Pro uses `whisper.cpp` (`ggml-large-v3-turbo-q8_0.bin`) for heavy bilingual calls with unpredictable English terms. Stopping a meeting generates a concise summary in the background with no manual click needed.
 - **Layered notes**: Bullets you type stay untouched in their own layer. Local AI writes expanded drafts alongside them as separate revisions.
 - **Full Markdown export**: Export saves Summary, Notes, Sources, and the timestamped Transcript to a `.md` file in `~/Downloads` (or your app exports folder).
 - **Local file grounding**: Links Markdown, TXT, PDF, DOCX, HTML, `.ics`, PPTX/ODP slides, and images inside one SQLite WAL database (`FTS5` plus dense `EmbeddingGemma` cosine similarity).
@@ -58,15 +58,15 @@ When you start your first dual-channel recording, macOS asks for Microphone and 
 
 ## Local models
 
-Each mode pairs a `whisper.cpp` speech model, a `Qwen3` or `Qwen3.5` GGUF text model run through `llama-completion` (thinking disabled, `q4_0` KV cache), and `embeddinggemma-300M-Q8_0.gguf` (318 MiB) run through `llama-embedding`. All three modes share the same embedding file, so switching modes never downloads it twice. Custom loopback Ollama endpoints remain available under **Settings > Advanced**.
+Lite and Balanced pair the built-in `tinyasr` speech bundle (38 MiB downloaded as `.gz`, unpacked locally, no `whisper-cli` install needed) with a `Qwen3` or `Qwen3.5` GGUF text model run through `llama-completion` (thinking disabled, `q4_0` KV cache) and `embeddinggemma-300M-Q8_0.gguf` (318 MiB) run through `llama-embedding`. Pro pairs `ggml-large-v3-turbo-q8_0.bin` (`whisper.cpp`) with `Qwen3-8B` and the same shared embedding file. Custom loopback Ollama endpoints remain available under **Settings > Advanced**.
 
 | Mode | Speech model | Text model | Embedding model | Download | Best for |
 | --- | --- | --- | --- | --- | --- |
-| **Lite** | `ggml-base.bin` | `Qwen3-1.7B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~1.6 GB | 8 GB RAM and fast downloads |
-| **Balanced** | `ggml-large-v3-turbo-q5_0.bin` | `Qwen3.5-4B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~3.4 GB | Everyday EN/RU accuracy |
-| **Pro** | `ggml-large-v3-turbo-q8_0.bin` | `Qwen3-8B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~5.8 GB | Highest local quality |
+| **Lite** | `tinyasr` (`en-ru-uk.tzf` + VAD/LID, 38 MiB) | `Qwen3-1.7B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~1.5 GB | 8 GB RAM and fast streaming |
+| **Balanced** | `tinyasr` (`en-ru-uk.tzf` + VAD/LID, 38 MiB) | `Qwen3.5-4B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~2.9 GB | Fast everyday EN/RU calls |
+| **Pro** | `ggml-large-v3-turbo-q8_0.bin` | `Qwen3-8B` (`Q4_K_M`) | `EmbeddingGemma-300M` (`Q8_0`) | ~5.8 GB | Unhinted EN/RU code-switching |
 
-When you upgrade from v0.3.0, opening **Settings** prompts only for the 318 MiB embedding file. After it lands on disk, Khairn rebuilds vector rows in the background while keyword search stays usable.
+When you upgrade from v0.4.0 on Lite or Balanced, **Settings** prompts only for the 38 MiB `tinyasr` files. Already installed Whisper models keep working until you install them. `Parakeet TDT 0.6B v3` (`sherpa-onnx-offline`) is also supported when installed manually, though it is not bundled in default packs (see [`ADR-0009`](docs/adr/0009-fast-multilingual-local-stt-backends.md)).
 
 ## Roadmap
 
@@ -82,12 +82,7 @@ When you upgrade from v0.3.0, opening **Settings** prompts only for the 318 MiB 
     <th align="left">Goal</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.5.0</strong></td>
-    <td><strong>Fast EN/RU speech backend</strong> (<a href="https://github.com/eekhdv/khairn/issues/4">#4</a>, <a href="https://github.com/eekhdv/khairn/issues/5">#5</a>)</td>
-    <td>Benchmark and integrate <code>Parakeet TDT 0.6B v3</code> (via <code>sherpa-onnx</code> or Core ML on Mac) alongside Whisper for lower latency on English and Russian calls.</td>
-  </tr>
-  <tr>
-    <td><img src="docs/assets/badges/later.svg" alt="Later" /> <strong>v0.6.0</strong></td>
+    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.6.0</strong></td>
     <td><strong>Call detection, speakers, and calendar</strong> (<a href="https://github.com/eekhdv/khairn/issues/6">#6</a>, <a href="https://github.com/eekhdv/khairn/issues/7">#7</a>, <a href="https://github.com/eekhdv/khairn/issues/8">#8</a>)</td>
     <td>Add a Settings switch for call detection and auto-recording, split multiple remote speakers, and add optional local calendar (<code>.ics</code> / CalDAV) sync.</td>
   </tr>
@@ -127,6 +122,7 @@ CLI commands (`cargo run -p khairn-cli -- <command>`):
 - `check-loopback <url>`: Test an endpoint against the local-only guard
 - `rag-demo <path> <question>`: Run local hybrid search and print citations
 - `replay-demo`: Run synthetic audio through transcript, notes, and Markdown export
+- `bench-stt <manifest.json>`: Benchmark `whisper.cpp`, `tinyasr`, and `Parakeet` on EN/RU WAV clips
 
 Docs:
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): crate graph and data model
@@ -135,7 +131,7 @@ Docs:
 - [`docs/FILE_PLACEMENT.md`](docs/FILE_PLACEMENT.md): where new files belong
 - [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md): Rust, TypeScript, and SQL conventions
 - [`docs/STATUS.md`](docs/STATUS.md): roadmap and removed concepts
-- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0007`)
+- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0009`)
 
 </details>
 

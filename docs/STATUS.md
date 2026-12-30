@@ -2,8 +2,8 @@
 
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
-**Last Updated**: 2026-12-29
-**Current Phase**: **v0.4.0 Ready** (Native `llama-embedding` with `EmbeddingGemma Q8_0`, 3-file packs, and background KB vector re-indexing)
+**Last Updated**: 2026-12-30
+**Current Phase**: **v0.5.0 Ready** (In-process `tinyasr` streaming for Lite and Balanced, `ADR-0009` EN/RU benchmark, and optional Parakeet discovery)
 
 ---
 
@@ -20,7 +20,7 @@
 | **UX & Quick Notes** | WCAG 2.2 AA contrast & token fixes, native `<dialog>` focus trapping, destructive `ConfirmDialog` & Undo toast, keyboard-expandable citations, responsive overlay rails (`320px` & 200% zoom), pre-meeting draft preservation, and always-on-top floating **Quick Notes** companion window (enabled by default, Settings switch) | **Complete** | `check-boundaries.sh`, `cargo clippy/test`, `tsc/vitest/vite build`, WCAG contrast check, live browser verification |
 | **v0.3.0 Redesign & Polish** | Pure neutral light/dark theme (`ADR-0008`), hero recording stage (`⌘R`/`Ctrl+R`, waveform, custom audio source popover), unified title + multiline notes card with inline transcript footer, instant `< 50 ms` Stop, non-blocking queued `.md` export, short-clip/refusal summary guard, macOS `v0.3.0` `.dmg` | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test`, `tsc/vitest` (22/22, 50/50), `vite build`, browser check, GitHub release `v0.3.0` |
 | **v0.4.0** | Native local embeddings: `llama-embedding` with `EmbeddingGemma` (`Q8_0`), bundled packs, and auto-reindex on model change ([#1](https://github.com/eekhdv/khairn/issues/1), [#2](https://github.com/eekhdv/khairn/issues/2), [#3](https://github.com/eekhdv/khairn/issues/3)) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (124/124 passed, 0 warnings), `pnpm typecheck/test/build` (22/22, 51/51), `docs/releases/v0.4.0.tdd.md` |
-| **v0.5.0** | Fast EN/RU speech backend: benchmark and integrate `Parakeet TDT 0.6B v3` (`sherpa-onnx` or Core ML on Mac) alongside Whisper ([#4](https://github.com/eekhdv/khairn/issues/4), [#5](https://github.com/eekhdv/khairn/issues/5)) | Planned | Side-by-side latency & WER benchmark on EN/RU fixtures |
+| **v0.5.0** | Fast EN/RU speech backend: benchmark `tinyasr`, `Parakeet TDT 0.6B v3`, and `whisper.cpp` (`ADR-0009`), wire `tinyasr` streaming into Lite and Balanced packs ([#4](https://github.com/eekhdv/khairn/issues/4), [#5](https://github.com/eekhdv/khairn/issues/5)) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (148/148 passed, 0 warnings in Khairn crates), `pnpm typecheck/test/build` (22/22, 52/52), `docs/releases/v0.5.0.tdd.md` |
 | **v0.6.0** | Call detection & Settings switch for auto-recording, multi-speaker remote diarization ("Remote A/B"), optional local calendar (`.ics` / CalDAV) sync ([#6](https://github.com/eekhdv/khairn/issues/6), [#7](https://github.com/eekhdv/khairn/issues/7), [#8](https://github.com/eekhdv/khairn/issues/8)) | Planned | Separate ADRs before implementation |
 
 ---

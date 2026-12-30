@@ -79,7 +79,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 - Commands:
   - `transcript_list(input: { meetingId: string, afterSegmentId?: string }) -> TranscriptSegment[]`
 - Events:
-  - `khairn://transcript/segment` — `{ meetingId, segment: TranscriptSegment }` (`isFinal: false` updates in place; `isFinal: true` commits)
+  - `khairn://transcript/segment` — `{ meetingId, segment: TranscriptSegment }` (`isFinal: false` streams in place from `tinyasr` without persisting to SQLite; `isFinal: true` commits to SQLite and triggers `ContextCardGate`)
 
 ### Domain: `notes`
 - Commands:
@@ -132,8 +132,8 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> UserSettings`
   - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
   - `models_open_folder() -> { opened: true }`
-  - `models_import_local_file() -> { imported: boolean, filename: string | null, models: InstalledModel[] }`
-  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(installs Whisper STT, matched `llama.cpp` GGUF, and shared `embeddinggemma-300M-Q8_0.gguf`, skipping already-installed files, resuming partial downloads, and starting a background KB vector reindex when the embedding model changes)*
+  - `models_import_local_file() -> { imported: boolean, filename: string | null, models: InstalledModel[] }` *(also decompresses `.tzf.gz`, `.onnx.gz`, and `.bin.gz` files into the models folder)*
+  - `models_install_profile(input: { profile: "lite" | "balanced" | "pro" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }` *(Lite and Balanced download the 38 MiB `tinyasr` `.gz` bundle with zero `whisper-cli` requirement; Pro downloads `ggml-large-v3-turbo-q8_0.bin`; all modes download the matched `llama.cpp` GGUF and shared `embeddinggemma-300M-Q8_0.gguf`, skipping installed files, resuming `.part` downloads, and starting a background KB vector reindex when the embedding model changes)*
   - `models_cancel_install() -> { cancelled: boolean }` *(pauses active download and preserves `.part` file for resume)*
   - `models_install_local(input: { target: "whisperBase" | "whisperSmall" | "ollamaRecommended" }) -> { installed: boolean, target: string, message: string, installedPath: string | null }`
 - Events:

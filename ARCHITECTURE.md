@@ -33,7 +33,7 @@ flowchart TD
         end
 
         subgraph LocalRuntimes["Local AI Runtimes (In-Process or Loopback Only)"]
-            STT["whisper.cpp / Streaming ASR"]
+            STT["tinyasr (in-process Rust) / whisper.cpp / Parakeet (optional)"]
             Ollama["Loopback Ollama (127.0.0.1 dev loop)"]
             Llama["llama.cpp (llama-completion + llama-embedding GGUF)"]
             LiteRT["LiteRT-LM (Gemma 4 + EmbeddingGemma 2)"]
@@ -69,7 +69,7 @@ flowchart LR
 
     subgraph Adapters["Concrete Adapters & Orchestration Crates"]
         Audio["khairn-audio (PipeWire, Pulse, WAV Replay)"]
-        STT["khairn-stt (VAD, whisper.cpp, Mock)"]
+        STT["khairn-stt (VAD, tinyasr, whisper.cpp, Parakeet, Mock)"]
         Inf["khairn-inference (Scheduler, Ollama, llama.cpp, llama-embedding, LiteRT-LM)"]
         Rag["khairn-rag (inotify, Parsers, Chunker, RRF)"]
         Notes["khairn-notes (Layered AST, Diffs, Prompts)"]
