@@ -18,9 +18,8 @@ use khairn_inference::{
 };
 use khairn_stt::{
     default_whisper_filename, discover_parakeet_runtime, discover_speaker_model,
-    discover_tinyasr_runtime, discover_whisper_runtime_for_profile,
-    MIN_VALID_SPEAKER_MODEL_BYTES, SPEAKER_MODEL_FILENAME, TINYASR_LID_FILENAME,
-    TINYASR_MODEL_FILENAME, TINYASR_VAD_FILENAME,
+    discover_tinyasr_runtime, discover_whisper_runtime_for_profile, MIN_VALID_SPEAKER_MODEL_BYTES,
+    SPEAKER_MODEL_FILENAME, TINYASR_LID_FILENAME, TINYASR_MODEL_FILENAME, TINYASR_VAD_FILENAME,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -1537,8 +1536,7 @@ pub async fn models_install_profile(
             Ok(ModelInstallResponse {
                 installed: true,
                 target: worker_target,
-                message: "Local speech, notes, embedding, and speaker models are ready."
-                    .to_owned(),
+                message: "Local speech, notes, embedding, and speaker models are ready.".to_owned(),
                 installed_path: Some(models_dir.to_string_lossy().into_owned()),
             })
         })

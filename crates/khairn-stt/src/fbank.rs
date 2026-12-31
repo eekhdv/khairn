@@ -193,9 +193,7 @@ mod tests {
         let pcm = sine_wave(220.0, 16_000);
         let fb = extract_kaldi_fbank_80(&pcm);
         assert_eq!(fb.len(), 98);
-        assert!(fb
-            .iter()
-            .all(|frame| frame.iter().all(|v| v.is_finite())));
+        assert!(fb.iter().all(|frame| frame.iter().all(|v| v.is_finite())));
     }
 
     #[test]

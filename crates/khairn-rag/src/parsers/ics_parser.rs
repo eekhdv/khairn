@@ -347,8 +347,7 @@ fn expand_rrule_starts(
 
     match freq.to_ascii_uppercase().as_str() {
         "DAILY" => {
-            let mut emitted = 0usize;
-            for step in 0..max_iterations {
+            for (emitted, step) in (0..max_iterations).enumerate() {
                 let occ = start_ms.saturating_add((step as i64) * interval * MS_PER_DAY);
                 if until_ms.is_some_and(|u| occ > u) || occ > window_end_ms {
                     break;
@@ -356,7 +355,6 @@ fn expand_rrule_starts(
                 if count.is_some_and(|c| emitted >= c) {
                     break;
                 }
-                emitted += 1;
                 if occ >= window_start_ms - MS_PER_DAY && !exdates.contains(&occ) {
                     out.push(occ);
                 }

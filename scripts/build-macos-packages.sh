@@ -9,7 +9,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-0.6.0}"
+VERSION="${1:-0.7.0}"
 VERSION="${VERSION#v}"
 OUT_DIR="$ROOT_DIR/dist/release"
 STAGE_DIR="$ROOT_DIR/target/macos-package-stage"

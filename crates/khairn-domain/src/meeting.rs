@@ -240,10 +240,7 @@ pub struct TranscriptSegment {
 
 impl TranscriptSegment {
     /// Resolves display speaker label while keeping channel 0 (`SelfUser`) pinned to `"You"`.
-    pub fn resolved_speaker_label<'a>(
-        &'a self,
-        overrides: &'a HashMap<String, String>,
-    ) -> &'a str {
+    pub fn resolved_speaker_label<'a>(&'a self, overrides: &'a HashMap<String, String>) -> &'a str {
         if self.speaker == Speaker::SelfUser {
             return "You";
         }

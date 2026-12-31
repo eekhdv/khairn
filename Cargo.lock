@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-audio"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "khairn-domain",
  "serde",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1904,7 +1904,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "khairn-audio",
@@ -1924,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "thiserror 2.0.24",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-inference"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "khairn-domain",
@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-integration-tests"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "khairn-audio",
  "khairn-domain",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-notes"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "khairn-domain",
  "tracing",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-rag"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "khairn-domain",
@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-storage"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "directories",
  "khairn-domain",
@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "khairn-stt"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "khairn-domain",
  "serde",

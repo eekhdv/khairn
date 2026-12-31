@@ -56,7 +56,12 @@ pub fn calendar_list_upcoming(
         });
     }
     let hours = input.and_then(|i| i.window_hours).unwrap_or(24);
-    Ok(load_upcoming_calendar_events(&settings, now_ms(), hours, false))
+    Ok(load_upcoming_calendar_events(
+        &settings,
+        now_ms(),
+        hours,
+        false,
+    ))
 }
 
 #[tauri::command]
@@ -111,13 +116,13 @@ pub fn calendar_pick_ics_path() -> Result<PickedCalendarPathResponse, IpcError> 
             return Ok(PickedCalendarPathResponse { path: None });
         }
         let chosen = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        return Ok(PickedCalendarPathResponse {
+        Ok(PickedCalendarPathResponse {
             path: if chosen.is_empty() {
                 None
             } else {
                 Some(chosen)
             },
-        });
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -142,7 +147,7 @@ pub fn calendar_pick_ics_path() -> Result<PickedCalendarPathResponse, IpcError> 
             }
             return Ok(PickedCalendarPathResponse { path: None });
         }
-        return Ok(PickedCalendarPathResponse { path: None });
+        Ok(PickedCalendarPathResponse { path: None })
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]

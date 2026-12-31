@@ -116,13 +116,8 @@ fn build_tray_menu(
 ) -> Result<Menu<tauri::Wry>, tauri::Error> {
     let open_notes = MenuItem::with_id(app, MENU_OPEN_NOTES, "Open notes", true, None::<&str>)?;
     let pause_label = if is_paused { "Resume" } else { "Pause" };
-    let pause_resume = MenuItem::with_id(
-        app,
-        MENU_PAUSE_RESUME,
-        pause_label,
-        is_active,
-        None::<&str>,
-    )?;
+    let pause_resume =
+        MenuItem::with_id(app, MENU_PAUSE_RESUME, pause_label, is_active, None::<&str>)?;
     let stop_save = MenuItem::with_id(app, MENU_STOP_SAVE, "Stop & Save", is_active, None::<&str>)?;
     let discard = MenuItem::with_id(app, MENU_DISCARD, "Discard", is_active, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
@@ -154,7 +149,10 @@ fn build_tray_menu(
 fn current_tray_snapshot(state: &AppState) -> (TrayVisualState, bool, bool, bool) {
     let sm = state.auto_record.lock().ok();
     let status = sm.as_ref().map(|m| m.status(now_ms()));
-    let paused = matches!(status.as_ref().map(|s| s.phase), Some(AutoRecordPhase::Paused));
+    let paused = matches!(
+        status.as_ref().map(|s| s.phase),
+        Some(AutoRecordPhase::Paused)
+    );
     let rec = matches!(
         status.as_ref().map(|s| s.phase),
         Some(AutoRecordPhase::Recording | AutoRecordPhase::EndingGrace)

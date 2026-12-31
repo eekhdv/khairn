@@ -18,8 +18,9 @@ pub use indexer::{
 pub use parsers::{
     extract_jpeg_dimensions, extract_odp_content_xml, extract_png_metadata, extract_pptx_slide_xml,
     extract_svg_text, is_supported_extension, parse_docx_file_chunks, parse_file_chunks,
-    parse_html_chunks, parse_ics_calendar_events, parse_ics_chunks, parse_image_file_chunks, parse_markdown_chunks,
-    parse_odp_file_chunks, parse_pdf_file_chunks, parse_pptx_file_chunks, MAX_FILE_BYTES,
+    parse_html_chunks, parse_ics_calendar_events, parse_ics_chunks, parse_image_file_chunks,
+    parse_markdown_chunks, parse_odp_file_chunks, parse_pdf_file_chunks, parse_pptx_file_chunks,
+    MAX_FILE_BYTES,
 };
 pub use qa_engine::{answer_question_grounded, QaRequest, NOT_FOUND_ANSWER};
 pub use retriever::{

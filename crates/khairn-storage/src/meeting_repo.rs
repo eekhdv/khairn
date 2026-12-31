@@ -204,9 +204,7 @@ impl MeetingRepository for StorageDb {
                 "UPDATE meetings SET active_duration_ms = ?1 WHERE id = ?2",
                 params![clamped_ms, meeting_id.as_str()],
             )
-            .map_err(|err| {
-                StorageError::Database(format!("set meeting active duration: {err}"))
-            })?;
+            .map_err(|err| StorageError::Database(format!("set meeting active duration: {err}")))?;
             Ok(())
         })
     }

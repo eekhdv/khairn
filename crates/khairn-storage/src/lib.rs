@@ -697,8 +697,7 @@ mod tests {
         let Ok(db) = StorageDb::open_in_memory() else {
             panic!("open db failed");
         };
-        let Ok(meeting) =
-            db.create_meeting("Sync", CaptureMode::Dual, 1_000, "balanced", None)
+        let Ok(meeting) = db.create_meeting("Sync", CaptureMode::Dual, 1_000, "balanced", None)
         else {
             panic!("create meeting failed");
         };

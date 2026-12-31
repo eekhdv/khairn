@@ -452,11 +452,7 @@ struct LiveCommitContext<'a> {
     remote_pcm_ring: &'a mut VecDeque<(i64, Vec<f32>)>,
 }
 
-fn slice_remote_pcm(
-    ring: &VecDeque<(i64, Vec<f32>)>,
-    start_ms: i64,
-    end_ms: i64,
-) -> Vec<f32> {
+fn slice_remote_pcm(ring: &VecDeque<(i64, Vec<f32>)>, start_ms: i64, end_ms: i64) -> Vec<f32> {
     let pad_start = start_ms.saturating_sub(250);
     let pad_end = end_ms.saturating_add(250);
     let mut pcm = Vec::new();
@@ -524,11 +520,7 @@ fn handle_emitted_segment(mut seg: TranscriptSegment, ctx: &mut LiveCommitContex
                     .unwrap_or(0);
                 let persisted_label = ctx
                     .db
-                    .upsert_meeting_speaker(
-                        ctx.meeting_id,
-                        &assigned.speaker_id,
-                        &assigned.label,
-                    )
+                    .upsert_meeting_speaker(ctx.meeting_id, &assigned.speaker_id, &assigned.label)
                     .map(|s| s.label)
                     .unwrap_or(assigned.label);
                 seg.speaker_id = Some(assigned.speaker_id);
@@ -967,8 +959,8 @@ pub fn start_meeting_internal(
                                     }
                                 }
                                 drop(ad);
-                                let seg_ms =
-                                    i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0);
+                                let seg_ms = i64::try_from(segment_started.elapsed().as_millis())
+                                    .unwrap_or(0);
                                 active_base_ms = active_base_ms.saturating_add(seg_ms);
                                 if let Some(ref mut wav) = writer {
                                     if let Err(err) = wav.flush_segment_boundary() {
@@ -1032,11 +1024,7 @@ pub fn start_meeting_internal(
                                 i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0),
                             );
                             worker_active_elapsed.store(cur_elapsed, Ordering::Release);
-                            emit_audio_levels(
-                                &worker_app,
-                                worker_meeting_id.clone(),
-                                ad.levels(),
-                            );
+                            emit_audio_levels(&worker_app, worker_meeting_id.clone(), ad.levels());
                             last_level_emit = Instant::now();
                         }
                         if let Some(ref tx) = stt_tx {

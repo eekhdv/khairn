@@ -381,7 +381,9 @@ pub fn validate_calendar_source(
                 return CalendarSourceValidation {
                     valid: false,
                     event_count: 0,
-                    message: format!("Local-only address required (127.0.0.1, ::1, or unix:///): {err}"),
+                    message: format!(
+                        "Local-only address required (127.0.0.1, ::1, or unix:///): {err}"
+                    ),
                 };
             }
             match load_loopback_calendar_events(path_or_url, "Loopback", window_start, window_end) {
@@ -431,9 +433,8 @@ pub fn find_matching_calendar_event(
     events
         .iter()
         .filter(|e| {
-            let in_start_window =
-                now_ms >= e.start_ms.saturating_sub(MATCH_LEAD_MS)
-                    && now_ms <= e.start_ms.saturating_add(MATCH_LATE_MS);
+            let in_start_window = now_ms >= e.start_ms.saturating_sub(MATCH_LEAD_MS)
+                && now_ms <= e.start_ms.saturating_add(MATCH_LATE_MS);
             let in_active_span = now_ms >= e.start_ms.saturating_sub(MATCH_LEAD_MS)
                 && now_ms <= e.end_ms.saturating_add(5 * 60 * 1_000);
             in_start_window || in_active_span
@@ -488,7 +489,12 @@ mod tests {
     #[test]
     fn given_events_around_now_when_matching_then_picks_closest_and_hides_far_events() {
         let now = 1_000_000_000i64;
-        let far = sample_event("far", "Later Meeting", now + 90 * 60_000, now + 120 * 60_000);
+        let far = sample_event(
+            "far",
+            "Later Meeting",
+            now + 90 * 60_000,
+            now + 120 * 60_000,
+        );
         let soon = sample_event("soon", "Design Sync", now + 8 * 60_000, now + 38 * 60_000);
         let events = vec![soon.clone(), far];
 
