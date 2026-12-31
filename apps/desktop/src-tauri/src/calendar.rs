@@ -201,6 +201,7 @@ pub fn load_loopback_calendar_events(
     ))
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HelperCalendarPayload {
@@ -209,6 +210,7 @@ struct HelperCalendarPayload {
     events: Vec<CalendarEvent>,
 }
 
+#[cfg(target_os = "macos")]
 fn find_audio_tap_binary() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
