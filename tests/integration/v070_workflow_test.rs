@@ -11,7 +11,7 @@ use khairn_domain::{
 };
 use khairn_inference::parse_loopback_target;
 use khairn_notes::{export_meeting_markdown, synthesize_meeting_summary};
-use khairn_rag::parse_ics_calendar_events;
+use khairn_rag::{decode_http_calendar_body, load_ics_path_events, parse_ics_calendar_events};
 use khairn_storage::StorageDb;
 use khairn_stt::{MockSpeakerEmbeddingExtractor, OnlineSpeakerClusterer};
 
@@ -253,4 +253,167 @@ fn given_two_remote_speakers_when_diarized_and_renamed_then_flows_into_summary_a
     assert!(md.contains("] Alex**:"));
     assert!(md.contains("] You**:"));
     assert!(md.contains("] Speaker 2**:"));
+}
+
+#[test]
+fn given_loopback_tcp_chunked_and_caldav_207_when_fetched_then_parses_events() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+
+    let ics = concat!(
+        "BEGIN:VCALENDAR\r\n",
+        "VERSION:2.0\r\n",
+        "BEGIN:VEVENT\r\n",
+        "UID:loop-chunked\r\n",
+        "SUMMARY:Loopback Chunked Sync\r\n",
+        "DTSTART:20261231T100000Z\r\n",
+        "DTEND:20261231T103000Z\r\n",
+        "END:VEVENT\r\n",
+        "END:VCALENDAR\r\n",
+    );
+    let split = 48usize;
+    let p1 = &ics[..split];
+    let p2 = &ics[split..];
+    let chunked_resp = format!(
+        "HTTP/1.1 200\r\nTransfer-Encoding: chunked\r\nContent-Type: text/calendar\r\n\r\n{:x}\r\n{p1}\r\n{:x}\r\n{p2}\r\n0\r\n\r\n",
+        p1.len(),
+        p2.len()
+    );
+    let xml = concat!(
+        "<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">",
+        "<D:response><D:propstat><D:prop>",
+        "<C:calendar-data>BEGIN:VCALENDAR&#13;&#10;VERSION:2.0&#13;&#10;BEGIN:VEVENT&#13;&#10;",
+        "UID:loop-207&#13;&#10;SUMMARY:CalDAV &amp; Sync&#13;&#10;",
+        "DTSTART:20261231T110000Z&#13;&#10;DTEND:20261231T114500Z&#13;&#10;",
+        "END:VEVENT&#13;&#10;END:VCALENDAR</C:calendar-data>",
+        "</D:prop></D:propstat></D:response></D:multistatus>",
+    );
+    let caldav_resp =
+        format!("HTTP/1.1 207 Multi-Status\r\nContent-Type: application/xml\r\n\r\n{xml}");
+
+    let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+        panic!("bind loopback listener");
+    };
+    let Ok(addr) = listener.local_addr() else {
+        panic!("listener local_addr");
+    };
+    let server = thread::spawn(move || {
+        for resp in [chunked_resp, caldav_resp] {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf);
+                let _ = sock.write_all(resp.as_bytes());
+                let _ = sock.flush();
+            }
+        }
+    });
+
+    // 2026-12-31T00:00:00Z .. 2027-01-01T00:00:00Z
+    let win_start = 1_798_675_200_000i64;
+    let win_end = 1_798_761_600_000i64;
+    let mut found = Vec::new();
+    for path in ["/chunked.ics", "/caldav/"] {
+        let Ok(mut stream) = TcpStream::connect(addr) else {
+            panic!("connect loopback");
+        };
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+        assert!(stream.write_all(req.as_bytes()).is_ok());
+        let mut raw = Vec::new();
+        assert!(stream.read_to_end(&mut raw).is_ok());
+        let Ok(body) = decode_http_calendar_body(&raw) else {
+            panic!("decode loopback response failed");
+        };
+        found.extend(parse_ics_calendar_events(
+            &body, "Loopback", win_start, win_end,
+        ));
+    }
+    let _ = server.join();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].title, "Loopback Chunked Sync");
+    assert_eq!(found[1].title, "CalDAV & Sync");
+}
+
+#[cfg(unix)]
+#[test]
+fn given_ics_folder_with_internal_and_external_symlinks_then_loads_internal_only() {
+    use std::os::unix::fs::symlink;
+
+    let Ok(root) = tempfile::tempdir() else {
+        panic!("root tempdir");
+    };
+    let Ok(outside) = tempfile::tempdir() else {
+        panic!("outside tempdir");
+    };
+    let sub = root.path().join("calendars");
+    assert!(std::fs::create_dir_all(&sub).is_ok());
+    let inside_ics = sub.join("internal.ics");
+    assert!(std::fs::write(
+        &inside_ics,
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:in-1\r\nSUMMARY:Internal Event\r\nDTSTART:20261231T100000Z\r\nDTEND:20261231T103000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    .is_ok());
+    assert!(symlink(&inside_ics, root.path().join("alias.ics")).is_ok());
+
+    let ext_ics = outside.path().join("secret.ics");
+    assert!(std::fs::write(
+        &ext_ics,
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ext-1\r\nSUMMARY:External Event\r\nDTSTART:20261231T100000Z\r\nDTEND:20261231T103000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    .is_ok());
+    assert!(symlink(&ext_ics, root.path().join("escape.ics")).is_ok());
+
+    let Ok(root_str) = root.path().to_str().ok_or(()) else {
+        panic!("non-utf8 tempdir");
+    };
+    let Ok(events) = load_ics_path_events(root_str, "Local", 1_798_675_200_000, 1_798_761_600_000)
+    else {
+        panic!("load_ics_path_events failed");
+    };
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].uid, "in-1");
+}
+
+#[test]
+fn given_async_speaker_update_after_segment_commit_then_summary_and_export_reflect_final_label() {
+    let Ok(db) = StorageDb::open_in_memory() else {
+        panic!("open db failed");
+    };
+    let Ok(meeting) = db.create_meeting("Async Speakers", CaptureMode::Dual, 0, "balanced", None)
+    else {
+        panic!("create meeting failed");
+    };
+    let seg_id = SegmentId::new();
+    let initial = TranscriptSegment {
+        id: seg_id.clone(),
+        meeting_id: meeting.id.clone(),
+        speaker: Speaker::RemoteParticipants,
+        text: "I am finalizing the release checklist now and verifying the Linux and macOS builds before tagging.".to_owned(),
+        start_ms: 500,
+        end_ms: 2_000,
+        is_final: true,
+        speaker_id: None,
+        speaker_label: None,
+    };
+    assert!(db.append_segment(&initial).is_ok());
+    assert!(db
+        .upsert_meeting_speaker(&meeting.id, "remote_1", "Speaker 1")
+        .is_ok());
+    assert!(db.update_segment_speaker(&seg_id, "remote_1").is_ok());
+    assert!(db
+        .rename_meeting_speaker(&meeting.id, "remote_1", "Maya")
+        .is_ok());
+
+    let Ok(hydrated) = db.list_segments(&meeting.id) else {
+        panic!("list segments failed");
+    };
+    assert_eq!(hydrated[0].speaker_id.as_deref(), Some("remote_1"));
+    assert_eq!(hydrated[0].speaker_label.as_deref(), Some("Maya"));
+
+    let llm = CapturePromptLlm(std::sync::Mutex::new(String::new()));
+    assert!(synthesize_meeting_summary(&meeting.title, &hydrated, &[], &llm).is_ok());
+    let captured = llm.0.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(captured.contains("Maya:"));
+    let md = export_meeting_markdown(&meeting, &[], &[], &hydrated, &[]);
+    assert!(md.contains("] Maya**:"));
 }

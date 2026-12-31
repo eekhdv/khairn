@@ -446,4 +446,78 @@ mod tests {
         let after = clusterer.assign_utterance(&short_after_pause, 2_000, 2_250, &extractor);
         assert_ne!(after, first);
     }
+
+    #[test]
+    #[ignore = "requires local wespeaker_en_voxceleb_resnet34_LM.onnx via KHAIRN_TEST_SPEAKER_MODEL"]
+    fn real_wespeaker_onnx_extracts_unit_embeddings_and_reports_latency() {
+        use std::io::Write;
+        use std::time::Instant;
+
+        let Ok(model_path_str) = std::env::var("KHAIRN_TEST_SPEAKER_MODEL") else {
+            panic!("set KHAIRN_TEST_SPEAKER_MODEL to run real WeSpeaker smoke test");
+        };
+        let model_path = Path::new(&model_path_str);
+        let t_load = Instant::now();
+        let Ok(extractor) = TractSpeakerEmbeddingExtractor::load(model_path) else {
+            panic!("failed loading real WeSpeaker ONNX model");
+        };
+        let load_ms = t_load.elapsed().as_millis();
+
+        let speech_like = |freq: f32, samples: usize| -> Vec<f32> {
+            (0..samples)
+                .map(|i| {
+                    let t = i as f32 / 16_000.0;
+                    let env = 0.5 + 0.5 * (2.0 * PI * 4.0 * t).sin();
+                    ((2.0 * PI * freq * t).sin() + 0.4 * (2.0 * PI * freq * 2.1 * t).sin())
+                        * 0.25
+                        * env
+                })
+                .collect()
+        };
+
+        let pcm_2s = speech_like(160.0, 32_000);
+        let pcm_08s = speech_like(160.0, 12_800);
+
+        let t_2s = Instant::now();
+        let Ok(emb_2s) = extractor.extract(&pcm_2s) else {
+            panic!("failed extracting 2.0s embedding");
+        };
+        let ms_2s = t_2s.elapsed().as_millis();
+
+        let t_08s = Instant::now();
+        let Ok(emb_08s) = extractor.extract(&pcm_08s) else {
+            panic!("failed extracting 0.8s reflected embedding");
+        };
+        let ms_08s = t_08s.elapsed().as_millis();
+
+        let Ok(emb_2s_repeat) = extractor.extract(&pcm_2s) else {
+            panic!("failed extracting repeat 2.0s embedding");
+        };
+
+        let norm_2s = emb_2s.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let norm_08s = emb_08s.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let same_cos = cosine_similarity(&emb_2s, &emb_2s_repeat);
+        let reflect_cos = cosine_similarity(&emb_2s, &emb_08s);
+
+        let _ = writeln!(
+            std::io::stderr(),
+            "WeSpeaker ONNX smoke: dim={} load_ms={} extract_2s_ms={} extract_08s_ms={} norm_2s={:.4} norm_08s={:.4} same_cos={:.4} reflect_cos={:.4}",
+            emb_2s.len(),
+            load_ms,
+            ms_2s,
+            ms_08s,
+            norm_2s,
+            norm_08s,
+            same_cos,
+            reflect_cos
+        );
+
+        assert!(!emb_2s.is_empty());
+        assert_eq!(emb_2s.len(), emb_08s.len());
+        assert!(emb_2s.iter().all(|v| v.is_finite()));
+        assert!(emb_08s.iter().all(|v| v.is_finite()));
+        assert!((norm_2s - 1.0).abs() < 1e-3);
+        assert!((norm_08s - 1.0).abs() < 1e-3);
+        assert!(same_cos > 0.99);
+    }
 }
