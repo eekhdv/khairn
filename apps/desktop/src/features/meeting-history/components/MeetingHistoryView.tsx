@@ -162,6 +162,7 @@ export function MeetingHistoryView({
     const duration = formatDuration(
       selectedDetail.meeting.startedAtMs,
       selectedDetail.meeting.endedAtMs,
+      selectedDetail.meeting.activeDurationMs,
     );
     const hasMoreActions = Boolean(
       (selectedDetail.meeting.audioRetained && onOpenAudioFolder) ||
@@ -505,7 +506,11 @@ export function MeetingHistoryView({
           </li>
         ) : (
           meetings.map((meeting) => {
-            const duration = formatDuration(meeting.startedAtMs, meeting.endedAtMs);
+            const duration = formatDuration(
+              meeting.startedAtMs,
+              meeting.endedAtMs,
+              meeting.activeDurationMs,
+            );
             const isEditing = editingRowId === meeting.id;
             return (
               <li

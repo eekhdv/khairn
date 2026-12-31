@@ -6,6 +6,7 @@ export type DockSaveFeedback = "idle" | "saving" | "saved";
 
 interface PebbleDockProps {
   isRecording: boolean;
+  isPaused?: boolean;
   isArmed: boolean;
   saveFeedback: DockSaveFeedback;
   elapsedMs: number;
@@ -14,8 +15,11 @@ interface PebbleDockProps {
   levels: AudioLevels;
   captureMode: CaptureMode;
   shortcutLabel: string;
+  pauseShortcutLabel?: string;
   graceRemainingSecs?: number | null;
   onStart: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
   onStop: () => void;
   onDiscard: () => void;
   onToggleAuto: () => void;
@@ -43,6 +47,23 @@ function StopIcon() {
   );
 }
 
+function PauseIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+      <rect x="2.2" y="1.5" width="2.8" height="9" rx="1" />
+      <rect x="7" y="1.5" width="2.8" height="9" rx="1" />
+    </svg>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+      <path d="M2.8 1.8C2.8 1.3 3.4 1 3.8 1.3L10.1 5.5C10.5 5.75 10.5 6.25 10.1 6.5L3.8 10.7C3.4 11 2.8 10.7 2.8 10.2V1.8Z" />
+    </svg>
+  );
+}
+
 function CheckIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -61,6 +82,7 @@ function TrashIcon() {
 
 export function PebbleDock({
   isRecording,
+  isPaused = false,
   isArmed,
   saveFeedback,
   elapsedMs,
@@ -69,8 +91,11 @@ export function PebbleDock({
   levels,
   captureMode,
   shortcutLabel,
+  pauseShortcutLabel = "⌘⇧R",
   graceRemainingSecs = null,
   onStart,
+  onPause,
+  onResume,
   onStop,
   onDiscard,
   onToggleAuto,
@@ -79,14 +104,22 @@ export function PebbleDock({
   onKeepRecording,
   onStopNow,
 }: PebbleDockProps) {
-  const dockState = isRecording ? "recording" : isArmed ? "armed" : "idle";
+  const isActive = isRecording || isPaused;
+  const dockState = isPaused
+    ? "paused"
+    : isRecording
+      ? "recording"
+      : isArmed
+        ? "armed"
+        : "idle";
   const amp = Math.min(1, Math.max(0, Math.max(levels.micRms, levels.systemRms) * 4.2));
   const micAmp = Math.min(1, Math.max(0, levels.micRms * 4.5));
   const sysAmp = Math.min(1, Math.max(0, levels.systemRms * 4.5));
 
-  const topWidth = isRecording ? Math.round(8 + amp * 9) : 11;
-  const midWidth = isRecording ? Math.round(14 + Math.max(micAmp, sysAmp) * 14) : 20;
-  const botWidth = isRecording ? Math.round(11 + micAmp * 13) : 15;
+  const liveMeter = isRecording && !isPaused;
+  const topWidth = liveMeter ? Math.round(8 + amp * 9) : 11;
+  const midWidth = liveMeter ? Math.round(14 + Math.max(micAmp, sysAmp) * 14) : 20;
+  const botWidth = liveMeter ? Math.round(11 + micAmp * 13) : 15;
 
   const isBusy = saveFeedback !== "idle";
   const primaryLabel =
@@ -94,15 +127,27 @@ export function PebbleDock({
       ? "Saving"
       : saveFeedback === "saved"
         ? "Saved"
-        : isRecording
-          ? "Stop"
-          : "Record";
+        : isPaused
+          ? "Resume"
+          : isRecording
+            ? "Stop"
+            : "Record";
+
+  const handlePrimaryClick = () => {
+    if (isPaused) {
+      onResume?.();
+    } else if (isRecording) {
+      onStop();
+    } else {
+      onStart();
+    }
+  };
 
   return (
     <div className="khairn-dock-stage" data-dock-state={dockState} aria-label="Recording dock">
       <div className="khairn-dock-wash" aria-hidden="true" />
 
-      {isRecording && graceRemainingSecs !== null && graceRemainingSecs > 0 && (
+      {isRecording && !isPaused && graceRemainingSecs !== null && graceRemainingSecs > 0 && (
         <div className="khairn-grace-banner" role="status" aria-live="polite">
           <span>
             Call ended · Wrapping up in{" "}
@@ -127,33 +172,38 @@ export function PebbleDock({
         <button
           type="button"
           className="khairn-dock-primary-btn"
-          data-recording={isRecording ? "true" : "false"}
+          data-recording={isRecording && !isPaused ? "true" : "false"}
+          data-paused={isPaused ? "true" : "false"}
           disabled={isBusy}
           aria-label={
             isBusy
               ? primaryLabel
-              : isRecording
-                ? "Stop recording"
-                : "Start recording"
+              : isPaused
+                ? "Resume recording"
+                : isRecording
+                  ? "Stop recording"
+                  : "Start recording"
           }
-          onClick={isRecording ? onStop : onStart}
+          onClick={handlePrimaryClick}
         >
           {saveFeedback === "saving" ? (
             <span className="khairn-btn-spinner" aria-hidden="true" />
           ) : saveFeedback === "saved" ? (
             <CheckIcon />
+          ) : isPaused ? (
+            <PlayIcon />
           ) : isRecording ? (
             <StopIcon />
           ) : (
             <MicIcon />
           )}
           <span>{primaryLabel}</span>
-          {!isRecording && saveFeedback === "idle" && (
+          {!isActive && saveFeedback === "idle" && (
             <kbd className="khairn-dock-keycap mono">{shortcutLabel}</kbd>
           )}
         </button>
 
-        {!isRecording ? (
+        {!isActive ? (
           <>
             <div className="khairn-dock-sep" aria-hidden="true" />
             <AudioSourcePopover
@@ -174,9 +224,39 @@ export function PebbleDock({
           </>
         ) : (
           <div className="khairn-rec-readout">
+            {isPaused ? (
+              <button
+                type="button"
+                className="khairn-dock-pause-btn"
+                aria-label="Stop recording"
+                title={`Stop & Save (${shortcutLabel})`}
+                disabled={isBusy}
+                onClick={onStop}
+              >
+                <StopIcon />
+              </button>
+            ) : (
+              onPause && (
+                <button
+                  type="button"
+                  className="khairn-dock-pause-btn"
+                  aria-label="Pause recording"
+                  title={`Pause recording (${pauseShortcutLabel})`}
+                  disabled={isBusy}
+                  onClick={onPause}
+                >
+                  <PauseIcon />
+                </button>
+              )
+            )}
+
             <span className="khairn-rec-timer mono" data-testid="dock-timer">
               {formatElapsed(elapsedMs)}
             </span>
+
+            {isPaused && (
+              <span className="khairn-paused-pill">Paused</span>
+            )}
 
             <div className="khairn-cairn-meter" aria-label="Voice cadence meter" data-testid="cairn-meter">
               <span className="khairn-cairn-stone top" style={{ width: `${topWidth}px` }} />

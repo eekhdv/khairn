@@ -7,6 +7,8 @@ import {
   onAudioLevels,
   onMeetingStateChanged,
   onShorthandChanged,
+  pauseMeeting,
+  resumeMeeting,
   setQuickNotesPinned,
   upsertShorthandBlock,
 } from "@/shared/api";
@@ -42,6 +44,10 @@ export function QuickNotesWindow() {
   const [undoBlock, setUndoBlock] = useState<ShorthandBlock | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const meetingIdRef = useRef<string | null>(null);
+  const clockRef = useRef<{ baseElapsedMs: number; startedWallMs: number }>({
+    baseElapsedMs: 0,
+    startedWallMs: Date.now(),
+  });
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -59,7 +65,12 @@ export function QuickNotesWindow() {
       if (!active || !payload) return;
       setMeeting(payload.meeting);
       setShorthand(payload.shorthand);
-      setElapsedMs(Math.max(0, Date.now() - payload.meeting.startedAtMs));
+      const base =
+        typeof payload.meeting.activeDurationMs === "number"
+          ? payload.meeting.activeDurationMs
+          : Math.max(0, Date.now() - payload.meeting.startedAtMs);
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
     });
     inputRef.current?.focus();
     return () => {
@@ -70,7 +81,9 @@ export function QuickNotesWindow() {
   useEffect(() => {
     if (!meeting || meeting.state !== "recording") return;
     const timer = window.setInterval(() => {
-      setElapsedMs(Math.max(0, Date.now() - meeting.startedAtMs));
+      setElapsedMs(
+        Math.max(0, clockRef.current.baseElapsedMs + (Date.now() - clockRef.current.startedWallMs)),
+      );
     }, 1000);
     return () => window.clearInterval(timer);
   }, [meeting]);
@@ -89,12 +102,37 @@ export function QuickNotesWindow() {
       onMeetingStateChanged((payload) => {
         if (!active) return;
         if (payload.state === "recording") {
-          void getActiveMeeting().then((detail) => {
-            if (!active || !detail) return;
-            setMeeting(detail.meeting);
-            setShorthand(detail.shorthand);
-            setElapsedMs(Math.max(0, Date.now() - detail.meeting.startedAtMs));
-          });
+          clockRef.current = {
+            baseElapsedMs: Math.max(0, payload.elapsedMs),
+            startedWallMs: Date.now(),
+          };
+          setElapsedMs(Math.max(0, payload.elapsedMs));
+          if (meetingIdRef.current === payload.meetingId) {
+            setMeeting((prev) =>
+              prev ? { ...prev, state: "recording", activeDurationMs: payload.elapsedMs } : prev,
+            );
+          } else {
+            void getActiveMeeting().then((detail) => {
+              if (!active || !detail) return;
+              setMeeting(detail.meeting);
+              setShorthand(detail.shorthand);
+              const base =
+                typeof detail.meeting.activeDurationMs === "number"
+                  ? detail.meeting.activeDurationMs
+                  : Math.max(0, Date.now() - detail.meeting.startedAtMs);
+              clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+              setElapsedMs(base);
+            });
+          }
+        } else if (payload.state === "paused" && meetingIdRef.current === payload.meetingId) {
+          clockRef.current = {
+            baseElapsedMs: Math.max(0, payload.elapsedMs),
+            startedWallMs: Date.now(),
+          };
+          setElapsedMs(Math.max(0, payload.elapsedMs));
+          setMeeting((prev) =>
+            prev ? { ...prev, state: "paused", activeDurationMs: payload.elapsedMs } : prev,
+          );
         } else if (meetingIdRef.current === payload.meetingId) {
           setMeeting((prev) => (prev ? { ...prev, state: "stopped" } : prev));
         }
@@ -183,35 +221,83 @@ export function QuickNotesWindow() {
   };
 
   const isRecording = meeting?.state === "recording";
+  const isPaused = meeting?.state === "paused";
+  const isActive = isRecording || isPaused;
   const audioDetected = levels.micRms > 0.03 || levels.systemRms > 0.03;
+
+  const handleTogglePause = async () => {
+    if (!meeting) return;
+    if (meeting.state === "paused") {
+      const updated = await resumeMeeting(meeting.id);
+      const base = updated.activeDurationMs ?? elapsedMs;
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
+      setMeeting((prev) =>
+        prev ? { ...prev, state: "recording", activeDurationMs: base } : prev,
+      );
+    } else if (meeting.state === "recording") {
+      const updated = await pauseMeeting(meeting.id);
+      const base = updated.activeDurationMs ?? elapsedMs;
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
+      setMeeting((prev) =>
+        prev ? { ...prev, state: "paused", activeDurationMs: base } : prev,
+      );
+    }
+  };
 
   return (
     <div className="khairn-quick-notes">
       <header className="khairn-quick-notes-header">
         <div
           className="khairn-quick-notes-status"
-          style={{ color: isRecording ? "var(--signal-live)" : "var(--ink-muted)" }}
+          style={{
+            color: isPaused
+              ? "var(--periwinkle)"
+              : isRecording
+                ? "var(--signal-live)"
+                : "var(--ink-muted)",
+          }}
         >
           <span
             className="khairn-live-dot"
             aria-hidden="true"
-            style={{ background: isRecording ? "var(--signal-live)" : "var(--ink-muted)" }}
+            style={{
+              background: isPaused
+                ? "var(--periwinkle)"
+                : isRecording
+                  ? "var(--signal-live)"
+                  : "var(--ink-muted)",
+            }}
           />
           <MicIcon />
-          <span>{isRecording ? "Recording" : "Idle"}</span>
-          {isRecording && (
+          <span>{isPaused ? "Paused" : isRecording ? "Recording" : "Idle"}</span>
+          {isActive && (
             <>
               <span className="tabular-nums">{formatElapsed(elapsedMs)}</span>
-              <span aria-hidden="true" style={{ fontSize: "10px" }}>
-                {audioDetected ? "●" : "○"}
-              </span>
-              <span className="sr-only">
-                {audioDetected ? "audio detected" : "waiting for audio"}
-              </span>
+              {isRecording && (
+                <>
+                  <span aria-hidden="true" style={{ fontSize: "10px" }}>
+                    {audioDetected ? "●" : "○"}
+                  </span>
+                  <span className="sr-only">
+                    {audioDetected ? "audio detected" : "waiting for audio"}
+                  </span>
+                </>
+              )}
             </>
           )}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)", flexShrink: 0 }}>
+          {isActive && (
+            <Button
+              variant="quiet"
+              onClick={() => void handleTogglePause()}
+              style={{ minHeight: 28, padding: "2px 8px", fontSize: "var(--text-xs)" }}
+            >
+              {isPaused ? "Resume" : "Pause"}
+            </Button>
+          )}
           <Button
             variant="quiet"
             aria-pressed={pinned}

@@ -265,6 +265,10 @@ summary:focus-visible,
   background: var(--coral);
 }
 
+.khairn-rail-led.paused {
+  background: var(--periwinkle);
+}
+
 .khairn-center {
   position: relative;
   flex: 1;
@@ -454,6 +458,42 @@ summary:focus-visible,
 .khairn-dock-stage[data-dock-state="recording"] .khairn-dock-wash {
   opacity: 1;
   background: radial-gradient(circle, var(--coral-halo) 0%, transparent 75%);
+}
+
+.khairn-dock-stage[data-dock-state="paused"] .khairn-dock-wash {
+  opacity: 1;
+  background: radial-gradient(circle, rgba(107, 124, 224, 0.14) 0%, transparent 75%);
+}
+
+.khairn-dock-pause-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 50%;
+  background: var(--hover-tint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 150ms ease, transform 120ms ease;
+}
+
+.khairn-dock-pause-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.khairn-paused-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--periwinkle-soft);
+  color: var(--periwinkle);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .khairn-grace-banner {

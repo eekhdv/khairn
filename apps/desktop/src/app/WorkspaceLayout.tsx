@@ -6,6 +6,7 @@ interface WorkspaceLayoutProps {
   activeSection: NavSection;
   sidebarExpanded: boolean;
   isRecording?: boolean;
+  isPaused?: boolean;
   isArmed?: boolean;
   settingsShortcutLabel?: string;
   rightRailContent: ReactNode | null;
@@ -61,6 +62,7 @@ export function WorkspaceLayout({
   activeSection,
   sidebarExpanded,
   isRecording = false,
+  isPaused = false,
   isArmed = false,
   settingsShortcutLabel = "⌘,",
   rightRailContent,
@@ -69,7 +71,7 @@ export function WorkspaceLayout({
   children,
   onSelectSection,
 }: WorkspaceLayoutProps) {
-  const ledState = isRecording ? "recording" : isArmed ? "armed" : null;
+  const ledState = isPaused ? "paused" : isRecording ? "recording" : isArmed ? "armed" : null;
 
   return (
     <div className="khairn-shell">
@@ -91,11 +93,13 @@ export function WorkspaceLayout({
                   className="khairn-nav-btn"
                   title={item.label}
                   aria-label={
-                    showLed && ledState === "recording"
-                      ? `${item.label} (recording)`
-                      : showLed && ledState === "armed"
-                        ? `${item.label} (watching)`
-                        : item.label
+                    showLed && ledState === "paused"
+                      ? `${item.label} (paused)`
+                      : showLed && ledState === "recording"
+                        ? `${item.label} (recording)`
+                        : showLed && ledState === "armed"
+                          ? `${item.label} (watching)`
+                          : item.label
                   }
                   aria-current={activeSection === item.id ? "page" : undefined}
                   onClick={() => onSelectSection(item.id)}
@@ -105,7 +109,13 @@ export function WorkspaceLayout({
                     {showLed && (
                       <span
                         className={`khairn-rail-led ${ledState}`}
-                        data-testid={ledState === "recording" ? "sidebar-recording-dot" : "sidebar-armed-dot"}
+                        data-testid={
+                          ledState === "paused"
+                            ? "sidebar-paused-dot"
+                            : ledState === "recording"
+                              ? "sidebar-recording-dot"
+                              : "sidebar-armed-dot"
+                        }
                         aria-hidden="true"
                       />
                     )}

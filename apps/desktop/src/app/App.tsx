@@ -63,11 +63,13 @@ import {
   openMeetingAudioFolder,
   openModelsFolder,
   parseIpcError,
+  pauseMeeting,
   pickKbPath,
   pinContextCard,
   reindexKbSource,
   removeKbSource,
   renameMeeting,
+  resumeMeeting,
   revealSavedMarkdownFile,
   saveNotesMarkdownFile,
   searchHistory,
@@ -174,6 +176,11 @@ export function App() {
   const stopRef = useRef<() => void>(() => {});
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pauseToggleRef = useRef<() => void>(() => {});
+  const clockRef = useRef<{ baseElapsedMs: number; startedWallMs: number }>({
+    baseElapsedMs: 0,
+    startedWallMs: Date.now(),
+  });
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
   const [summarizingMeetingId, setSummarizingMeetingId] = useState<string | null>(null);
   const [queuedExportMeetingId, setQueuedExportMeetingId] = useState<string | null>(null);
@@ -262,6 +269,7 @@ export function App() {
       summary: detail.meeting.summary,
       triggerSource: detail.meeting.triggerSource,
       detectedApp: detail.meeting.detectedApp,
+      activeDurationMs: detail.meeting.activeDurationMs,
     };
     activeMeetingRef.current = summary;
     setActiveMeeting(summary);
@@ -270,7 +278,12 @@ export function App() {
     shorthandRef.current = detail.shorthand;
     setShorthand(detail.shorthand);
     setEnhanced(detail.enhanced);
-    setElapsedMs(Math.max(0, Date.now() - summary.startedAtMs));
+    const base =
+      typeof summary.activeDurationMs === "number"
+        ? summary.activeDurationMs
+        : Math.max(0, Date.now() - summary.startedAtMs);
+    clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+    setElapsedMs(base);
     setMeetings(await listMeetings());
   };
 
@@ -284,6 +297,7 @@ export function App() {
     setEnhanced([]);
     setSegments([]);
     setCards([]);
+    clockRef.current = { baseElapsedMs: 0, startedWallMs: Date.now() };
     setElapsedMs(0);
     setTranscriptOpen(false);
   };
@@ -367,8 +381,10 @@ export function App() {
 
   // Live microphone check runs strictly while Settings is open and no recording is active.
   const isRecording = activeMeeting?.state === "recording";
+  const isPaused = activeMeeting?.state === "paused";
+  const isActiveSession = isRecording || isPaused;
   useEffect(() => {
-    if (section !== "settings" || isRecording) {
+    if (section !== "settings" || isActiveSession) {
       setMicMeterRms(0);
       return;
     }
@@ -381,7 +397,7 @@ export function App() {
       setMicMeterRms(0);
       void stopMicMeter();
     };
-  }, [section, isRecording]);
+  }, [section, isActiveSession]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -407,10 +423,18 @@ export function App() {
       } else if (key === "k") {
         event.preventDefault();
         setQaOpen((v) => !v);
+      } else if (key === "r" && event.shiftKey && !event.altKey) {
+        if (section === "settings") return;
+        const st = activeMeetingRef.current?.state;
+        if (st === "recording" || st === "paused") {
+          event.preventDefault();
+          pauseToggleRef.current();
+        }
       } else if (key === "r" && !event.shiftKey && !event.altKey) {
         if (section === "settings") return;
         event.preventDefault();
-        if (activeMeetingRef.current?.state === "recording") {
+        const st = activeMeetingRef.current?.state;
+        if (st === "recording" || st === "paused") {
           stopRef.current();
         } else {
           startRef.current();
@@ -424,7 +448,9 @@ export function App() {
   useEffect(() => {
     if (!activeMeeting || activeMeeting.state !== "recording") return;
     const timer = window.setInterval(() => {
-      setElapsedMs(Math.max(0, Date.now() - activeMeeting.startedAtMs));
+      setElapsedMs(
+        Math.max(0, clockRef.current.baseElapsedMs + (Date.now() - clockRef.current.startedWallMs)),
+      );
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeMeeting]);
@@ -443,7 +469,33 @@ export function App() {
       onMeetingStateChanged((payload) => {
         if (!active) return;
         if (payload.state === "recording") {
-          if (activeMeetingRef.current?.id !== payload.meetingId) {
+          clockRef.current = {
+            baseElapsedMs: Math.max(0, payload.elapsedMs),
+            startedWallMs: Date.now(),
+          };
+          setElapsedMs(Math.max(0, payload.elapsedMs));
+          if (activeMeetingRef.current?.id === payload.meetingId) {
+            setActiveMeeting((prev) =>
+              prev && prev.id === payload.meetingId
+                ? { ...prev, state: "recording", activeDurationMs: payload.elapsedMs }
+                : prev,
+            );
+          } else {
+            void hydrateActiveMeeting();
+          }
+        } else if (payload.state === "paused") {
+          clockRef.current = {
+            baseElapsedMs: Math.max(0, payload.elapsedMs),
+            startedWallMs: Date.now(),
+          };
+          setElapsedMs(Math.max(0, payload.elapsedMs));
+          if (activeMeetingRef.current?.id === payload.meetingId) {
+            setActiveMeeting((prev) =>
+              prev && prev.id === payload.meetingId
+                ? { ...prev, state: "paused", activeDurationMs: payload.elapsedMs }
+                : prev,
+            );
+          } else {
             void hydrateActiveMeeting();
           }
         } else if (activeMeetingRef.current?.id === payload.meetingId) {
@@ -698,6 +750,7 @@ export function App() {
       activeMeetingRef.current = started;
       setActiveMeeting(started);
       selectSection("live");
+      clockRef.current = { baseElapsedMs: 0, startedWallMs: Date.now() };
       setElapsedMs(0);
       if (!isUnrecordedDraft) {
         shorthandRef.current = [];
@@ -731,6 +784,36 @@ export function App() {
       saveTimerRef.current = null;
       setSaveFeedback("idle");
     }, 650);
+  };
+
+  const handlePause = async () => {
+    const current = activeMeetingRef.current;
+    if (!current || current.state !== "recording") return;
+    try {
+      const updated = await pauseMeeting(current.id);
+      const base = updated.activeDurationMs ?? elapsedMs;
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
+      activeMeetingRef.current = updated;
+      setActiveMeeting(updated);
+    } catch (err) {
+      setCaptureError(parseIpcError(err, "Unable to pause recording."));
+    }
+  };
+
+  const handleResume = async () => {
+    const current = activeMeetingRef.current;
+    if (!current || current.state !== "paused") return;
+    try {
+      const updated = await resumeMeeting(current.id);
+      const base = updated.activeDurationMs ?? elapsedMs;
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
+      activeMeetingRef.current = updated;
+      setActiveMeeting(updated);
+    } catch (err) {
+      setCaptureError(parseIpcError(err, "Unable to resume recording."));
+    }
   };
 
   const handleStop = async () => {
@@ -1183,9 +1266,17 @@ export function App() {
   stopRef.current = () => {
     void handleStop();
   };
+  pauseToggleRef.current = () => {
+    if (activeMeetingRef.current?.state === "paused") {
+      void handleResume();
+    } else if (activeMeetingRef.current?.state === "recording") {
+      void handlePause();
+    }
+  };
 
   const isMac = isMacPlatform(probe?.os);
   const recordShortcutLabel = formatShortcutBadge("R", isMac);
+  const pauseShortcutLabel = isMac ? "⌘⇧R" : "Ctrl+Shift+R";
   const settingsShortcutLabel = formatShortcutBadge(",", isMac);
   const isArmed = Boolean(settings.autoRecordEnabled || autoRecordStatus?.enabled);
   const lastMeeting =
@@ -1197,11 +1288,13 @@ export function App() {
   const showModelWarning = Boolean(
     runtimeStatus && (!runtimeStatus.sttReady || !runtimeStatus.llmReady),
   );
-  const sheetStatusLabel = isRecording
-    ? "Recording live"
-    : isArmed
-      ? "Watching for meetings"
-      : "Ready";
+  const sheetStatusLabel = isPaused
+    ? "Paused"
+    : isRecording
+      ? "Recording live"
+      : isArmed
+        ? "Watching for meetings"
+        : "Ready";
   const graceRemainingSecs =
     autoRecordStatus?.phase === "endingGrace"
       ? autoRecordStatus.graceRemainingSecs
@@ -1235,6 +1328,7 @@ export function App() {
       activeSection={section}
       sidebarExpanded={sidebarExpanded}
       isRecording={isRecording}
+      isPaused={isPaused}
       isArmed={isArmed}
       settingsShortcutLabel={settingsShortcutLabel}
       rightRailContent={rightRailContent}
@@ -1245,6 +1339,7 @@ export function App() {
           activeSection={section}
           sidebarOpen={sidebarExpanded}
           isRecording={isRecording}
+          isPaused={isPaused}
           isMac={isMac}
           elapsedMs={elapsedMs}
           showModelWarning={showModelWarning}
@@ -1260,6 +1355,7 @@ export function App() {
         section === "live" ? (
           <PebbleDock
             isRecording={isRecording}
+            isPaused={isPaused}
             isArmed={isArmed}
             saveFeedback={saveFeedback}
             elapsedMs={elapsedMs}
@@ -1268,8 +1364,11 @@ export function App() {
             levels={levels}
             captureMode={captureMode}
             shortcutLabel={recordShortcutLabel}
+            pauseShortcutLabel={pauseShortcutLabel}
             graceRemainingSecs={graceRemainingSecs}
             onStart={() => void handleStart()}
+            onPause={() => void handlePause()}
+            onResume={() => void handleResume()}
             onStop={() => void handleStop()}
             onDiscard={() => void handleDiscard()}
             onToggleAuto={handleToggleAuto}
@@ -1321,7 +1420,7 @@ export function App() {
           onTitleBlur={() => void handleTitleBlur()}
           onSyncLines={(lines) => void handleSyncShorthandLines(lines)}
           footer={
-            isRecording && transcriptOpen ? (
+            isActiveSession && transcriptOpen ? (
               <LiveTranscriptFooter
                 segments={segments}
                 levels={levels}

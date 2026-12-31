@@ -16,6 +16,7 @@ interface MeetingHeaderControlsProps {
   activeSection?: SectionKey;
   sidebarOpen?: boolean;
   isRecording: boolean;
+  isPaused?: boolean;
   isMac?: boolean;
   elapsedMs: number;
   showModelWarning?: boolean;
@@ -96,6 +97,7 @@ export function MeetingHeaderControls({
   activeSection = "live",
   sidebarOpen = false,
   isRecording,
+  isPaused = false,
   isMac = true,
   elapsedMs,
   showModelWarning = false,
@@ -133,7 +135,11 @@ export function MeetingHeaderControls({
   }, [lastOpen]);
 
   const lastDuration = lastMeeting
-    ? formatDuration(lastMeeting.startedAtMs, lastMeeting.endedAtMs)
+    ? formatDuration(
+        lastMeeting.startedAtMs,
+        lastMeeting.endedAtMs,
+        lastMeeting.activeDurationMs,
+      )
     : null;
   const lastSummaryClean = lastMeeting?.summary?.trim() ?? "";
   const showLastSummary = lastSummaryClean.length > 0 && !isRefusalSummary(lastSummaryClean);
@@ -260,11 +266,15 @@ export function MeetingHeaderControls({
           </button>
         )}
 
-        {isRecording && activeSection !== "live" && (
-          <Button variant="recording" onClick={onStop}>
-            <span className="khairn-rec-dot" aria-hidden="true" />
+        {(isRecording || isPaused) && activeSection !== "live" && (
+          <Button variant={isPaused ? "default" : "recording"} onClick={onStop}>
+            <span
+              className="khairn-rec-dot"
+              style={isPaused ? { background: "var(--periwinkle)" } : undefined}
+              aria-hidden="true"
+            />
             <span className="mono">{formatElapsed(elapsedMs)}</span>
-            <span>Stop</span>
+            <span>{isPaused ? "Paused · Stop" : "Stop"}</span>
           </Button>
         )}
       </div>
