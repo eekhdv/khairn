@@ -1973,6 +1973,7 @@ name = "khairn-rag"
 version = "0.7.0"
 dependencies = [
  "blake3",
+ "flate2",
  "khairn-domain",
  "serde",
  "tempfile",
