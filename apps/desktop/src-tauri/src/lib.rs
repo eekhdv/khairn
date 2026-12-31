@@ -211,6 +211,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::meeting::meeting_start,
+            commands::meeting::meeting_pause,
+            commands::meeting::meeting_resume,
             commands::meeting::meeting_stop,
             commands::meeting::meeting_discard,
             commands::meeting::meeting_get_active,

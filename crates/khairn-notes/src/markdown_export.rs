@@ -14,12 +14,22 @@ fn format_mm_ss(elapsed_ms: i64) -> String {
     }
 }
 
-fn format_duration(started_at_ms: i64, ended_at_ms: Option<i64>) -> Option<String> {
-    let end = ended_at_ms?;
-    if end <= started_at_ms {
-        return None;
-    }
-    let total_secs = (end - started_at_ms) / 1_000;
+fn format_duration(
+    started_at_ms: i64,
+    ended_at_ms: Option<i64>,
+    active_duration_ms: Option<i64>,
+) -> Option<String> {
+    let span_ms = match active_duration_ms.filter(|&ms| ms > 0) {
+        Some(active) => active,
+        None => {
+            let end = ended_at_ms?;
+            if end <= started_at_ms {
+                return None;
+            }
+            end - started_at_ms
+        }
+    };
+    let total_secs = span_ms / 1_000;
     if total_secs < 60 {
         return Some(format!("{total_secs}s"));
     }
@@ -54,7 +64,11 @@ pub fn export_meeting_markdown(
 
     let mut out = String::new();
     out.push_str(&format!("# {}\n\n", meeting.title));
-    if let Some(duration) = format_duration(meeting.started_at_ms, meeting.ended_at_ms) {
+    if let Some(duration) = format_duration(
+        meeting.started_at_ms,
+        meeting.ended_at_ms,
+        meeting.active_duration_ms,
+    ) {
         out.push_str(&format!("- **Duration**: {duration}\n"));
     }
     out.push_str(&format!(

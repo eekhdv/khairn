@@ -190,6 +190,11 @@ impl WavRecordingWriter {
         Ok(())
     }
 
+    /// Flushes and aligns queued L/R frames at a pause boundary without closing the WAV file.
+    pub fn flush_segment_boundary(&mut self) -> Result<(), AudioError> {
+        self.flush_aligned(0)
+    }
+
     /// Flushes remaining queued samples, seeks back to byte 0, and patches exact WAV lengths.
     pub fn finish(mut self) -> Result<(), AudioError> {
         self.flush_aligned(0)?;
@@ -408,5 +413,39 @@ mod tests {
         assert!(remove_staged_recording_safely(&staging_dir, &inside).is_ok());
         assert!(!inside.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn given_pause_boundary_when_flushed_and_resumed_then_produces_splice_clean_stereo_wav() {
+        let unique = format!("khairn_wav_pause_splice_{}.wav", std::process::id());
+        let path = std::env::temp_dir().join(unique);
+        let Ok(mut writer) = WavRecordingWriter::create(&path, 16_000) else {
+            panic!("create writer failed");
+        };
+        let f1 = AudioFrame {
+            speaker: Speaker::SelfUser,
+            sample_rate_hz: 16_000,
+            start_ms: 0,
+            samples: vec![0.4; 8],
+        };
+        let f2 = AudioFrame {
+            speaker: Speaker::RemoteParticipants,
+            sample_rate_hz: 16_000,
+            start_ms: 10,
+            samples: vec![0.2; 6],
+        };
+        assert!(writer.write_frame(&f1).is_ok());
+        assert!(writer.flush_segment_boundary().is_ok());
+        assert!(writer.write_frame(&f2).is_ok());
+        assert!(writer.finish().is_ok());
+
+        let Ok(bytes) = std::fs::read(&path) else {
+            panic!("read wav failed");
+        };
+        let _ = std::fs::remove_file(&path);
+
+        // 8 aligned pairs before pause + 6 aligned pairs after resume = 14 stereo frames.
+        assert_eq!(bytes.len(), 44 + 14 * 4);
+        assert!(WavReplayAudioAdapter::from_pcm16_wav_bytes(&bytes).is_ok());
     }
 }

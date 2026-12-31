@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,7 +22,7 @@ use khairn_stt::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
-use crate::app_state::{ActiveRecordingSession, AppState};
+use crate::app_state::{ActiveRecordingSession, AppState, RecordingControl};
 use crate::call_toast_window::hide_call_toast_window;
 use crate::commands::notes::run_summary_and_queued_export;
 use crate::events::{
@@ -545,9 +545,14 @@ pub fn start_meeting_internal(
         None
     };
 
-    if let Some(mut adapter) = live_adapter {
+    if let Some(adapter) = live_adapter {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop_flag);
+        let is_paused = Arc::new(AtomicBool::new(false));
+        let worker_is_paused = Arc::clone(&is_paused);
+        let active_elapsed_ms = Arc::new(AtomicI64::new(0));
+        let worker_active_elapsed = Arc::clone(&active_elapsed_ms);
+        let (pause_cmd_tx, pause_cmd_rx) = mpsc::channel::<RecordingControl>();
         let summarize_on_finish = Arc::new(AtomicBool::new(false));
         let worker_summarize = Arc::clone(&summarize_on_finish);
         let (audio_stopped_tx, audio_stopped_rx) = mpsc::channel::<()>();
@@ -560,6 +565,12 @@ pub fn start_meeting_internal(
         let worker_summarizing = Arc::clone(&state.summarizing_meetings);
         let worker_queued_exports = Arc::clone(&state.queued_markdown_exports);
         let worker_settings = settings.clone();
+        let worker_capture_mode = input.capture_mode;
+
+        enum SttWorkerMsg {
+            Frame(AudioFrame),
+            PauseBoundary,
+        }
 
         // Decoupled threads: the audio drain thread never blocks on whisper-cli inference.
         thread::spawn(move || {
@@ -569,7 +580,7 @@ pub fn start_meeting_internal(
                 &worker_settings.stt_language,
             );
             let (stt_tx, stt_handle) = if let Some(stt) = live_stt {
-                let (tx, rx) = mpsc::channel::<AudioFrame>();
+                let (tx, rx) = mpsc::channel::<SttWorkerMsg>();
                 let stt_app = worker_app.clone();
                 let stt_db = worker_db.clone();
                 let stt_mid = worker_meeting_id.clone();
@@ -614,44 +625,89 @@ pub fn start_meeting_internal(
                         rolling_prompt: &mut rolling_prompt,
                     };
 
-                    while let Ok(frame) = rx.recv() {
-                        let stream_opt = match frame.speaker {
-                            Speaker::SelfUser => self_stream.as_mut(),
-                            Speaker::RemoteParticipants => remote_stream.as_mut(),
-                        };
-                        if let Some(stream) = stream_opt {
-                            match stream.push_frame(&stt_mid, &frame) {
-                                Ok(segments) => {
-                                    let mut committed_any = false;
-                                    for seg in segments {
-                                        if handle_emitted_segment(seg, &mut commit_ctx) {
-                                            committed_any = true;
-                                        }
-                                    }
-                                    if committed_any {
-                                        let next_ctx = build_stt_context_prompt(
-                                            &stt_title,
-                                            commit_ctx.rolling_prompt,
-                                        );
-                                        if let Some(ref mut s) = self_stream {
-                                            s.set_prompt(next_ctx.as_deref());
-                                        }
-                                        if let Some(ref mut s) = remote_stream {
-                                            s.set_prompt(next_ctx.as_deref());
+                    while let Ok(msg) = rx.recv() {
+                        match msg {
+                            SttWorkerMsg::PauseBoundary => {
+                                for stream in [self_stream.as_mut(), remote_stream.as_mut()]
+                                    .into_iter()
+                                    .flatten()
+                                {
+                                    if let Ok(segments) = stream.finish(&stt_mid) {
+                                        for seg in segments {
+                                            let _ = handle_emitted_segment(seg, &mut commit_ctx);
                                         }
                                     }
                                 }
-                                Err(err) => {
-                                    tracing::warn!("streaming stt frame failed: {err}");
+                                for buf_frame in
+                                    [self_buf.take_frame(false), remote_buf.take_frame(false)]
+                                        .into_iter()
+                                        .flatten()
+                                {
+                                    commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
+                                }
+                                self_stream = stt
+                                    .start_streaming_session(Speaker::SelfUser)
+                                    .ok()
+                                    .flatten();
+                                remote_stream = stt
+                                    .start_streaming_session(Speaker::RemoteParticipants)
+                                    .ok()
+                                    .flatten();
+                                let next_ctx = build_stt_context_prompt(
+                                    &stt_title,
+                                    commit_ctx.rolling_prompt,
+                                );
+                                if let Some(ref mut s) = self_stream {
+                                    s.set_prompt(next_ctx.as_deref());
+                                }
+                                if let Some(ref mut s) = remote_stream {
+                                    s.set_prompt(next_ctx.as_deref());
                                 }
                             }
-                        } else {
-                            let ready = match frame.speaker {
-                                Speaker::SelfUser => self_buf.ingest(&frame),
-                                Speaker::RemoteParticipants => remote_buf.ingest(&frame),
-                            };
-                            if let Some(buf_frame) = ready {
-                                commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
+                            SttWorkerMsg::Frame(frame) => {
+                                let stream_opt = match frame.speaker {
+                                    Speaker::SelfUser => self_stream.as_mut(),
+                                    Speaker::RemoteParticipants => remote_stream.as_mut(),
+                                };
+                                if let Some(stream) = stream_opt {
+                                    match stream.push_frame(&stt_mid, &frame) {
+                                        Ok(segments) => {
+                                            let mut committed_any = false;
+                                            for seg in segments {
+                                                if handle_emitted_segment(seg, &mut commit_ctx) {
+                                                    committed_any = true;
+                                                }
+                                            }
+                                            if committed_any {
+                                                let next_ctx = build_stt_context_prompt(
+                                                    &stt_title,
+                                                    commit_ctx.rolling_prompt,
+                                                );
+                                                if let Some(ref mut s) = self_stream {
+                                                    s.set_prompt(next_ctx.as_deref());
+                                                }
+                                                if let Some(ref mut s) = remote_stream {
+                                                    s.set_prompt(next_ctx.as_deref());
+                                                }
+                                            }
+                                        }
+                                        Err(err) => {
+                                            tracing::warn!("streaming stt frame failed: {err}");
+                                        }
+                                    }
+                                } else {
+                                    let ready = match frame.speaker {
+                                        Speaker::SelfUser => self_buf.ingest(&frame),
+                                        Speaker::RemoteParticipants => remote_buf.ingest(&frame),
+                                    };
+                                    if let Some(buf_frame) = ready {
+                                        commit_live_buffer(
+                                            stt.as_ref(),
+                                            &buf_frame,
+                                            &mut commit_ctx,
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
@@ -687,39 +743,129 @@ pub fn start_meeting_internal(
                 (None, None)
             };
 
+            let mut active_adapter: Option<Box<dyn AudioCapturePort>> = Some(adapter);
+            let mut active_base_ms: i64 = 0;
+            let mut segment_started = Instant::now();
             let mut last_level_emit = Instant::now();
             while !worker_stop.load(Ordering::Acquire) {
-                let mut drained = false;
-                while let Ok(Some(frame)) = adapter.next_frame() {
-                    drained = true;
-                    if let Some(ref mut wav) = writer {
-                        if let Err(err) = wav.write_frame(&frame) {
-                            tracing::warn!("failed writing live audio frame to wav: {err}");
+                while let Ok(ctrl) = pause_cmd_rx.try_recv() {
+                    match ctrl {
+                        RecordingControl::Pause(reply) => {
+                            if let Some(mut ad) = active_adapter.take() {
+                                while let Ok(Some(mut frame)) = ad.next_frame() {
+                                    frame.start_ms = active_base_ms.saturating_add(frame.start_ms);
+                                    if let Some(ref mut wav) = writer {
+                                        let _ = wav.write_frame(&frame);
+                                    }
+                                    if let Some(ref tx) = stt_tx {
+                                        let _ = tx.send(SttWorkerMsg::Frame(frame));
+                                    }
+                                }
+                                drop(ad);
+                                let seg_ms =
+                                    i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0);
+                                active_base_ms = active_base_ms.saturating_add(seg_ms);
+                                if let Some(ref mut wav) = writer {
+                                    if let Err(err) = wav.flush_segment_boundary() {
+                                        tracing::warn!("failed flushing wav pause boundary: {err}");
+                                    }
+                                }
+                                if let Some(ref tx) = stt_tx {
+                                    let _ = tx.send(SttWorkerMsg::PauseBoundary);
+                                }
+                                worker_is_paused.store(true, Ordering::Release);
+                                worker_active_elapsed.store(active_base_ms, Ordering::Release);
+                                emit_audio_levels(
+                                    &worker_app,
+                                    worker_meeting_id.clone(),
+                                    khairn_domain::AudioLevels {
+                                        mic_rms: 0.0,
+                                        system_rms: 0.0,
+                                        echo_risk: false,
+                                    },
+                                );
+                            }
+                            let _ = reply.send(Ok(active_base_ms));
+                        }
+                        RecordingControl::Resume(reply) => {
+                            if active_adapter.is_some() {
+                                let _ = reply.send(Ok(active_base_ms));
+                            } else {
+                                match start_live_capture_with_options(
+                                    worker_capture_mode,
+                                    worker_settings.follow_device_switches,
+                                ) {
+                                    Ok(new_ad) => {
+                                        active_adapter = Some(new_ad);
+                                        segment_started = Instant::now();
+                                        worker_is_paused.store(false, Ordering::Release);
+                                        worker_active_elapsed
+                                            .store(active_base_ms, Ordering::Release);
+                                        let _ = reply.send(Ok(active_base_ms));
+                                    }
+                                    Err(err) => {
+                                        let _ = reply.send(Err(err.to_string()));
+                                    }
+                                }
+                            }
                         }
                     }
-                    if last_level_emit.elapsed() >= Duration::from_millis(80) {
-                        emit_audio_levels(&worker_app, worker_meeting_id.clone(), adapter.levels());
-                        last_level_emit = Instant::now();
-                    }
-                    if let Some(ref tx) = stt_tx {
-                        let _ = tx.send(frame);
-                    }
                 }
-                if !drained {
-                    thread::sleep(Duration::from_millis(12));
+
+                if let Some(ref mut ad) = active_adapter {
+                    let mut drained = false;
+                    while let Ok(Some(mut frame)) = ad.next_frame() {
+                        drained = true;
+                        frame.start_ms = active_base_ms.saturating_add(frame.start_ms);
+                        if let Some(ref mut wav) = writer {
+                            if let Err(err) = wav.write_frame(&frame) {
+                                tracing::warn!("failed writing live audio frame to wav: {err}");
+                            }
+                        }
+                        if last_level_emit.elapsed() >= Duration::from_millis(80) {
+                            let cur_elapsed = active_base_ms.saturating_add(
+                                i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0),
+                            );
+                            worker_active_elapsed.store(cur_elapsed, Ordering::Release);
+                            emit_audio_levels(
+                                &worker_app,
+                                worker_meeting_id.clone(),
+                                ad.levels(),
+                            );
+                            last_level_emit = Instant::now();
+                        }
+                        if let Some(ref tx) = stt_tx {
+                            let _ = tx.send(SttWorkerMsg::Frame(frame));
+                        }
+                    }
+                    let cur_elapsed = active_base_ms.saturating_add(
+                        i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0),
+                    );
+                    worker_active_elapsed.store(cur_elapsed, Ordering::Release);
+                    if !drained {
+                        thread::sleep(Duration::from_millis(12));
+                    }
+                } else {
+                    thread::sleep(Duration::from_millis(25));
                 }
             }
 
             // Drain any final queued frames before closing the STT channel and WAV file.
-            while let Ok(Some(frame)) = adapter.next_frame() {
-                if let Some(ref mut wav) = writer {
-                    let _ = wav.write_frame(&frame);
+            if let Some(mut ad) = active_adapter.take() {
+                while let Ok(Some(mut frame)) = ad.next_frame() {
+                    frame.start_ms = active_base_ms.saturating_add(frame.start_ms);
+                    if let Some(ref mut wav) = writer {
+                        let _ = wav.write_frame(&frame);
+                    }
+                    if let Some(ref tx) = stt_tx {
+                        let _ = tx.send(SttWorkerMsg::Frame(frame));
+                    }
                 }
-                if let Some(ref tx) = stt_tx {
-                    let _ = tx.send(frame);
-                }
+                let seg_ms = i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0);
+                active_base_ms = active_base_ms.saturating_add(seg_ms);
+                worker_active_elapsed.store(active_base_ms, Ordering::Release);
+                drop(ad);
             }
-            drop(adapter);
             if let Some(wav) = writer {
                 if let Err(err) = wav.finish() {
                     tracing::warn!("failed finalizing live wav recording: {err}");
@@ -750,6 +896,9 @@ pub fn start_meeting_internal(
             *slot = Some(ActiveRecordingSession {
                 meeting_id: meeting.id.clone(),
                 stop_flag,
+                is_paused,
+                active_elapsed_ms,
+                pause_cmd_tx,
                 summarize_on_finish,
                 audio_stopped_rx: Some(audio_stopped_rx),
                 staged_audio_path: staged_audio_path.clone(),
@@ -882,6 +1031,11 @@ pub fn stop_meeting_internal(
     let stopped_session = state.stop_active_recording(Some(id), true);
     let had_live_worker = stopped_session.is_some();
     if let Some(ref info) = stopped_session {
+        if info.active_elapsed_ms > 0 {
+            let _ = state
+                .db
+                .set_meeting_active_duration(id, info.active_elapsed_ms);
+        }
         if let Some(ref staged) = info.staged_audio_path {
             match promote_staged_recording(staged, &state.paths.recordings_dir, id) {
                 Ok(dest) => {
@@ -901,11 +1055,14 @@ pub fn stop_meeting_internal(
     let meeting = state.db.stop_meeting(id, ended_ms)?;
     let seg_count = u64::try_from(state.db.list_segments(id)?.len()).unwrap_or(0);
     let sh_count = u64::try_from(state.db.list_shorthand(id)?.len()).unwrap_or(0);
+    let reported_elapsed_ms = meeting
+        .active_duration_ms
+        .unwrap_or_else(|| ended_ms.saturating_sub(meeting.started_at_ms));
     emit_meeting_state(
         app,
         meeting.id.clone(),
         MeetingState::Stopped,
-        ended_ms.saturating_sub(meeting.started_at_ms),
+        reported_elapsed_ms,
     );
 
     if let Ok(mut sm) = state.auto_record.lock() {
@@ -968,6 +1125,164 @@ pub fn meeting_stop(
 ) -> Result<MeetingSummary, IpcError> {
     let id = parse_meeting_id(&input.meeting_id)?;
     stop_meeting_internal(&app, &state, &id)
+}
+
+pub fn pause_meeting_internal(
+    app: &AppHandle,
+    state: &AppState,
+    id: &MeetingId,
+) -> Result<MeetingSummary, IpcError> {
+    let cmd_tx = state
+        .active_recording
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            guard
+                .as_ref()
+                .filter(|s| &s.meeting_id == id)
+                .map(|s| s.pause_cmd_tx.clone())
+        })
+        .ok_or_else(|| IpcError {
+            code: "NOT_FOUND".to_owned(),
+            message: "No active recording session matches this meeting.".to_owned(),
+            retryable: false,
+        })?;
+
+    let (reply_tx, reply_rx) = mpsc::channel();
+    cmd_tx
+        .send(RecordingControl::Pause(reply_tx))
+        .map_err(|_| IpcError {
+            code: "AUDIO_DEVICE_UNAVAILABLE".to_owned(),
+            message: "Recording worker is no longer active.".to_owned(),
+            retryable: false,
+        })?;
+    let active_ms = reply_rx
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| IpcError {
+            code: "AUDIO_DEVICE_UNAVAILABLE".to_owned(),
+            message: "Timed out waiting to pause audio capture.".to_owned(),
+            retryable: true,
+        })?
+        .map_err(|msg| IpcError {
+            code: "AUDIO_DEVICE_UNAVAILABLE".to_owned(),
+            message: msg,
+            retryable: true,
+        })?;
+
+    let meeting = state.db.set_meeting_paused(id, true, active_ms)?;
+    let seg_count = u64::try_from(state.db.list_segments(id)?.len()).unwrap_or(0);
+    let sh_count = u64::try_from(state.db.list_shorthand(id)?.len()).unwrap_or(0);
+    emit_meeting_state(app, meeting.id.clone(), MeetingState::Paused, active_ms);
+    if let Ok(mut sm) = state.auto_record.lock() {
+        let _ = sm.on_paused(id);
+        emit_auto_record_state(app, sm.status(now_ms()));
+    }
+    sync_tray_state(app);
+
+    Ok(MeetingSummary {
+        id: meeting.id,
+        title: meeting.title,
+        state: meeting.state,
+        capture_mode: meeting.capture_mode,
+        started_at_ms: meeting.started_at_ms,
+        ended_at_ms: meeting.ended_at_ms,
+        audio_retained: meeting.audio_retained,
+        segment_count: seg_count,
+        shorthand_count: sh_count,
+        summary: meeting.summary,
+        trigger_source: meeting.trigger_source,
+        detected_app: meeting.detected_app,
+        active_duration_ms: meeting.active_duration_ms,
+    })
+}
+
+#[tauri::command]
+pub fn meeting_pause(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: MeetingIdInput,
+) -> Result<MeetingSummary, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    pause_meeting_internal(&app, &state, &id)
+}
+
+pub fn resume_meeting_internal(
+    app: &AppHandle,
+    state: &AppState,
+    id: &MeetingId,
+) -> Result<MeetingSummary, IpcError> {
+    let cmd_tx = state
+        .active_recording
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            guard
+                .as_ref()
+                .filter(|s| &s.meeting_id == id)
+                .map(|s| s.pause_cmd_tx.clone())
+        })
+        .ok_or_else(|| IpcError {
+            code: "NOT_FOUND".to_owned(),
+            message: "No active recording session matches this meeting.".to_owned(),
+            retryable: false,
+        })?;
+
+    let (reply_tx, reply_rx) = mpsc::channel();
+    cmd_tx
+        .send(RecordingControl::Resume(reply_tx))
+        .map_err(|_| IpcError {
+            code: "AUDIO_DEVICE_UNAVAILABLE".to_owned(),
+            message: "Recording worker is no longer active.".to_owned(),
+            retryable: false,
+        })?;
+    let active_ms = reply_rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| IpcError {
+            code: "AUDIO_DEVICE_UNAVAILABLE".to_owned(),
+            message: "Timed out waiting to resume audio capture.".to_owned(),
+            retryable: true,
+        })?
+        .map_err(|msg| IpcError {
+            code: "AUDIO_DEVICE_UNAVAILABLE".to_owned(),
+            message: msg,
+            retryable: true,
+        })?;
+
+    let meeting = state.db.set_meeting_paused(id, false, active_ms)?;
+    let seg_count = u64::try_from(state.db.list_segments(id)?.len()).unwrap_or(0);
+    let sh_count = u64::try_from(state.db.list_shorthand(id)?.len()).unwrap_or(0);
+    emit_meeting_state(app, meeting.id.clone(), MeetingState::Recording, active_ms);
+    if let Ok(mut sm) = state.auto_record.lock() {
+        let _ = sm.on_resumed(id);
+        emit_auto_record_state(app, sm.status(now_ms()));
+    }
+    sync_tray_state(app);
+
+    Ok(MeetingSummary {
+        id: meeting.id,
+        title: meeting.title,
+        state: meeting.state,
+        capture_mode: meeting.capture_mode,
+        started_at_ms: meeting.started_at_ms,
+        ended_at_ms: meeting.ended_at_ms,
+        audio_retained: meeting.audio_retained,
+        segment_count: seg_count,
+        shorthand_count: sh_count,
+        summary: meeting.summary,
+        trigger_source: meeting.trigger_source,
+        detected_app: meeting.detected_app,
+        active_duration_ms: meeting.active_duration_ms,
+    })
+}
+
+#[tauri::command]
+pub fn meeting_resume(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: MeetingIdInput,
+) -> Result<MeetingSummary, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    resume_meeting_internal(&app, &state, &id)
 }
 
 pub fn discard_meeting_internal(
@@ -1052,7 +1367,7 @@ pub fn meeting_get_active(
             .db
             .list_meetings(5)?
             .into_iter()
-            .find(|m| m.state == MeetingState::Recording)
+            .find(|m| matches!(m.state, MeetingState::Recording | MeetingState::Paused))
             .map(|m| m.id),
     };
 

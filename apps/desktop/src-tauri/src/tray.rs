@@ -9,12 +9,16 @@ use tauri::{AppHandle, Manager};
 
 use crate::app_state::AppState;
 use crate::call_toast_window::hide_call_toast_window;
-use crate::commands::meeting::{discard_meeting_internal, stop_meeting_internal};
+use crate::commands::meeting::{
+    discard_meeting_internal, pause_meeting_internal, resume_meeting_internal,
+    stop_meeting_internal,
+};
 use crate::events::{emit_app_navigate, emit_auto_record_state};
 use crate::quick_notes_window::close_quick_notes_window;
 
 const TRAY_ID: &str = "khairn-tray";
 const MENU_OPEN_NOTES: &str = "tray_open_notes";
+const MENU_PAUSE_RESUME: &str = "tray_pause_resume";
 const MENU_STOP_SAVE: &str = "tray_stop_save";
 const MENU_DISCARD: &str = "tray_discard";
 const MENU_AUTO_RECORD: &str = "tray_auto_record";
@@ -25,6 +29,7 @@ pub enum TrayVisualState {
     Idle,
     Armed,
     Recording,
+    Paused,
 }
 
 fn now_ms() -> i64 {
@@ -85,6 +90,10 @@ pub fn render_tray_icon(state: TrayVisualState) -> Image<'static> {
             paint_ellipse(&mut rgba, size, 25.0, 25.0, 5.4, 5.4, [24, 24, 27, 255]);
             paint_ellipse(&mut rgba, size, 25.0, 25.0, 4.1, 4.1, [217, 101, 116, 255]);
         }
+        TrayVisualState::Paused => {
+            paint_ellipse(&mut rgba, size, 25.0, 25.0, 5.4, 5.4, [24, 24, 27, 255]);
+            paint_ellipse(&mut rgba, size, 25.0, 25.0, 4.1, 4.1, [107, 124, 224, 255]);
+        }
     }
 
     Image::new_owned(rgba, size as u32, size as u32)
@@ -101,18 +110,21 @@ pub fn show_main_window(app: &AppHandle) {
 
 fn build_tray_menu(
     app: &AppHandle,
-    is_recording: bool,
+    is_active: bool,
+    is_paused: bool,
     auto_enabled: bool,
 ) -> Result<Menu<tauri::Wry>, tauri::Error> {
     let open_notes = MenuItem::with_id(app, MENU_OPEN_NOTES, "Open notes", true, None::<&str>)?;
-    let stop_save = MenuItem::with_id(
+    let pause_label = if is_paused { "Resume" } else { "Pause" };
+    let pause_resume = MenuItem::with_id(
         app,
-        MENU_STOP_SAVE,
-        "Stop & Save",
-        is_recording,
+        MENU_PAUSE_RESUME,
+        pause_label,
+        is_active,
         None::<&str>,
     )?;
-    let discard = MenuItem::with_id(app, MENU_DISCARD, "Discard", is_recording, None::<&str>)?;
+    let stop_save = MenuItem::with_id(app, MENU_STOP_SAVE, "Stop & Save", is_active, None::<&str>)?;
+    let discard = MenuItem::with_id(app, MENU_DISCARD, "Discard", is_active, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let auto_toggle = CheckMenuItem::with_id(
         app,
@@ -128,6 +140,7 @@ fn build_tray_menu(
         app,
         &[
             &open_notes,
+            &pause_resume,
             &stop_save,
             &discard,
             &sep1,
@@ -138,33 +151,43 @@ fn build_tray_menu(
     )
 }
 
-pub fn init_tray(app: &AppHandle) -> Result<(), tauri::Error> {
-    let state = app.state::<AppState>();
-    let (visual, is_recording, auto_enabled) = {
-        let sm = state.auto_record.lock().ok();
-        let status = sm.as_ref().map(|m| m.status(now_ms()));
-        let rec = matches!(
-            status.as_ref().map(|s| s.phase),
-            Some(AutoRecordPhase::Recording | AutoRecordPhase::EndingGrace)
-        );
-        let armed = status.as_ref().is_some_and(|s| s.enabled);
-        let visual = if rec {
-            TrayVisualState::Recording
-        } else if armed {
-            TrayVisualState::Armed
-        } else {
-            TrayVisualState::Idle
-        };
-        (visual, rec, armed)
+fn current_tray_snapshot(state: &AppState) -> (TrayVisualState, bool, bool, bool) {
+    let sm = state.auto_record.lock().ok();
+    let status = sm.as_ref().map(|m| m.status(now_ms()));
+    let paused = matches!(status.as_ref().map(|s| s.phase), Some(AutoRecordPhase::Paused));
+    let rec = matches!(
+        status.as_ref().map(|s| s.phase),
+        Some(AutoRecordPhase::Recording | AutoRecordPhase::EndingGrace)
+    );
+    let armed = status.as_ref().is_some_and(|s| s.enabled);
+    let visual = if paused {
+        TrayVisualState::Paused
+    } else if rec {
+        TrayVisualState::Recording
+    } else if armed {
+        TrayVisualState::Armed
+    } else {
+        TrayVisualState::Idle
     };
+    (visual, rec || paused, paused, armed)
+}
 
-    let menu = build_tray_menu(app, is_recording, auto_enabled)?;
-    let icon = render_tray_icon(visual);
-    let tooltip = match visual {
+fn tray_tooltip(visual: TrayVisualState) -> &'static str {
+    match visual {
         TrayVisualState::Idle => "Khairn",
         TrayVisualState::Armed => "Khairn · Watching for meetings",
         TrayVisualState::Recording => "Khairn · Recording",
-    };
+        TrayVisualState::Paused => "Khairn · Paused",
+    }
+}
+
+pub fn init_tray(app: &AppHandle) -> Result<(), tauri::Error> {
+    let state = app.state::<AppState>();
+    let (visual, is_active, is_paused, auto_enabled) = current_tray_snapshot(&state);
+
+    let menu = build_tray_menu(app, is_active, is_paused, auto_enabled)?;
+    let icon = render_tray_icon(visual);
+    let tooltip = tray_tooltip(visual);
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -185,6 +208,19 @@ pub fn init_tray(app: &AppHandle) -> Result<(), tauri::Error> {
             let state = app.state::<AppState>();
             match event.id().as_ref() {
                 MENU_OPEN_NOTES => show_main_window(app),
+                MENU_PAUSE_RESUME => {
+                    let snapshot = state.active_recording.lock().ok().and_then(|g| {
+                        g.as_ref()
+                            .map(|s| (s.meeting_id.clone(), s.is_paused.load(Ordering::Acquire)))
+                    });
+                    if let Some((id, paused)) = snapshot {
+                        if paused {
+                            let _ = resume_meeting_internal(app, &state, &id);
+                        } else {
+                            let _ = pause_meeting_internal(app, &state, &id);
+                        }
+                    }
+                }
                 MENU_STOP_SAVE => {
                     let active_id = state
                         .active_recording
@@ -241,32 +277,11 @@ pub fn sync_tray_state(app: &AppHandle) {
         return;
     };
     let state = app.state::<AppState>();
-    let (visual, is_recording, auto_enabled) = {
-        let sm = state.auto_record.lock().ok();
-        let status = sm.as_ref().map(|m| m.status(now_ms()));
-        let rec = matches!(
-            status.as_ref().map(|s| s.phase),
-            Some(AutoRecordPhase::Recording | AutoRecordPhase::EndingGrace)
-        );
-        let armed = status.as_ref().is_some_and(|s| s.enabled);
-        let visual = if rec {
-            TrayVisualState::Recording
-        } else if armed {
-            TrayVisualState::Armed
-        } else {
-            TrayVisualState::Idle
-        };
-        (visual, rec, armed)
-    };
+    let (visual, is_active, is_paused, auto_enabled) = current_tray_snapshot(&state);
 
     let _ = tray.set_icon(Some(render_tray_icon(visual)));
-    let tooltip = match visual {
-        TrayVisualState::Idle => "Khairn",
-        TrayVisualState::Armed => "Khairn · Watching for meetings",
-        TrayVisualState::Recording => "Khairn · Recording",
-    };
-    let _ = tray.set_tooltip(Some(tooltip));
-    if let Ok(menu) = build_tray_menu(app, is_recording, auto_enabled) {
+    let _ = tray.set_tooltip(Some(tray_tooltip(visual)));
+    if let Ok(menu) = build_tray_menu(app, is_active, is_paused, auto_enabled) {
         let _ = tray.set_menu(Some(menu));
     }
 }

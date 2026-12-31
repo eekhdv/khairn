@@ -45,6 +45,12 @@ enum MachineState {
         call: Option<DetectedCall>,
         keep_manual: bool,
     },
+    Paused {
+        meeting_id: MeetingId,
+        trigger: RecordingTrigger,
+        call: Option<DetectedCall>,
+        keep_manual: bool,
+    },
     EndingGrace {
         meeting_id: MeetingId,
         call: DetectedCall,
@@ -261,6 +267,7 @@ impl AutoRecordStateMachine {
                     }
                 }
             }
+            MachineState::Paused { .. } => {}
             MachineState::EndingGrace {
                 meeting_id,
                 call,
@@ -353,10 +360,66 @@ impl AutoRecordStateMachine {
         }
     }
 
+    pub fn on_paused(&mut self, meeting_id: &MeetingId) -> bool {
+        match self.state.clone() {
+            MachineState::Recording {
+                meeting_id: active,
+                trigger,
+                call,
+                keep_manual,
+            } if &active == meeting_id => {
+                self.state = MachineState::Paused {
+                    meeting_id: active,
+                    trigger,
+                    call,
+                    keep_manual,
+                };
+                true
+            }
+            MachineState::EndingGrace {
+                meeting_id: active,
+                call,
+                ..
+            } if &active == meeting_id => {
+                self.state = MachineState::Paused {
+                    meeting_id: active,
+                    trigger: RecordingTrigger::Auto,
+                    call: Some(call),
+                    keep_manual: false,
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn on_resumed(&mut self, meeting_id: &MeetingId) -> bool {
+        match self.state.clone() {
+            MachineState::Paused {
+                meeting_id: active,
+                trigger,
+                call,
+                keep_manual,
+            } if &active == meeting_id => {
+                self.state = MachineState::Recording {
+                    meeting_id: active,
+                    trigger,
+                    call,
+                    keep_manual,
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn on_stop_saved(&mut self, meeting_id: Option<&MeetingId>) {
         if let Some(target) = meeting_id {
             match &self.state {
                 MachineState::Recording {
+                    meeting_id: active, ..
+                }
+                | MachineState::Paused {
                     meeting_id: active, ..
                 }
                 | MachineState::EndingGrace {
@@ -374,7 +437,9 @@ impl AutoRecordStateMachine {
 
     pub fn on_discard(&mut self, now_ms: i64) -> Option<AutoRecordEffect> {
         let discarded_call = match &self.state {
-            MachineState::Recording { call, .. } => call.clone(),
+            MachineState::Recording { call, .. } | MachineState::Paused { call, .. } => {
+                call.clone()
+            }
             MachineState::EndingGrace { call, .. } => Some(call.clone()),
             _ => None,
         };
@@ -435,6 +500,13 @@ impl AutoRecordStateMachine {
                 ),
                 MachineState::Recording { trigger, call, .. } => (
                     AutoRecordPhase::Recording,
+                    call.clone(),
+                    Some(*trigger),
+                    None,
+                    None,
+                ),
+                MachineState::Paused { trigger, call, .. } => (
+                    AutoRecordPhase::Paused,
                     call.clone(),
                     Some(*trigger),
                     None,
@@ -609,5 +681,34 @@ mod tests {
         assert_eq!(sm.status(2_000).phase, AutoRecordPhase::Recording);
         assert!(sm.poll(None, 60_000).is_empty());
         assert_eq!(sm.status(60_000).phase, AutoRecordPhase::Recording);
+    }
+
+    #[test]
+    fn given_auto_recording_when_paused_then_suppresses_ending_grace_until_resumed() {
+        let settings = UserSettings {
+            auto_record_enabled: true,
+            auto_record_mode: AutoRecordMode::Auto,
+            auto_record_grace_secs: 20,
+            ..UserSettings::default()
+        };
+        let mut sm = AutoRecordStateMachine::new(&settings);
+        let mid = MeetingId::new();
+        sm.on_recording_started(mid.clone(), RecordingTrigger::Auto, Some(zoom_call()));
+
+        assert!(sm.on_paused(&mid));
+        assert_eq!(sm.status(1_000).phase, AutoRecordPhase::Paused);
+        assert!(sm.poll(None, 2_000).is_empty());
+        assert!(sm.poll(None, 60_000).is_empty());
+        assert_eq!(sm.status(60_000).phase, AutoRecordPhase::Paused);
+
+        assert!(sm.on_resumed(&mid));
+        assert_eq!(sm.status(61_000).phase, AutoRecordPhase::Recording);
+        assert!(sm.poll(None, 62_000).is_empty());
+        assert_eq!(sm.status(62_000).phase, AutoRecordPhase::EndingGrace);
+
+        assert!(sm.on_paused(&mid));
+        assert_eq!(sm.status(63_000).phase, AutoRecordPhase::Paused);
+        sm.on_stop_saved(Some(&mid));
+        assert_eq!(sm.status(64_000).phase, AutoRecordPhase::Armed);
     }
 }
