@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod calendar_sync;
 pub mod chunker;
 pub mod context_card_gate;
 pub mod indexer;
@@ -9,6 +10,11 @@ pub mod retriever;
 pub mod rrf_ranker;
 pub mod watcher;
 
+pub use calendar_sync::{
+    collect_ics_files, decode_http_calendar_body, extract_caldav_ics_blocks,
+    find_matching_calendar_event, find_next_upcoming_event, load_ics_path_events,
+    MAX_LOOPBACK_BYTES,
+};
 pub use chunker::chunk_text_content;
 pub use context_card_gate::{excerpt_line, format_chunk_span, ContextCardGate};
 pub use indexer::{

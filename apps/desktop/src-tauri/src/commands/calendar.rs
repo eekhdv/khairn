@@ -61,6 +61,7 @@ pub fn calendar_list_upcoming(
         now_ms(),
         hours,
         false,
+        Some(&state.macos_calendar_permission),
     ))
 }
 
@@ -69,7 +70,13 @@ pub fn calendar_request_macos_access(
     state: State<'_, AppState>,
 ) -> Result<CalendarUpcomingResponse, IpcError> {
     let mut settings = state.db.get_settings()?;
-    let resp = load_upcoming_calendar_events(&settings, now_ms(), 24, true);
+    let resp = load_upcoming_calendar_events(
+        &settings,
+        now_ms(),
+        24,
+        true,
+        Some(&state.macos_calendar_permission),
+    );
     if resp.macos_permission == "authorized"
         && !settings
             .calendar_sources

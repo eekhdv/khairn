@@ -32,7 +32,7 @@
 | LLM / embedding runtime adapter | `crates/khairn-inference/src/` | `<runtime>_adapter.rs` (e.g. `ollama_loopback_adapter.rs`, `llama_cpp_adapter.rs`, `litert_adapter.rs`) | Implement `LlmEngine` / `EmbeddingEngine` |
 | Inference scheduler / loopback guard | `crates/khairn-inference/src/` | `scheduler.rs`, `loopback_guard.rs` | Unit-test pre-emption & non-loopback rejection |
 | Document / image / slide parser | `crates/khairn-rag/src/parsers/` | `<format>_parser.rs` (e.g. `pdf_parser.rs`, `markdown_parser.rs`) | Register in `parsers/mod.rs`; emit `modality` tag |
-| Chunker / watcher / RRF fusion | `crates/khairn-rag/src/` | `chunker.rs`, `watcher.rs`, `rrf_ranker.rs` | BLAKE3 content hash per chunk |
+| Chunker / watcher / RRF fusion / calendar sync core | `crates/khairn-rag/src/` | `chunker.rs`, `watcher.rs`, `rrf_ranker.rs`, `calendar_sync.rs` | BLAKE3 content hash per chunk; loopback/CalDAV decoding pure |
 | Layered note AST / diff engine | `crates/khairn-notes/src/` | `note_ast.rs`, `diff_ops.rs` | Never mutate Layer 0 shorthand |
 | Prompt template | `crates/khairn-notes/src/prompts/` | `<task>_prompt.md` or `<task>_prompt.rs` | Include version header + golden test |
 | SQLite migration | `crates/khairn-storage/migrations/` | `NNNN_short_snake_desc.sql` (e.g. `0001_initial_schema.sql`) | Forward-only; never edit applied migrations |

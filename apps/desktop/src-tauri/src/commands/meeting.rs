@@ -650,8 +650,14 @@ pub fn start_meeting_internal(
 
     let started_ts = now_ms();
     let matched_event = if settings.calendar_enabled {
-        let cal = crate::calendar::load_upcoming_calendar_events(&settings, started_ts, 4, false);
-        crate::calendar::find_matching_calendar_event(&cal.events, started_ts).cloned()
+        let cal = crate::calendar::load_upcoming_calendar_events(
+            &settings,
+            started_ts,
+            4,
+            false,
+            Some(&state.macos_calendar_permission),
+        );
+        crate::calendar::match_calendar_event_for_start(&cal.events, started_ts).cloned()
     } else {
         None
     };

@@ -230,7 +230,7 @@ Because contributors and CI runners may operate on **macOS** or **headless Linux
 | PipeWire, PulseAudio, VAD framing, echo-cancel, WAV replay | `crates/khairn-audio/src/` | `cargo test -p khairn-audio` |
 | Streaming ASR, `whisper.cpp`, `tract-onnx` speaker diarizer, partial/final logic | `crates/khairn-stt/src/` | `cargo test -p khairn-stt` |
 | Priority scheduler, loopback Ollama, `llama.cpp`, LiteRT-LM | `crates/khairn-inference/src/` | `cargo test -p khairn-inference` |
-| `inotify` watcher, PDF/DOCX/MD parsers, chunking, RRF RAG | `crates/khairn-rag/src/` | `cargo test -p khairn-rag` |
+| `inotify` watcher, PDF/DOCX/MD parsers, `.ics`/CalDAV sync core, chunking, RRF RAG | `crates/khairn-rag/src/` | `cargo test -p khairn-rag` |
 | Hybrid note AST, diff algorithm, prompt templates, citations | `crates/khairn-notes/src/` | `cargo test -p khairn-notes` |
 | SQLite migrations, `FTS5`, `sqlite-vec`, XDG paths | `crates/khairn-storage/src/` | `cargo test -p khairn-storage` |
 | Tauri commands, event emission, composition root | `apps/desktop/src-tauri/src/` | `cargo check` + [`docs/IPC_CONTRACTS.md`](docs/IPC_CONTRACTS.md) |

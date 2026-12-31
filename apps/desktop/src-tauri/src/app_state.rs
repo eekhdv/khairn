@@ -62,6 +62,7 @@ pub struct AppState {
     pub model_install_lock: Arc<Mutex<()>>,
     pub embedding_reindex_active: Mutex<Option<ActiveEmbeddingReindex>>,
     pub embedding_reindex_lock: Arc<Mutex<()>>,
+    pub macos_calendar_permission: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -92,6 +93,7 @@ impl AppState {
             model_install_lock: Arc::new(Mutex::new(())),
             embedding_reindex_active: Mutex::new(None),
             embedding_reindex_lock: Arc::new(Mutex::new(())),
+            macos_calendar_permission: Mutex::new(None),
         })
     }
 

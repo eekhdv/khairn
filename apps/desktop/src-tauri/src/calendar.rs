@@ -1,20 +1,17 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use khairn_domain::{CalendarEvent, CalendarSourceConfig, CalendarSourceKind, UserSettings};
 use khairn_inference::{parse_loopback_target, LoopbackTarget};
-use khairn_rag::parse_ics_calendar_events;
+use khairn_rag::{
+    decode_http_calendar_body, find_matching_calendar_event, find_next_upcoming_event,
+    load_ics_path_events, parse_ics_calendar_events, MAX_LOOPBACK_BYTES,
+};
 use serde::{Deserialize, Serialize};
-
-const MAX_ICS_FILE_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_ICS_FILES: usize = 250;
-const MAX_ICS_DEPTH: usize = 3;
-const MAX_LOOPBACK_BYTES: usize = 4 * 1024 * 1024;
-const MATCH_LEAD_MS: i64 = 10 * 60 * 1_000;
-const MATCH_LATE_MS: i64 = 30 * 60 * 1_000;
-const NEXT_CHIP_WINDOW_MS: i64 = 30 * 60 * 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,99 +30,14 @@ pub struct CalendarSourceValidation {
     pub message: String,
 }
 
-fn collect_ics_files(
-    root: &Path,
-    dir: &Path,
-    depth: usize,
-    out: &mut Vec<PathBuf>,
-) -> Result<(), String> {
-    if depth > MAX_ICS_DEPTH || out.len() >= MAX_ICS_FILES {
-        return Ok(());
-    }
-    let canonical_root = root
-        .canonicalize()
-        .map_err(|err| format!("unable to resolve path {}: {err}", root.display()))?;
-    let entries = std::fs::read_dir(dir)
-        .map_err(|err| format!("unable to read directory {}: {err}", dir.display()))?;
-    for entry in entries.flatten() {
-        if out.len() >= MAX_ICS_FILES {
-            break;
-        }
-        let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            let Ok(target) = path.canonicalize() else {
-                continue;
-            };
-            if !target.starts_with(&canonical_root) {
-                continue;
-            }
-        }
-        if meta.is_dir() {
-            let _ = collect_ics_files(root, &path, depth + 1, out);
-        } else if meta.is_file()
-            && meta.len() <= MAX_ICS_FILE_BYTES
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("ics"))
-        {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-pub fn load_ics_path_events(
-    raw_path: &str,
-    label: &str,
-    window_start_ms: i64,
-    window_end_ms: i64,
-) -> Result<Vec<CalendarEvent>, String> {
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
-        return Err("Calendar path must not be empty.".to_owned());
-    }
-    let path = Path::new(trimmed);
-    if !path.exists() {
-        return Err(format!("Calendar path does not exist: {trimmed}"));
-    }
-    let mut files = Vec::new();
-    if path.is_file() {
-        let meta = std::fs::metadata(path)
-            .map_err(|err| format!("unable to inspect calendar file: {err}"))?;
-        if meta.len() > MAX_ICS_FILE_BYTES {
-            return Err("Calendar .ics file exceeds the 4 MB safety limit.".to_owned());
-        }
-        files.push(path.to_path_buf());
-    } else if path.is_dir() {
-        collect_ics_files(path, path, 0, &mut files)?;
-    }
-
-    let mut events = Vec::new();
-    for file in files {
-        if let Ok(raw) = std::fs::read_to_string(&file) {
-            events.extend(parse_ics_calendar_events(
-                &raw,
-                label,
-                window_start_ms,
-                window_end_ms,
-            ));
-        }
-    }
-    Ok(events)
-}
-
-fn fetch_http_body<S: Read + Write>(
+fn fetch_http_raw_response<S: Read + Write>(
     stream: &mut S,
     host_header: &str,
     path: &str,
-) -> Result<String, String> {
+) -> Result<Vec<u8>, String> {
     let req_path = if path.is_empty() { "/" } else { path };
     let request = format!(
-        "GET {req_path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\nAccept: text/calendar, text/plain\r\n\r\n"
+        "GET {req_path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\nAccept: text/calendar, application/xml, text/plain\r\n\r\n"
     );
     stream
         .write_all(request.as_bytes())
@@ -146,18 +58,7 @@ fn fetch_http_body<S: Read + Write>(
             Err(err) => return Err(format!("failed reading local calendar response: {err}")),
         }
     }
-    let text = String::from_utf8_lossy(&buf);
-    let Some((headers, body)) = text
-        .split_once("\r\n\r\n")
-        .or_else(|| text.split_once("\n\n"))
-    else {
-        return Err("Invalid HTTP response from loopback calendar server.".to_owned());
-    };
-    let status_line = headers.lines().next().unwrap_or("");
-    if !status_line.contains(" 200 ") && !status_line.contains(" 207 ") {
-        return Err(format!("Local calendar server returned: {status_line}"));
-    }
-    Ok(body.to_owned())
+    Ok(buf)
 }
 
 pub fn load_loopback_calendar_events(
@@ -167,14 +68,14 @@ pub fn load_loopback_calendar_events(
     window_end_ms: i64,
 ) -> Result<Vec<CalendarEvent>, String> {
     let target = parse_loopback_target(raw_url).map_err(|err| err.to_string())?;
-    let body = match target {
+    let raw_response = match target {
         LoopbackTarget::Tcp { addr, base_path } => {
             let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
                 .map_err(|err| format!("cannot connect to loopback calendar ({addr}): {err}"))?;
             let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
             let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
             let host = addr.to_string();
-            fetch_http_body(&mut stream, &host, &base_path)?
+            fetch_http_raw_response(&mut stream, &host, &base_path)?
         }
         LoopbackTarget::Unix { path } => {
             #[cfg(unix)]
@@ -183,7 +84,7 @@ pub fn load_loopback_calendar_events(
                     .map_err(|err| format!("cannot connect to local calendar socket: {err}"))?;
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-                fetch_http_body(&mut stream, "localhost", "/")?
+                fetch_http_raw_response(&mut stream, "localhost", "/")?
             }
             #[cfg(not(unix))]
             {
@@ -193,6 +94,7 @@ pub fn load_loopback_calendar_events(
         }
     };
 
+    let body = decode_http_calendar_body(&raw_response)?;
     Ok(parse_ics_calendar_events(
         &body,
         label,
@@ -287,11 +189,29 @@ pub fn load_macos_eventkit_events(
     }
 }
 
+fn read_cached_macos_permission(cache: Option<&Mutex<Option<String>>>) -> String {
+    if !cfg!(target_os = "macos") {
+        return "unsupported".to_owned();
+    }
+    cache
+        .and_then(|m| m.lock().ok().and_then(|g| g.clone()))
+        .unwrap_or_else(|| "notDetermined".to_owned())
+}
+
+fn write_cached_macos_permission(cache: Option<&Mutex<Option<String>>>, perm: &str) {
+    if let Some(m) = cache {
+        if let Ok(mut g) = m.lock() {
+            *g = Some(perm.to_owned());
+        }
+    }
+}
+
 pub fn load_upcoming_calendar_events(
     settings: &UserSettings,
     now_ms: i64,
     window_hours: u16,
     prompt_macos: bool,
+    permission_cache: Option<&Mutex<Option<String>>>,
 ) -> CalendarUpcomingResponse {
     let window_start_ms = now_ms.saturating_sub(2 * 3_600_000);
     let window_end_ms = now_ms.saturating_add(i64::from(window_hours.max(1)) * 3_600_000);
@@ -305,16 +225,14 @@ pub fn load_upcoming_calendar_events(
 
     let macos_permission = if macos_enabled || prompt_macos {
         let (perm, ek_events, warn) = load_macos_eventkit_events(prompt_macos, window_hours);
+        write_cached_macos_permission(permission_cache, &perm);
         events.extend(ek_events);
         if let Some(w) = warn {
             warnings.push(w);
         }
         perm
-    } else if cfg!(target_os = "macos") {
-        let (perm, _, _) = load_macos_eventkit_events(false, 1);
-        perm
     } else {
-        "unsupported".to_owned()
+        read_cached_macos_permission(permission_cache)
     };
 
     for source in settings.calendar_sources.iter().filter(|s| s.enabled) {
@@ -354,6 +272,13 @@ pub fn load_upcoming_calendar_events(
         macos_permission,
         warnings,
     }
+}
+
+pub fn match_calendar_event_for_start(
+    events: &[CalendarEvent],
+    now_ms: i64,
+) -> Option<&CalendarEvent> {
+    find_matching_calendar_event(events, now_ms)
 }
 
 pub fn validate_calendar_source(
@@ -427,31 +352,6 @@ pub fn validate_calendar_source_configs(sources: &[CalendarSourceConfig]) -> Res
     Ok(())
 }
 
-/// Matches the best timed calendar event overlapping `now_ms` (`[-10m, +30m]` from start or active).
-pub fn find_matching_calendar_event(
-    events: &[CalendarEvent],
-    now_ms: i64,
-) -> Option<&CalendarEvent> {
-    events
-        .iter()
-        .filter(|e| {
-            let in_start_window = now_ms >= e.start_ms.saturating_sub(MATCH_LEAD_MS)
-                && now_ms <= e.start_ms.saturating_add(MATCH_LATE_MS);
-            let in_active_span = now_ms >= e.start_ms.saturating_sub(MATCH_LEAD_MS)
-                && now_ms <= e.end_ms.saturating_add(5 * 60 * 1_000);
-            in_start_window || in_active_span
-        })
-        .min_by_key(|e| (now_ms - e.start_ms).abs())
-}
-
-/// Finds the soonest timed event currently running or starting within 30 minutes.
-pub fn find_next_upcoming_event(events: &[CalendarEvent], now_ms: i64) -> Option<&CalendarEvent> {
-    events
-        .iter()
-        .filter(|e| e.end_ms > now_ms && e.start_ms <= now_ms.saturating_add(NEXT_CHIP_WINDOW_MS))
-        .min_by_key(|e| e.start_ms)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,6 +389,20 @@ mod tests {
     }
 
     #[test]
+    fn given_macos_eventkit_disabled_when_listing_then_uses_cached_permission_without_spawn() {
+        let settings = UserSettings::default();
+        let cache = Mutex::new(Some("denied".to_owned()));
+        let resp = load_upcoming_calendar_events(&settings, 1_000_000, 24, false, Some(&cache));
+        if cfg!(target_os = "macos") {
+            assert_eq!(resp.macos_permission, "denied");
+        } else {
+            assert_eq!(resp.macos_permission, "unsupported");
+        }
+        assert!(resp.events.is_empty());
+        assert!(resp.warnings.is_empty());
+    }
+
+    #[test]
     fn given_events_around_now_when_matching_then_picks_closest_and_hides_far_events() {
         let now = 1_000_000_000i64;
         let far = sample_event(
@@ -500,15 +414,7 @@ mod tests {
         let soon = sample_event("soon", "Design Sync", now + 8 * 60_000, now + 38 * 60_000);
         let events = vec![soon.clone(), far];
 
-        assert_eq!(find_matching_calendar_event(&events, now), Some(&soon));
+        assert_eq!(match_calendar_event_for_start(&events, now), Some(&soon));
         assert_eq!(find_next_upcoming_event(&events, now), Some(&soon));
-
-        let only_far = vec![sample_event(
-            "far",
-            "Later Meeting",
-            now + 90 * 60_000,
-            now + 120 * 60_000,
-        )];
-        assert_eq!(find_next_upcoming_event(&only_far, now), None);
     }
 }
