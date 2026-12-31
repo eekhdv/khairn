@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod diarizer;
+pub mod fbank;
 pub mod metrics;
 pub mod mock_engine;
 pub mod parakeet_adapter;
@@ -8,6 +10,16 @@ pub mod tinyasr_adapter;
 pub mod vad_gate;
 pub mod whisper_cpp_adapter;
 
+pub use diarizer::{
+    discover_speaker_model, AssignedSpeaker, MockSpeakerEmbeddingExtractor,
+    OnlineSpeakerClusterer, SpeakerEmbeddingExtractor, TractSpeakerEmbeddingExtractor,
+    DIARIZER_WINDOW_FRAMES, DIARIZER_WINDOW_STRIDE, MIN_VALID_SPEAKER_MODEL_BYTES,
+    SPEAKER_MODEL_FILENAME,
+};
+pub use fbank::{
+    extract_kaldi_fbank_80, FBANK_FFT_SIZE, FBANK_FRAME_HOP, FBANK_FRAME_LEN, FBANK_NUM_BINS,
+    FBANK_SAMPLE_RATE_HZ,
+};
 pub use metrics::{
     compute_cer, compute_raw_wer, compute_wer, levenshtein_distance, normalize_for_wer,
     tokenize_raw, ErrorRate,
