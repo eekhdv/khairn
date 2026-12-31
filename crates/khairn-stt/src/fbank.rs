@@ -217,4 +217,19 @@ mod tests {
             .sum();
         assert!(sum_diff > 1.0);
     }
+
+    #[test]
+    fn given_speech_like_signal_when_cmvn_applied_then_each_bin_has_near_zero_mean() {
+        let mut pcm = sine_wave(240.0, 24_000);
+        for (i, sample) in pcm.iter_mut().enumerate() {
+            let mod_env = 0.5 + 0.5 * (2.0 * PI * 3.0 * i as f32 / FBANK_SAMPLE_RATE_HZ).sin();
+            *sample *= mod_env;
+        }
+        let fb = extract_kaldi_fbank_80(&pcm);
+        assert!(!fb.is_empty());
+        for b in 0..FBANK_NUM_BINS {
+            let mean: f32 = fb.iter().map(|f| f[b]).sum::<f32>() / (fb.len() as f32);
+            assert!(mean.abs() < 1e-4, "bin {b} CMVN mean too large: {mean}");
+        }
+    }
 }

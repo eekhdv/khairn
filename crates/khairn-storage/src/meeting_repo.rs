@@ -626,6 +626,27 @@ impl MeetingRepository for StorageDb {
         })
     }
 
+    fn update_segment_speaker(
+        &self,
+        segment_id: &SegmentId,
+        speaker_id: &str,
+    ) -> Result<(), StorageError> {
+        let clean_id = speaker_id.trim();
+        if clean_id.is_empty() {
+            return Err(StorageError::Database(
+                "Speaker ID must not be empty.".to_owned(),
+            ));
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE transcript_segments SET speaker_id = ?1 WHERE id = ?2",
+                params![clean_id, segment_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("update segment speaker: {err}")))?;
+            Ok(())
+        })
+    }
+
     fn list_segments(
         &self,
         meeting_id: &MeetingId,

@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -439,6 +439,7 @@ fn append_rolling_prompt(rolling: &mut String, segment_text: &str) {
 }
 
 const MAX_REMOTE_DIARIZE_BUFFER_SAMPLES: usize = 16_000 * 30; // ~30s @ 16 kHz
+const MAX_REMOTE_DIARIZE_SLICE_SAMPLES: usize = 48_000; // 3s @ 16 kHz
 
 struct LiveCommitContext<'a> {
     meeting_id: &'a MeetingId,
@@ -450,6 +451,12 @@ struct LiveCommitContext<'a> {
     diarizer_extractor: Option<&'a dyn SpeakerEmbeddingExtractor>,
     speaker_clusterer: &'a mut OnlineSpeakerClusterer,
     remote_pcm_ring: &'a mut VecDeque<(i64, Vec<f32>)>,
+    known_speaker_ids: &'a mut HashSet<String>,
+}
+
+fn frame_end_ms(start_ms: i64, sample_count: usize) -> i64 {
+    let dur_ms = i64::try_from((sample_count as u64) * 1_000 / 16_000).unwrap_or(0);
+    start_ms.saturating_add(dur_ms)
 }
 
 fn slice_remote_pcm(ring: &VecDeque<(i64, Vec<f32>)>, start_ms: i64, end_ms: i64) -> Vec<f32> {
@@ -457,21 +464,56 @@ fn slice_remote_pcm(ring: &VecDeque<(i64, Vec<f32>)>, start_ms: i64, end_ms: i64
     let pad_end = end_ms.saturating_add(250);
     let mut pcm = Vec::new();
     for (frame_ms, samples) in ring {
-        if *frame_ms >= pad_start && *frame_ms <= pad_end {
+        let f_end = frame_end_ms(*frame_ms, samples.len());
+        if f_end >= pad_start && *frame_ms <= pad_end {
             pcm.extend_from_slice(samples);
         }
     }
+    if pcm.len() > MAX_REMOTE_DIARIZE_SLICE_SAMPLES {
+        let drop_len = pcm.len() - MAX_REMOTE_DIARIZE_SLICE_SAMPLES;
+        pcm.drain(0..drop_len);
+        return pcm;
+    }
     if pcm.len() < 3_200 {
-        // Fallback to the most recent remote tail (~3s) when timestamps lag or span is brief.
-        let mut tail = Vec::new();
-        for (_, samples) in ring.iter().rev() {
-            if tail.len() >= 48_000 {
+        // Fallback bounded by sample count (not frame count) and time proximity.
+        let min_fallback_end = start_ms.saturating_sub(500);
+        let mut tail: Vec<&[f32]> = Vec::new();
+        let mut tail_samples = 0usize;
+        for (frame_ms, samples) in ring.iter().rev() {
+            if frame_end_ms(*frame_ms, samples.len()) < min_fallback_end {
                 break;
             }
-            tail.push(samples);
+            if tail_samples >= MAX_REMOTE_DIARIZE_SLICE_SAMPLES {
+                break;
+            }
+            let remaining = MAX_REMOTE_DIARIZE_SLICE_SAMPLES - tail_samples;
+            if samples.len() > remaining {
+                tail.push(&samples[samples.len() - remaining..]);
+                tail_samples += remaining;
+                break;
+            }
+            tail.push(samples.as_slice());
+            tail_samples += samples.len();
+        }
+        if tail.is_empty() {
+            // Clock skew safety valve: take at most 3s from the newest frames by sample count.
+            for (_, samples) in ring.iter().rev() {
+                if tail_samples >= MAX_REMOTE_DIARIZE_SLICE_SAMPLES {
+                    break;
+                }
+                let remaining = MAX_REMOTE_DIARIZE_SLICE_SAMPLES - tail_samples;
+                if samples.len() > remaining {
+                    tail.push(&samples[samples.len() - remaining..]);
+                    tail_samples += remaining;
+                    break;
+                }
+                tail.push(samples.as_slice());
+                tail_samples += samples.len();
+            }
         }
         tail.reverse();
         pcm.clear();
+        pcm.reserve(tail_samples);
         for s in tail {
             pcm.extend_from_slice(s);
         }
@@ -513,25 +555,32 @@ fn handle_emitted_segment(mut seg: TranscriptSegment, ctx: &mut LiveCommitContex
                 ctx.speaker_clusterer
                     .assign_utterance(&pcm, seg.start_ms, seg.end_ms, extractor)
             {
-                let before_count = ctx
-                    .db
-                    .list_meeting_speakers(ctx.meeting_id)
-                    .map(|l| l.len())
-                    .unwrap_or(0);
-                let persisted_label = ctx
-                    .db
-                    .upsert_meeting_speaker(ctx.meeting_id, &assigned.speaker_id, &assigned.label)
-                    .map(|s| s.label)
-                    .unwrap_or(assigned.label);
+                let is_new_speaker = ctx.known_speaker_ids.insert(assigned.speaker_id.clone());
+                let persisted_label = match ctx.db.upsert_meeting_speaker(
+                    ctx.meeting_id,
+                    &assigned.speaker_id,
+                    &assigned.label,
+                ) {
+                    Ok(s) => s.label,
+                    Err(err) => {
+                        tracing::warn!("failed upserting meeting speaker: {err}");
+                        assigned.label
+                    }
+                };
                 seg.speaker_id = Some(assigned.speaker_id);
                 seg.speaker_label = Some(persisted_label);
-                if let Ok(all_speakers) = ctx.db.list_meeting_speakers(ctx.meeting_id) {
-                    if all_speakers.len() > before_count {
-                        emit_meeting_speakers_changed(
-                            ctx.app,
-                            ctx.meeting_id.clone(),
-                            all_speakers,
-                        );
+                if is_new_speaker {
+                    match ctx.db.list_meeting_speakers(ctx.meeting_id) {
+                        Ok(all_speakers) => {
+                            emit_meeting_speakers_changed(
+                                ctx.app,
+                                ctx.meeting_id.clone(),
+                                all_speakers,
+                            );
+                        }
+                        Err(err) => {
+                            tracing::warn!("failed listing meeting speakers: {err}");
+                        }
                     }
                 }
             }
@@ -803,6 +852,13 @@ pub fn start_meeting_internal(
                     };
                     let mut speaker_clusterer = OnlineSpeakerClusterer::default();
                     let mut remote_pcm_ring: VecDeque<(i64, Vec<f32>)> = VecDeque::new();
+                    let mut known_speaker_ids: HashSet<String> = stt_db
+                        .list_meeting_speakers(&stt_mid)
+                        .map(|list| list.into_iter().map(|s| s.speaker_id).collect())
+                        .unwrap_or_else(|err| {
+                            tracing::warn!("failed seeding known speakers: {err}");
+                            HashSet::new()
+                        });
                     let mut rolling_prompt = String::new();
 
                     let mut commit_ctx = LiveCommitContext {
@@ -817,6 +873,7 @@ pub fn start_meeting_internal(
                             .map(|ex| ex as &dyn SpeakerEmbeddingExtractor),
                         speaker_clusterer: &mut speaker_clusterer,
                         remote_pcm_ring: &mut remote_pcm_ring,
+                        known_speaker_ids: &mut known_speaker_ids,
                     };
 
                     while let Ok(msg) = rx.recv() {
@@ -839,6 +896,8 @@ pub fn start_meeting_internal(
                                 {
                                     commit_live_buffer(stt.as_ref(), &buf_frame, &mut commit_ctx);
                                 }
+                                commit_ctx.remote_pcm_ring.clear();
+                                commit_ctx.speaker_clusterer.reset_turn_context();
                                 self_stream = stt
                                     .start_streaming_session(Speaker::SelfUser)
                                     .ok()
@@ -942,14 +1001,34 @@ pub fn start_meeting_internal(
 
             let mut active_adapter: Option<Box<dyn AudioCapturePort>> = Some(adapter);
             let mut active_base_ms: i64 = 0;
+            let mut mic_seg_samples: u64 = 0;
+            let mut remote_seg_samples: u64 = 0;
             let mut segment_started = Instant::now();
             let mut last_level_emit = Instant::now();
+            let seg_elapsed_ms = |mic_s: u64, rem_s: u64, started: Instant| -> i64 {
+                let max_samples = mic_s.max(rem_s);
+                if max_samples > 0 {
+                    i64::try_from(max_samples * 1_000 / 16_000).unwrap_or(0)
+                } else {
+                    i64::try_from(started.elapsed().as_millis()).unwrap_or(0)
+                }
+            };
             while !worker_stop.load(Ordering::Acquire) {
                 while let Ok(ctrl) = pause_cmd_rx.try_recv() {
                     match ctrl {
                         RecordingControl::Pause(reply) => {
                             if let Some(mut ad) = active_adapter.take() {
                                 while let Ok(Some(mut frame)) = ad.next_frame() {
+                                    match frame.speaker {
+                                        Speaker::SelfUser => {
+                                            mic_seg_samples = mic_seg_samples
+                                                .saturating_add(frame.samples.len() as u64);
+                                        }
+                                        Speaker::RemoteParticipants => {
+                                            remote_seg_samples = remote_seg_samples
+                                                .saturating_add(frame.samples.len() as u64);
+                                        }
+                                    }
                                     frame.start_ms = active_base_ms.saturating_add(frame.start_ms);
                                     if let Some(ref mut wav) = writer {
                                         let _ = wav.write_frame(&frame);
@@ -959,9 +1038,14 @@ pub fn start_meeting_internal(
                                     }
                                 }
                                 drop(ad);
-                                let seg_ms = i64::try_from(segment_started.elapsed().as_millis())
-                                    .unwrap_or(0);
+                                let seg_ms = seg_elapsed_ms(
+                                    mic_seg_samples,
+                                    remote_seg_samples,
+                                    segment_started,
+                                );
                                 active_base_ms = active_base_ms.saturating_add(seg_ms);
+                                mic_seg_samples = 0;
+                                remote_seg_samples = 0;
                                 if let Some(ref mut wav) = writer {
                                     if let Err(err) = wav.flush_segment_boundary() {
                                         tracing::warn!("failed flushing wav pause boundary: {err}");
@@ -994,6 +1078,8 @@ pub fn start_meeting_internal(
                                 ) {
                                     Ok(new_ad) => {
                                         active_adapter = Some(new_ad);
+                                        mic_seg_samples = 0;
+                                        remote_seg_samples = 0;
                                         segment_started = Instant::now();
                                         worker_is_paused.store(false, Ordering::Release);
                                         worker_active_elapsed
@@ -1013,6 +1099,16 @@ pub fn start_meeting_internal(
                     let mut drained = false;
                     while let Ok(Some(mut frame)) = ad.next_frame() {
                         drained = true;
+                        match frame.speaker {
+                            Speaker::SelfUser => {
+                                mic_seg_samples =
+                                    mic_seg_samples.saturating_add(frame.samples.len() as u64);
+                            }
+                            Speaker::RemoteParticipants => {
+                                remote_seg_samples =
+                                    remote_seg_samples.saturating_add(frame.samples.len() as u64);
+                            }
+                        }
                         frame.start_ms = active_base_ms.saturating_add(frame.start_ms);
                         if let Some(ref mut wav) = writer {
                             if let Err(err) = wav.write_frame(&frame) {
@@ -1020,9 +1116,11 @@ pub fn start_meeting_internal(
                             }
                         }
                         if last_level_emit.elapsed() >= Duration::from_millis(80) {
-                            let cur_elapsed = active_base_ms.saturating_add(
-                                i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0),
-                            );
+                            let cur_elapsed = active_base_ms.saturating_add(seg_elapsed_ms(
+                                mic_seg_samples,
+                                remote_seg_samples,
+                                segment_started,
+                            ));
                             worker_active_elapsed.store(cur_elapsed, Ordering::Release);
                             emit_audio_levels(&worker_app, worker_meeting_id.clone(), ad.levels());
                             last_level_emit = Instant::now();
@@ -1031,9 +1129,11 @@ pub fn start_meeting_internal(
                             let _ = tx.send(SttWorkerMsg::Frame(frame));
                         }
                     }
-                    let cur_elapsed = active_base_ms.saturating_add(
-                        i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0),
-                    );
+                    let cur_elapsed = active_base_ms.saturating_add(seg_elapsed_ms(
+                        mic_seg_samples,
+                        remote_seg_samples,
+                        segment_started,
+                    ));
                     worker_active_elapsed.store(cur_elapsed, Ordering::Release);
                     if !drained {
                         thread::sleep(Duration::from_millis(12));
@@ -1046,6 +1146,16 @@ pub fn start_meeting_internal(
             // Drain any final queued frames before closing the STT channel and WAV file.
             if let Some(mut ad) = active_adapter.take() {
                 while let Ok(Some(mut frame)) = ad.next_frame() {
+                    match frame.speaker {
+                        Speaker::SelfUser => {
+                            mic_seg_samples =
+                                mic_seg_samples.saturating_add(frame.samples.len() as u64);
+                        }
+                        Speaker::RemoteParticipants => {
+                            remote_seg_samples =
+                                remote_seg_samples.saturating_add(frame.samples.len() as u64);
+                        }
+                    }
                     frame.start_ms = active_base_ms.saturating_add(frame.start_ms);
                     if let Some(ref mut wav) = writer {
                         let _ = wav.write_frame(&frame);
@@ -1054,7 +1164,7 @@ pub fn start_meeting_internal(
                         let _ = tx.send(SttWorkerMsg::Frame(frame));
                     }
                 }
-                let seg_ms = i64::try_from(segment_started.elapsed().as_millis()).unwrap_or(0);
+                let seg_ms = seg_elapsed_ms(mic_seg_samples, remote_seg_samples, segment_started);
                 active_base_ms = active_base_ms.saturating_add(seg_ms);
                 worker_active_elapsed.store(active_base_ms, Ordering::Release);
                 drop(ad);
@@ -1884,5 +1994,39 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn given_thirty_second_remote_ring_when_slicing_fallback_then_caps_samples_and_isolates_speaker(
+    ) {
+        let mut ring = VecDeque::new();
+        // 30 seconds of 64ms (1024-sample) frames tagged with distinct amplitude per second.
+        let mut ms = 0i64;
+        for _ in 0..469 {
+            let sec_tag = (ms / 1_000) as f32;
+            ring.push_back((ms, vec![sec_tag; 1_024]));
+            ms += 64;
+        }
+
+        // Request a very brief segment at 29.9s; primary matches small tail, fallback stays bounded.
+        let sliced = slice_remote_pcm(&ring, 29_500, 29_600);
+        assert!(sliced.len() <= MAX_REMOTE_DIARIZE_SLICE_SAMPLES);
+        assert!(sliced.iter().all(|&v| v >= 28.0));
+
+        // Force fallback (zero primary matches around 20.0s, gap inside ring).
+        let mut sparse = VecDeque::new();
+        for i in 0..469 {
+            let t = i * 64;
+            if !(18_000..=22_000).contains(&t) {
+                let tag = (t / 1_000) as f32;
+                sparse.push_back((t, vec![tag; 1_024]));
+            }
+        }
+        let fallback = slice_remote_pcm(&sparse, 20_000, 20_050);
+        assert!(fallback.len() <= MAX_REMOTE_DIARIZE_SLICE_SAMPLES);
+        assert!(
+            fallback.iter().all(|&v| v >= 22.0),
+            "fallback leaked pre-22s audio frames"
+        );
     }
 }

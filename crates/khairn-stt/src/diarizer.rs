@@ -10,6 +10,21 @@ pub const MIN_VALID_SPEAKER_MODEL_BYTES: u64 = 15_000_000;
 pub const DIARIZER_WINDOW_FRAMES: usize = 200; // 2.0 s @ 10 ms hop
 pub const DIARIZER_WINDOW_STRIDE: usize = 100; // 50% overlap
 
+const MAX_CENTROID_WEIGHT: usize = 12;
+
+fn reflected_frame_index(r: usize, len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let period = 2 * (len - 1);
+    let m = r % period;
+    if m < len {
+        m
+    } else {
+        period - m
+    }
+}
+
 /// Discovers the local WeSpeaker ONNX speaker-embedding model if present and valid.
 pub fn discover_speaker_model(models_dir: &Path) -> Option<PathBuf> {
     let candidate = models_dir.join(SPEAKER_MODEL_FILENAME);
@@ -84,7 +99,7 @@ impl TractSpeakerEmbeddingExtractor {
     fn run_window(&self, window: &[[f32; FBANK_NUM_BINS]]) -> Result<Vec<f32>, SttError> {
         let mut flat = vec![0.0f32; DIARIZER_WINDOW_FRAMES * FBANK_NUM_BINS];
         for r in 0..DIARIZER_WINDOW_FRAMES {
-            let src = &window[r % window.len()];
+            let src = &window[reflected_frame_index(r, window.len())];
             let dst_start = r * FBANK_NUM_BINS;
             flat[dst_start..dst_start + FBANK_NUM_BINS].copy_from_slice(src);
         }
@@ -227,6 +242,10 @@ impl OnlineSpeakerClusterer {
         }
     }
 
+    pub fn reset_turn_context(&mut self) {
+        self.last_speaker = None;
+    }
+
     pub fn assign_utterance(
         &mut self,
         pcm_16k: &[f32],
@@ -263,13 +282,15 @@ impl OnlineSpeakerClusterer {
                     || self.clusters.len() >= self.max_speakers =>
             {
                 let cluster = &mut self.clusters[idx];
-                let prev_w = cluster.count as f32;
-                let total_w = prev_w + 1.0;
-                for (c, v) in cluster.centroid.iter_mut().zip(emb.iter()) {
-                    *c = (*c * prev_w + *v) / total_w;
+                if best_sim >= self.similarity_threshold {
+                    let prev_w = cluster.count.min(MAX_CENTROID_WEIGHT) as f32;
+                    let total_w = prev_w + 1.0;
+                    for (c, v) in cluster.centroid.iter_mut().zip(emb.iter()) {
+                        *c = (*c * prev_w + *v) / total_w;
+                    }
+                    l2_normalize(&mut cluster.centroid);
+                    cluster.count += 1;
                 }
-                l2_normalize(&mut cluster.centroid);
-                cluster.count += 1;
                 AssignedSpeaker {
                     speaker_id: cluster.id.clone(),
                     label: cluster.label.clone(),
@@ -367,5 +388,62 @@ mod tests {
             s3.as_ref().map(|s| s.speaker_id.as_str()),
             Some("remote_1" | "remote_2")
         ));
+    }
+
+    #[test]
+    fn given_short_window_when_reflected_then_ping_pongs_without_wrap_jump() {
+        let seq: Vec<usize> = (0..10).map(|r| reflected_frame_index(r, 4)).collect();
+        assert_eq!(seq, vec![0, 1, 2, 3, 2, 1, 0, 1, 2, 3]);
+        assert_eq!(reflected_frame_index(5, 1), 0);
+        assert_eq!(reflected_frame_index(0, 0), 0);
+    }
+
+    #[test]
+    fn given_max_speaker_cap_when_outlier_assigned_then_centroid_does_not_drift() {
+        let extractor = MockSpeakerEmbeddingExtractor;
+        let mut clusterer = OnlineSpeakerClusterer::new(0.95, 2, 1_600, 0);
+
+        let spk1 = tone(180.0, 8_000);
+        let spk2 = tone(1_200.0, 8_000);
+        let outlier = tone(6_000.0, 8_000);
+
+        assert!(clusterer
+            .assign_utterance(&spk1, 0, 500, &extractor)
+            .is_some());
+        assert!(clusterer
+            .assign_utterance(&spk2, 600, 1_100, &extractor)
+            .is_some());
+        let before: Vec<Vec<f32>> = clusterer
+            .clusters
+            .iter()
+            .map(|c| c.centroid.clone())
+            .collect();
+        let before_counts: Vec<usize> = clusterer.clusters.iter().map(|c| c.count).collect();
+
+        let _ = clusterer.assign_utterance(&outlier, 1_200, 1_700, &extractor);
+        let after: Vec<Vec<f32>> = clusterer
+            .clusters
+            .iter()
+            .map(|c| c.centroid.clone())
+            .collect();
+        let after_counts: Vec<usize> = clusterer.clusters.iter().map(|c| c.count).collect();
+        assert_eq!(after, before);
+        assert_eq!(after_counts, before_counts);
+    }
+
+    #[test]
+    fn given_pause_reset_when_short_turn_arrives_then_does_not_inherit_pre_pause_speaker() {
+        let extractor = MockSpeakerEmbeddingExtractor;
+        let mut clusterer = OnlineSpeakerClusterer::default();
+
+        let spk_a = tone(200.0, 16_000);
+        let first = clusterer.assign_utterance(&spk_a, 0, 1_000, &extractor);
+        assert!(first.is_some());
+
+        clusterer.reset_turn_context();
+
+        let short_after_pause = tone(1_800.0, 4_000);
+        let after = clusterer.assign_utterance(&short_after_pause, 2_000, 2_250, &extractor);
+        assert_ne!(after, first);
     }
 }

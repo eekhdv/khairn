@@ -1,5 +1,5 @@
 use crate::errors::StorageError;
-use crate::ids::{CardId, ChunkId, MeetingId, ShorthandBlockId, SourceId};
+use crate::ids::{CardId, ChunkId, MeetingId, SegmentId, ShorthandBlockId, SourceId};
 use crate::knowledge::{
     ContextCard, DocumentChunk, EmbeddingIndexMeta, KnowledgeSource, RankedChunkHit,
 };
@@ -94,6 +94,12 @@ pub trait MeetingRepository: Send + Sync {
     ) -> Result<(), StorageError>;
 
     fn append_segment(&self, segment: &TranscriptSegment) -> Result<(), StorageError>;
+
+    fn update_segment_speaker(
+        &self,
+        segment_id: &SegmentId,
+        speaker_id: &str,
+    ) -> Result<(), StorageError>;
 
     fn list_segments(&self, meeting_id: &MeetingId)
         -> Result<Vec<TranscriptSegment>, StorageError>;
