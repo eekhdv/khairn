@@ -25,6 +25,10 @@ path = "stt_streaming_test.rs"
 name = "auto_record_test"
 path = "auto_record_test.rs"
 
+[[test]]
+name = "v070_workflow_test"
+path = "v070_workflow_test.rs"
+
 [lints]
 workspace = true
 
