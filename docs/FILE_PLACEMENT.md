@@ -38,7 +38,7 @@
 | SQLite migration | `crates/khairn-storage/migrations/` | `NNNN_short_snake_desc.sql` (e.g. `0001_initial_schema.sql`) | Forward-only; never edit applied migrations |
 | SQLite repository | `crates/khairn-storage/src/` | `<entity>_repo.rs` (e.g. `meeting_repo.rs`, `settings_repo.rs`) | Parameterized queries only |
 | XDG / Secret Service path resolver | `crates/khairn-storage/src/` | `paths.rs`, `secrets.rs` | Respect `$XDG_*_HOME/khairn` |
-| Tauri IPC command handler | `apps/desktop/src-tauri/src/commands/` | `<domain>.rs` (e.g. `meeting.rs`, `history.rs`, `settings.rs`) | Register in `main.rs` / `lib.rs` + update `docs/IPC_CONTRACTS.md` |
+| Tauri IPC command handler | `apps/desktop/src-tauri/src/commands/` | `<domain>.rs` or `<domain>/mod.rs` (e.g. `meeting/{mod,utterance_buffer,stt_prompt,diarizer_worker,recording_worker}.rs`) | Register in `main.rs` / `lib.rs` + update `docs/IPC_CONTRACTS.md` |
 | Tauri event emitter | `apps/desktop/src-tauri/src/` | `events.rs` | Channel string must match `khairn://<domain>/<event>` |
 | Tauri composition root / tray / windows | `apps/desktop/src-tauri/src/` | `app_state.rs`, `auto_record.rs`, `calendar.rs`, `tray.rs`, `quick_notes_window.rs`, `call_toast_window.rs`, `lib.rs` | Wire concrete adapters to domain traits |
 | Frontend root shell / router / providers | `apps/desktop/src/app/` | `App.tsx`, `providers.tsx`, `routes.tsx` | Named exports only |
