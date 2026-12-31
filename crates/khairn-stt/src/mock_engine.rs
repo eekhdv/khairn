@@ -64,6 +64,8 @@ impl SttEngine for MockSttEngine {
             start_ms: frame.start_ms,
             end_ms: frame.start_ms.saturating_add(2_400),
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }))
     }
 }

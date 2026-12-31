@@ -1,7 +1,7 @@
 use khairn_domain::{
     default_watched_apps, normalize_grace_period_secs, normalize_stt_language, AutoRecordMode,
-    HardwareProfile, SettingsRepository, StorageError, ThemePreference, UserSettings,
-    WatchedAppRule,
+    CalendarSourceConfig, HardwareProfile, SettingsRepository, StorageError, ThemePreference,
+    UserSettings, WatchedAppRule,
 };
 use rusqlite::params;
 
@@ -20,6 +20,10 @@ fn parse_suppressed_apps(raw: &str) -> Vec<String> {
     serde_json::from_str(raw).unwrap_or_default()
 }
 
+fn parse_calendar_sources(raw: &str) -> Vec<CalendarSourceConfig> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
 impl SettingsRepository for StorageDb {
     fn get_settings(&self) -> Result<UserSettings, StorageError> {
         self.with_conn(|conn| {
@@ -27,7 +31,9 @@ impl SettingsRepository for StorageDb {
                 "SELECT retain_audio_by_default, theme, active_profile, loopback_endpoint,
                         stt_language, open_quick_notes_on_record,
                         auto_record_enabled, auto_record_mode, auto_record_grace_secs,
-                        watched_apps_json, suppressed_apps_json, follow_device_switches
+                        watched_apps_json, suppressed_apps_json, follow_device_switches,
+                        calendar_enabled, calendar_auto_title, calendar_sources_json,
+                        diarization_enabled
                  FROM app_settings
                  WHERE id = 1",
                 [],
@@ -44,6 +50,10 @@ impl SettingsRepository for StorageDb {
                     let watched_raw: String = row.get(9)?;
                     let suppressed_raw: String = row.get(10)?;
                     let follow_switches: i64 = row.get(11)?;
+                    let calendar_enabled: i64 = row.get(12)?;
+                    let calendar_auto_title: i64 = row.get(13)?;
+                    let calendar_sources_raw: String = row.get(14)?;
+                    let diarization_enabled: i64 = row.get(15)?;
                     let grace_u16 = u16::try_from(grace_raw.max(0)).unwrap_or(20);
                     Ok(UserSettings {
                         retain_audio_by_default: retain != 0,
@@ -58,6 +68,10 @@ impl SettingsRepository for StorageDb {
                         watched_apps: parse_watched_apps(&watched_raw),
                         suppressed_apps: parse_suppressed_apps(&suppressed_raw),
                         follow_device_switches: follow_switches != 0,
+                        calendar_enabled: calendar_enabled != 0,
+                        calendar_auto_title: calendar_auto_title != 0,
+                        calendar_sources: parse_calendar_sources(&calendar_sources_raw),
+                        diarization_enabled: diarization_enabled != 0,
                     })
                 },
             )
@@ -77,6 +91,8 @@ impl SettingsRepository for StorageDb {
             .map_err(|err| StorageError::Database(format!("serialize watched_apps: {err}")))?;
         let suppressed_json = serde_json::to_string(&persisted.suppressed_apps)
             .map_err(|err| StorageError::Database(format!("serialize suppressed_apps: {err}")))?;
+        let calendar_sources_json = serde_json::to_string(&persisted.calendar_sources)
+            .map_err(|err| StorageError::Database(format!("serialize calendar_sources: {err}")))?;
 
         self.with_conn(|conn| {
             conn.execute(
@@ -92,7 +108,11 @@ impl SettingsRepository for StorageDb {
                      auto_record_grace_secs = ?9,
                      watched_apps_json = ?10,
                      suppressed_apps_json = ?11,
-                     follow_device_switches = ?12
+                     follow_device_switches = ?12,
+                     calendar_enabled = ?13,
+                     calendar_auto_title = ?14,
+                     calendar_sources_json = ?15,
+                     diarization_enabled = ?16
                  WHERE id = 1",
                 params![
                     i64::from(persisted.retain_audio_by_default),
@@ -107,6 +127,10 @@ impl SettingsRepository for StorageDb {
                     watched_json,
                     suppressed_json,
                     i64::from(persisted.follow_device_switches),
+                    i64::from(persisted.calendar_enabled),
+                    i64::from(persisted.calendar_auto_title),
+                    calendar_sources_json,
+                    i64::from(persisted.diarization_enabled),
                 ],
             )
             .map_err(|err| StorageError::Database(format!("update settings: {err}")))?;

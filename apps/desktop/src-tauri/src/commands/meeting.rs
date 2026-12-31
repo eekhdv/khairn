@@ -849,6 +849,7 @@ pub fn start_meeting_internal(
         summary: meeting.summary,
         trigger_source: meeting.trigger_source,
         detected_app: meeting.detected_app,
+        active_duration_ms: meeting.active_duration_ms,
     })
 }
 
@@ -955,6 +956,7 @@ pub fn stop_meeting_internal(
         summary: meeting.summary,
         trigger_source: meeting.trigger_source,
         detected_app: meeting.detected_app,
+        active_duration_ms: meeting.active_duration_ms,
     })
 }
 
@@ -1192,6 +1194,7 @@ pub fn meeting_create_draft(
         summary: None,
         trigger_source: stopped.trigger_source,
         detected_app: stopped.detected_app,
+        active_duration_ms: stopped.active_duration_ms,
     })
 }
 

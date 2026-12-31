@@ -11,6 +11,7 @@ const MIGRATION_0003: &str = include_str!("../migrations/0003_stt_language.sql")
 const MIGRATION_0004: &str = include_str!("../migrations/0004_meeting_summary.sql");
 const MIGRATION_0005: &str = include_str!("../migrations/0005_quick_notes_window_setting.sql");
 const MIGRATION_0006: &str = include_str!("../migrations/0006_auto_record_settings.sql");
+const MIGRATION_0007: &str = include_str!("../migrations/0007_pause_speakers_calendar.sql");
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, MIGRATION_0001),
@@ -19,6 +20,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, MIGRATION_0004),
     (5, MIGRATION_0005),
     (6, MIGRATION_0006),
+    (7, MIGRATION_0007),
 ];
 
 fn now_ms() -> i64 {

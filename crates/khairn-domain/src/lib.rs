@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod calendar;
 pub mod errors;
 pub mod ids;
 pub mod knowledge;
@@ -8,6 +9,7 @@ pub mod notes;
 pub mod ports;
 pub mod settings;
 
+pub use calendar::{CalendarEvent, CalendarSourceConfig, CalendarSourceKind};
 pub use errors::{
     AudioError, DomainError, InferenceError, NotesError, RagError, StorageError, SttError,
 };
@@ -21,7 +23,8 @@ pub use knowledge::{
 };
 pub use meeting::{
     AudioLevels, AutoRecordPhase, AutoRecordStatus, CaptureMode, DetectedCall, Meeting,
-    MeetingSearchHit, MeetingState, MeetingSummary, RecordingTrigger, Speaker, TranscriptSegment,
+    MeetingSearchHit, MeetingSpeaker, MeetingState, MeetingSummary, RecordingTrigger, Speaker,
+    TranscriptSegment,
 };
 pub use notes::{DiffOp, DiffOpKind, EnhancedBlock, ShorthandBlock};
 pub use ports::{
@@ -30,10 +33,11 @@ pub use ports::{
     MeetingRepository, SettingsRepository, StreamingSttSession, SttEngine,
 };
 pub use settings::{
-    default_auto_record_mode, default_follow_device_switches, default_grace_secs,
-    default_open_quick_notes_on_record, default_stt_language, default_watched_apps,
-    normalize_grace_period_secs, normalize_stt_language, AutoRecordMode, HardwareProfile,
-    HardwareProfileProbe, InstalledModel, ThemePreference, UserSettings, WatchedAppRule,
+    default_auto_record_mode, default_calendar_auto_title, default_diarization_enabled,
+    default_follow_device_switches, default_grace_secs, default_open_quick_notes_on_record,
+    default_stt_language, default_watched_apps, normalize_grace_period_secs,
+    normalize_stt_language, AutoRecordMode, HardwareProfile, HardwareProfileProbe, InstalledModel,
+    ThemePreference, UserSettings, WatchedAppRule,
 };
 
 #[cfg(test)]

@@ -225,6 +225,8 @@ mod tests {
             start_ms: 0,
             end_ms: 2000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }];
 
         let enhanced = synthesize_enhanced_block(&shorthand, &segments, &TestLlm, 1, 2500);
@@ -265,6 +267,8 @@ mod tests {
             start_ms: 0,
             end_ms: 1_000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }];
 
         let first_pass = synthesize_meeting_notes(
@@ -308,6 +312,8 @@ mod tests {
             start_ms: 5_000,
             end_ms: 10_000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }];
         let res = synthesize_meeting_summary("Design Sync", &segs, &[], &TestLlm);
         assert!(matches!(res, Ok(Some(ref text)) if !text.is_empty()));
@@ -335,6 +341,8 @@ mod tests {
             start_ms: 0,
             end_ms: 3_000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }];
         let res = synthesize_meeting_summary("Short Clip", &segs, &[], &PanicIfCalledLlm);
         assert!(matches!(res, Ok(None)));
@@ -367,6 +375,8 @@ mod tests {
             start_ms: 0,
             end_ms: 6_000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }];
         let res = synthesize_meeting_summary("Test Call", &segs, &[], &RefusalLlm);
         assert!(matches!(res, Ok(None)));

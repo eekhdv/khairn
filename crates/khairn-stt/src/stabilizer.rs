@@ -73,6 +73,8 @@ impl TranscriptStabilizer {
                         start_ms: active.start_ms,
                         end_ms: frame_ms,
                         is_final: is_over_limit,
+                        speaker_id: None,
+                        speaker_label: None,
                     };
                     out.push(seg);
                     if is_over_limit {
@@ -95,6 +97,8 @@ impl TranscriptStabilizer {
                         start_ms: frame_ms,
                         end_ms: frame_ms,
                         is_final: false,
+                        speaker_id: None,
+                        speaker_label: None,
                     });
                     *slot = Some(active);
                 }
@@ -112,6 +116,8 @@ impl TranscriptStabilizer {
                         start_ms: done.start_ms,
                         end_ms: frame_ms,
                         is_final: true,
+                        speaker_id: None,
+                        speaker_label: None,
                     });
                 }
             }
@@ -136,6 +142,8 @@ impl TranscriptStabilizer {
                     start_ms: done.start_ms,
                     end_ms: done.last_speech_ms,
                     is_final: true,
+                    speaker_id: None,
+                    speaker_label: None,
                 });
             }
         }

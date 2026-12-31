@@ -351,6 +351,8 @@ impl SttEngine for WhisperCppEngine {
             start_ms: frame.start_ms,
             end_ms: frame.start_ms.saturating_add(duration_ms),
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         }))
     }
 }

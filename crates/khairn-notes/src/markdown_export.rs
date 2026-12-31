@@ -136,6 +136,9 @@ mod tests {
             summary: Some("Aligned on the Friday ship checklist.".to_owned()),
             trigger_source: khairn_domain::RecordingTrigger::Manual,
             detected_app: None,
+            active_duration_ms: None,
+            calendar_event_uid: None,
+            calendar_attendees: Vec::new(),
         };
         let sh = ShorthandBlock {
             id: ShorthandBlockId::new(),
@@ -153,6 +156,8 @@ mod tests {
             start_ms: 14_000,
             end_ms: 18_000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         };
         let md = export_meeting_markdown(&meeting, &[sh], &[], &[seg], &[]);
         assert!(md.contains("# Weekly Sync"));
