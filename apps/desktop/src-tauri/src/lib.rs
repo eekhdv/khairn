@@ -1,5 +1,6 @@
 pub mod app_state;
 pub mod auto_record;
+pub mod calendar;
 pub mod call_toast_window;
 pub mod commands;
 pub mod events;
@@ -233,6 +234,10 @@ pub fn run() {
             commands::auto_record::auto_record_unsuppress_app,
             commands::auto_record::audio_start_mic_meter,
             commands::auto_record::audio_stop_mic_meter,
+            commands::calendar::calendar_list_upcoming,
+            commands::calendar::calendar_request_macos_access,
+            commands::calendar::calendar_validate_source,
+            commands::calendar::calendar_pick_ics_path,
             commands::history::history_search,
             commands::transcript::transcript_list,
             commands::notes::notes_upsert_shorthand,

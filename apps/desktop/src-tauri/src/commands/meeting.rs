@@ -338,16 +338,57 @@ fn resolve_live_stt_engine(
     }
 }
 
-fn build_stt_context_prompt(title: &str, rolling_prompt: &str) -> Option<String> {
+fn is_auto_generated_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    if trimmed.is_empty() || trimmed == "Untitled Meeting" || trimmed == "Untitled Notes" {
+        return true;
+    }
+    // Matches `Zoom · 14:00` or `Browser call · 09:30`.
+    if let Some((_, suffix)) = trimmed.rsplit_once(" · ") {
+        let bytes = suffix.as_bytes();
+        if bytes.len() == 5
+            && bytes[2] == b':'
+            && bytes[0].is_ascii_digit()
+            && bytes[1].is_ascii_digit()
+            && bytes[3].is_ascii_digit()
+            && bytes[4].is_ascii_digit()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_stt_context_prompt(
+    title: &str,
+    attendees: &[String],
+    rolling_prompt: &str,
+) -> Option<String> {
     let clean_title = title.trim();
     let use_title = !clean_title.is_empty() && clean_title != "Untitled Meeting";
+    let clean_attendees = attendees
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(", ");
     let clean_roll = rolling_prompt.trim();
-    let combined = match (use_title, !clean_roll.is_empty()) {
-        (true, true) => format!("{clean_title}. {clean_roll}"),
-        (true, false) => clean_title.to_owned(),
-        (false, true) => clean_roll.to_owned(),
-        (false, false) => return None,
-    };
+
+    let mut parts = Vec::new();
+    if use_title {
+        parts.push(clean_title.to_owned());
+    }
+    if !clean_attendees.is_empty() {
+        parts.push(clean_attendees);
+    }
+    if !clean_roll.is_empty() {
+        parts.push(clean_roll.to_owned());
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let combined = parts.join(". ");
     let char_count = combined.chars().count();
     if char_count <= 240 {
         return Some(combined);
@@ -458,12 +499,36 @@ pub fn start_meeting_internal(
     hide_call_toast_window(app);
 
     let settings = state.db.get_settings()?;
-    let title = input.title.as_deref().unwrap_or("Untitled Meeting");
+    let raw_title = input.title.as_deref().unwrap_or("Untitled Meeting");
     let trigger_source = input.trigger_source.unwrap_or(RecordingTrigger::Manual);
     let detected_app = input
         .detected_app
         .clone()
         .or_else(|| detected_call.as_ref().map(|c| c.app_label.clone()));
+
+    let started_ts = now_ms();
+    let matched_event = if settings.calendar_enabled {
+        let cal = crate::calendar::load_upcoming_calendar_events(&settings, started_ts, 4, false);
+        crate::calendar::find_matching_calendar_event(&cal.events, started_ts).cloned()
+    } else {
+        None
+    };
+
+    let resolved_title = match matched_event {
+        Some(ref ev) if settings.calendar_auto_title && is_auto_generated_title(raw_title) => {
+            if trigger_source == RecordingTrigger::Auto {
+                format_title_with_app(&ev.title, detected_app.as_deref())
+            } else {
+                ev.title.clone()
+            }
+        }
+        _ => raw_title.to_owned(),
+    };
+    let title = resolved_title.as_str();
+    let calendar_attendees = matched_event
+        .as_ref()
+        .map(|ev| ev.attendees.clone())
+        .unwrap_or_default();
 
     // Start live OS audio before creating the DB row so device/permission failures
     // never leave orphan meetings behind.
@@ -476,7 +541,6 @@ pub fn start_meeting_internal(
         )?)
     };
 
-    let started_ts = now_ms();
     let promoted = input
         .resume_draft_meeting_id
         .as_deref()
@@ -514,6 +578,19 @@ pub fn start_meeting_internal(
     } else {
         meeting.trigger_source = trigger_source;
         meeting.detected_app = detected_app.clone();
+    }
+
+    if let Some(ref ev) = matched_event {
+        if let Err(err) =
+            state
+                .db
+                .set_meeting_calendar_context(&meeting.id, Some(&ev.uid), &ev.attendees)
+        {
+            tracing::warn!("unable to persist meeting calendar context: {err}");
+        } else {
+            meeting.calendar_event_uid = Some(ev.uid.clone());
+            meeting.calendar_attendees = ev.attendees.clone();
+        }
     }
 
     let mut seg_count = 0u64;
@@ -560,6 +637,7 @@ pub fn start_meeting_internal(
         let worker_db = state.db.clone();
         let worker_meeting_id = meeting.id.clone();
         let worker_meeting_title = meeting.title.clone();
+        let worker_attendees = calendar_attendees.clone();
         let worker_models_dir = state.paths.models_dir.clone();
         let worker_data_dir = state.paths.data_dir.clone();
         let worker_summarizing = Arc::clone(&state.summarizing_meetings);
@@ -585,6 +663,7 @@ pub fn start_meeting_internal(
                 let stt_db = worker_db.clone();
                 let stt_mid = worker_meeting_id.clone();
                 let stt_title = worker_meeting_title.clone();
+                let stt_attendees = worker_attendees.clone();
                 let stt_settings = worker_settings.clone();
                 let stt_models_dir = worker_models_dir.clone();
 
@@ -599,7 +678,7 @@ pub fn start_meeting_internal(
                         .start_streaming_session(Speaker::RemoteParticipants)
                         .ok()
                         .flatten();
-                    if let Some(seed) = build_stt_context_prompt(&stt_title, "") {
+                    if let Some(seed) = build_stt_context_prompt(&stt_title, &stt_attendees, "") {
                         if let Some(ref mut s) = self_stream {
                             s.set_prompt(Some(&seed));
                         }
@@ -655,6 +734,7 @@ pub fn start_meeting_internal(
                                     .flatten();
                                 let next_ctx = build_stt_context_prompt(
                                     &stt_title,
+                                    &stt_attendees,
                                     commit_ctx.rolling_prompt,
                                 );
                                 if let Some(ref mut s) = self_stream {
@@ -681,6 +761,7 @@ pub fn start_meeting_internal(
                                             if committed_any {
                                                 let next_ctx = build_stt_context_prompt(
                                                     &stt_title,
+                                                    &stt_attendees,
                                                     commit_ctx.rolling_prompt,
                                                 );
                                                 if let Some(ref mut s) = self_stream {
@@ -1614,22 +1695,29 @@ mod tests {
 
     #[test]
     fn given_title_and_rolling_prompt_when_built_then_skips_untitled_and_bounds_length() {
-        assert_eq!(build_stt_context_prompt("Untitled Meeting", ""), None);
+        assert_eq!(build_stt_context_prompt("Untitled Meeting", &[], ""), None);
         assert_eq!(
-            build_stt_context_prompt("SQLite migration sync", ""),
+            build_stt_context_prompt("SQLite migration sync", &[], ""),
             Some("SQLite migration sync".to_owned())
         );
         assert_eq!(
-            build_stt_context_prompt("Untitled Meeting", "staging deploy"),
+            build_stt_context_prompt("Untitled Meeting", &[], "staging deploy"),
             Some("staging deploy".to_owned())
         );
         assert_eq!(
-            build_stt_context_prompt("Release prep", "staging deploy"),
-            Some("Release prep. staging deploy".to_owned())
+            build_stt_context_prompt(
+                "Release prep",
+                &["Alex Mercer".to_owned(), "Sam Rivera".to_owned()],
+                "staging deploy"
+            ),
+            Some("Release prep. Alex Mercer, Sam Rivera. staging deploy".to_owned())
         );
         let long_roll = "a".repeat(300);
-        let bounded = build_stt_context_prompt("Title", &long_roll);
+        let bounded = build_stt_context_prompt("Title", &[], &long_roll);
         assert_eq!(bounded.as_deref().map(|s| s.chars().count()), Some(240));
+        assert!(is_auto_generated_title("Zoom · 14:05"));
+        assert!(is_auto_generated_title("Untitled Meeting"));
+        assert!(!is_auto_generated_title("Q1 Budget Review"));
     }
 
     #[test]

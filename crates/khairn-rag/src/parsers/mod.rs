@@ -12,7 +12,7 @@ use khairn_domain::{DocumentChunk, RagError, SourceId};
 
 pub use docx_parser::parse_docx_file_chunks;
 pub use html_parser::parse_html_chunks;
-pub use ics_parser::parse_ics_chunks;
+pub use ics_parser::{parse_ics_calendar_events, parse_ics_chunks};
 pub use image_parser::{
     extract_jpeg_dimensions, extract_png_metadata, extract_svg_text, parse_image_file_chunks,
 };

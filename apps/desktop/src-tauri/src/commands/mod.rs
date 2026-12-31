@@ -1,4 +1,5 @@
 pub mod auto_record;
+pub mod calendar;
 pub mod context;
 pub mod history;
 pub mod kb;

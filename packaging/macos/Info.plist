@@ -30,5 +30,9 @@
   <string>Khairn records your microphone locally during meetings so it can transcribe speech and save notes on your Mac without sending audio to the cloud.</string>
   <key>NSAudioCaptureUsageDescription</key>
   <string>Khairn captures system audio locally using CoreAudio Process Tap so it can transcribe remote meeting participants on your Mac without bots or cloud uploads.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Khairn reads upcoming calendar events locally on your Mac to suggest meeting titles and improve speaker name spelling. Events never leave your computer.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Khairn reads upcoming calendar events locally on your Mac to suggest meeting titles and improve speaker name spelling. Events never leave your computer.</string>
 </dict>
 </plist>

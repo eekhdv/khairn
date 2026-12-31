@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import CoreAudio
 import Darwin
+import EventKit
 import Foundation
 
 // Tagged stdout framing: [channel: u8 (0 = mic, 1 = system)] [byte_len: u32 LE] [pcm16le bytes]
@@ -687,6 +688,93 @@ if let idx = args.firstIndex(of: "--mode"), idx + 1 < args.count {
 }
 private let followDeviceSwitches = args.contains("--follow-device-switches")
 
+private func runCalendarEvents(promptIfNeeded: Bool, windowHours: Double) {
+    let store = EKEventStore()
+    var status = EKEventStore.authorizationStatus(for: .event)
+
+    if status == .notDetermined && promptIfNeeded {
+        let sem = DispatchSemaphore(value: 0)
+        if #available(macOS 14.0, *) {
+            store.requestFullAccessToEvents { _, _ in
+                sem.signal()
+            }
+        } else {
+            store.requestAccess(to: .event) { _, _ in
+                sem.signal()
+            }
+        }
+        _ = sem.wait(timeout: .now() + .seconds(30))
+        status = EKEventStore.authorizationStatus(for: .event)
+    }
+
+    let isAuthorized: Bool
+    if #available(macOS 14.0, *) {
+        isAuthorized = status == .fullAccess
+    } else {
+        isAuthorized = status == .authorized
+    }
+
+    let permissionString: String
+    if isAuthorized {
+        permissionString = "authorized"
+    } else if status == .notDetermined {
+        permissionString = "notDetermined"
+    } else {
+        permissionString = "denied"
+    }
+
+    var eventsPayload: [[String: Any]] = []
+    if isAuthorized {
+        let now = Date()
+        let start = now.addingTimeInterval(-2 * 3600)
+        let end = now.addingTimeInterval(max(1.0, windowHours) * 3600)
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        let ekEvents = store.events(matching: predicate)
+        for ev in ekEvents {
+            if ev.isAllDay || ev.status == .canceled {
+                continue
+            }
+            let title = (ev.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty {
+                continue
+            }
+            var attendees: [String] = []
+            if let list = ev.attendees {
+                for p in list where !p.isCurrentUser && p.participantType != .room && p.participantType != .resource {
+                    let name = (p.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty && !attendees.contains(name) {
+                        attendees.append(name)
+                    }
+                }
+            }
+            let startMs = Int64((ev.startDate.timeIntervalSince1970 * 1000.0).rounded())
+            let endMs = Int64((ev.endDate.timeIntervalSince1970 * 1000.0).rounded())
+            let calName = ev.calendar?.title ?? "macOS Calendar"
+            eventsPayload.append([
+                "uid": ev.eventIdentifier ?? "\(title)-\(startMs)",
+                "title": title,
+                "startMs": startMs,
+                "endMs": endMs,
+                "attendees": attendees,
+                "location": (ev.location ?? "") as String,
+                "sourceLabel": calName,
+            ])
+        }
+        eventsPayload.sort { ($0["startMs"] as? Int64 ?? 0) < ($1["startMs"] as? Int64 ?? 0) }
+    }
+
+    let payload: [String: Any] = [
+        "permission": permissionString,
+        "events": eventsPayload,
+    ]
+    if let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+       let text = String(data: jsonData, encoding: .utf8) {
+        print(text)
+    } else {
+        print("{\"permission\":\"denied\",\"events\":[]}")
+    }
+}
+
 if mode == "probe" {
     runProbe()
     exit(0)
@@ -702,8 +790,19 @@ if mode == "mic-meter" {
     exit(0)
 }
 
+if mode == "calendar-events" {
+    let promptFlag = args.contains("--prompt")
+    var windowHours = 24.0
+    if let wIdx = args.firstIndex(of: "--window-hours"), wIdx + 1 < args.count,
+       let parsed = Double(args[wIdx + 1]), parsed > 0 {
+        windowHours = min(168.0, parsed)
+    }
+    runCalendarEvents(promptIfNeeded: promptFlag, windowHours: windowHours)
+    exit(0)
+}
+
 if mode != "mic-only" && mode != "dual" {
-    fputs("Usage: khairn-audio-tap --mode <probe|active-clients|mic-meter|mic-only|dual> [--follow-device-switches]\n", stderr)
+    fputs("Usage: khairn-audio-tap --mode <probe|active-clients|mic-meter|calendar-events|mic-only|dual> [--follow-device-switches] [--prompt] [--window-hours N]\n", stderr)
     exit(2)
 }
 

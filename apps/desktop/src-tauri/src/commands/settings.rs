@@ -1,8 +1,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use khairn_domain::{
-    normalize_grace_period_secs, normalize_stt_language, AutoRecordMode, MeetingRepository,
-    MeetingState, SettingsRepository, ThemePreference, UserSettings, WatchedAppRule,
+    normalize_grace_period_secs, normalize_stt_language, AutoRecordMode, CalendarSourceConfig,
+    MeetingRepository, MeetingState, SettingsRepository, ThemePreference, UserSettings,
+    WatchedAppRule,
 };
 use serde::Deserialize;
 use tauri::{AppHandle, State};
@@ -35,6 +36,10 @@ pub struct UpdateSettingsInput {
     pub watched_apps: Option<Vec<WatchedAppRule>>,
     pub suppressed_apps: Option<Vec<String>>,
     pub follow_device_switches: Option<bool>,
+    pub calendar_enabled: Option<bool>,
+    pub calendar_auto_title: Option<bool>,
+    pub calendar_sources: Option<Vec<CalendarSourceConfig>>,
+    pub diarization_enabled: Option<bool>,
 }
 
 #[tauri::command]
@@ -80,6 +85,25 @@ pub fn settings_update(
     if let Some(follow) = input.follow_device_switches {
         current.follow_device_switches = follow;
     }
+    if let Some(cal_enabled) = input.calendar_enabled {
+        current.calendar_enabled = cal_enabled;
+    }
+    if let Some(cal_auto_title) = input.calendar_auto_title {
+        current.calendar_auto_title = cal_auto_title;
+    }
+    if let Some(cal_sources) = input.calendar_sources {
+        if let Err(msg) = crate::calendar::validate_calendar_source_configs(&cal_sources) {
+            return Err(IpcError {
+                code: "NON_LOOPBACK_ENDPOINT_REJECTED".to_owned(),
+                message: msg,
+                retryable: false,
+            });
+        }
+        current.calendar_sources = cal_sources;
+    }
+    if let Some(diar_enabled) = input.diarization_enabled {
+        current.diarization_enabled = diar_enabled;
+    }
     let updated = state.db.update_settings(&current)?;
 
     if let Ok(mut sm) = state.auto_record.lock() {
@@ -104,7 +128,10 @@ pub fn settings_update(
             || state
                 .db
                 .list_meetings(5)
-                .map(|list| list.iter().any(|m| m.state == MeetingState::Recording))
+                .map(|list| {
+                    list.iter()
+                        .any(|m| matches!(m.state, MeetingState::Recording | MeetingState::Paused))
+                })
                 .unwrap_or(false);
         if has_recording_meeting {
             if open_quick_notes {
