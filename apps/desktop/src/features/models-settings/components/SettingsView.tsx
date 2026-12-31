@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type {
   AutoRecordMode,
+  CalendarSourceConfig,
   HardwareProfile,
   HardwareProfileProbe,
   InstalledModel,
@@ -37,7 +38,18 @@ interface SettingsViewProps {
     watchedApps?: WatchedAppRule[];
     suppressedApps?: string[];
     followDeviceSwitches?: boolean;
+    calendarEnabled?: boolean;
+    calendarAutoTitle?: boolean;
+    calendarSources?: CalendarSourceConfig[];
+    diarizationEnabled?: boolean;
   }) => void;
+  macosCalendarPermission?: "authorized" | "notDetermined" | "denied" | "unsupported";
+  onConnectMacosCalendar?: () => void;
+  onPickCalendarIcs?: () => Promise<string | null>;
+  onValidateCalendarSource?: (
+    kind: "icsPath" | "loopbackUrl",
+    pathOrUrl: string,
+  ) => Promise<{ valid: boolean; eventCount: number; message: string }>;
   onUnsuppressApp?: (appId: string) => void;
   onSelectProfile?: (profile: HardwareProfile) => void;
   onInstallProfile?: (profile: HardwareProfile) => void;
@@ -144,6 +156,10 @@ export function SettingsView({
   isInstallingModel = false,
   micMeterRms = 0,
   onUpdateSettings,
+  macosCalendarPermission = "unsupported",
+  onConnectMacosCalendar,
+  onPickCalendarIcs,
+  onValidateCalendarSource,
   onUnsuppressApp,
   onSelectProfile,
   onInstallProfile,
@@ -157,12 +173,21 @@ export function SettingsView({
   const [endpointError, setEndpointError] = useState<string | null>(null);
   const [addingProcess, setAddingProcess] = useState(false);
   const [processDraft, setProcessDraft] = useState("");
+  const [calendarLoopbackDraft, setCalendarLoopbackDraft] = useState("");
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarStatusMsg, setCalendarStatusMsg] = useState<string | null>(null);
   const endpointInputRef = useRef<HTMLInputElement | null>(null);
 
   const autoRecordLabelId = useId();
   const autoRecordDescId = useId();
   const askFirstLabelId = useId();
   const askFirstDescId = useId();
+  const calendarLabelId = useId();
+  const calendarDescId = useId();
+  const calendarTitleLabelId = useId();
+  const calendarTitleDescId = useId();
+  const diarizationLabelId = useId();
+  const diarizationDescId = useId();
   const followSwitchLabelId = useId();
   const followSwitchDescId = useId();
   const quickNotesLabelId = useId();
@@ -207,6 +232,76 @@ export function SettingsView({
   const activeWatchedCount = watchedApps.filter(
     (app) => app.enabled && !suppressedApps.includes(app.id),
   ).length;
+  const calendarEnabled = settings.calendarEnabled ?? false;
+  const calendarAutoTitle = settings.calendarAutoTitle ?? true;
+  const calendarSources = settings.calendarSources ?? [];
+  const diarizationEnabled = settings.diarizationEnabled ?? true;
+  const isMacHost = probe?.os === "macos";
+
+  const handleAddCalendarIcs = async () => {
+    setCalendarError(null);
+    setCalendarStatusMsg(null);
+    const chosen = onPickCalendarIcs ? await onPickCalendarIcs() : null;
+    if (!chosen) return;
+    if (calendarSources.some((s) => s.pathOrUrl === chosen)) return;
+    if (onValidateCalendarSource) {
+      const check = await onValidateCalendarSource("icsPath", chosen);
+      if (!check.valid) {
+        setCalendarError(check.message);
+        return;
+      }
+      setCalendarStatusMsg(check.message);
+    }
+    const baseName = chosen.split(/[\\/]/).filter(Boolean).pop() ?? "Local calendar";
+    const next: CalendarSourceConfig[] = [
+      ...calendarSources,
+      {
+        id: `ics-${Date.now()}`,
+        kind: "icsPath",
+        label: baseName,
+        pathOrUrl: chosen,
+        enabled: true,
+      },
+    ];
+    onUpdateSettings({ calendarSources: next });
+  };
+
+  const handleAddCalendarLoopback = async () => {
+    const trimmed = calendarLoopbackDraft.trim();
+    if (!trimmed) return;
+    setCalendarError(null);
+    setCalendarStatusMsg(null);
+    if (!isLoopbackEndpoint(trimmed)) {
+      setCalendarError("Use a local address only: 127.0.0.1, ::1, or unix:///.");
+      return;
+    }
+    if (onValidateCalendarSource) {
+      const check = await onValidateCalendarSource("loopbackUrl", trimmed);
+      if (!check.valid) {
+        setCalendarError(check.message);
+        return;
+      }
+      setCalendarStatusMsg(check.message);
+    }
+    const next: CalendarSourceConfig[] = [
+      ...calendarSources,
+      {
+        id: `loop-${Date.now()}`,
+        kind: "loopbackUrl",
+        label: "Loopback calendar",
+        pathOrUrl: trimmed,
+        enabled: true,
+      },
+    ];
+    onUpdateSettings({ calendarSources: next });
+    setCalendarLoopbackDraft("");
+  };
+
+  const handleRemoveCalendarSource = (id: string) => {
+    onUpdateSettings({
+      calendarSources: calendarSources.filter((s) => s.id !== id),
+    });
+  };
 
   const litTicks = Math.min(
     MIC_TICK_COUNT,
@@ -609,9 +704,186 @@ export function SettingsView({
             <option value="ru">Russian</option>
           </select>
         </div>
+
+        <div className="khairn-settings-row">
+          <div className="khairn-row-info">
+            <span id={diarizationLabelId} className="khairn-row-title">
+              Separate remote speakers
+            </span>
+            <span id={diarizationDescId} className="khairn-row-sub">
+              Label other callers as Speaker 1, Speaker 2 when the speaker model is installed.
+            </span>
+          </div>
+          <Switch
+            id="setting-diarization"
+            tone="periwinkle"
+            checked={diarizationEnabled}
+            aria-labelledby={diarizationLabelId}
+            aria-describedby={diarizationDescId}
+            onChange={(next) => onUpdateSettings({ diarizationEnabled: next })}
+          />
+        </div>
       </div>
 
-      {/* 4. Local AI mode */}
+      {/* 4. Calendar */}
+      <div className="khairn-settings-section">
+        <div className="khairn-settings-heading">
+          <span>Calendar</span>
+          <span className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+            Local only
+          </span>
+        </div>
+
+        <div className="khairn-settings-row">
+          <div className="khairn-row-info">
+            <span id={calendarLabelId} className="khairn-row-title">
+              Local calendar sync
+            </span>
+            <span id={calendarDescId} className="khairn-row-sub">
+              Read upcoming events on this device only. No cloud calendar login.
+            </span>
+          </div>
+          <Switch
+            id="setting-calendar-enabled"
+            tone="sage"
+            checked={calendarEnabled}
+            aria-labelledby={calendarLabelId}
+            aria-describedby={calendarDescId}
+            onChange={(next) => onUpdateSettings({ calendarEnabled: next })}
+          />
+        </div>
+
+        {calendarEnabled && (
+          <>
+            <div className="khairn-settings-row">
+              <div className="khairn-row-info">
+                <span id={calendarTitleLabelId} className="khairn-row-title">
+                  Use calendar titles for new meetings
+                </span>
+                <span id={calendarTitleDescId} className="khairn-row-sub">
+                  Pre-fill untitled calls and improve name spelling from attendees.
+                </span>
+              </div>
+              <Switch
+                id="setting-calendar-autotitle"
+                tone="periwinkle"
+                checked={calendarAutoTitle}
+                aria-labelledby={calendarTitleLabelId}
+                aria-describedby={calendarTitleDescId}
+                onChange={(next) => onUpdateSettings({ calendarAutoTitle: next })}
+              />
+            </div>
+
+            {isMacHost && onConnectMacosCalendar && (
+              <div className="khairn-settings-row">
+                <div className="khairn-row-info">
+                  <span className="khairn-row-title">macOS Calendar</span>
+                  <span className="khairn-row-sub">
+                    {macosCalendarPermission === "authorized"
+                      ? "Connected to local macOS Calendar cache."
+                      : macosCalendarPermission === "denied"
+                        ? "Access denied in System Settings > Privacy & Security > Calendars."
+                        : "Reads events already synced to this Mac."}
+                  </span>
+                </div>
+                {macosCalendarPermission === "authorized" ? (
+                  <span className="khairn-badge khairn-badge-ready">Connected</span>
+                ) : (
+                  <Button variant="default" onClick={onConnectMacosCalendar}>
+                    Connect macOS Calendar
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {calendarSources.map((src) => (
+              <div key={src.id} className="khairn-settings-row">
+                <div className="khairn-row-info">
+                  <span className="khairn-row-title">{src.label}</span>
+                  <span className="khairn-row-sub mono" style={{ fontSize: "11px" }}>
+                    {src.kind === "macosEventKit" ? "System cache" : src.pathOrUrl}
+                  </span>
+                </div>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                  <Switch
+                    tone="sage"
+                    checked={src.enabled}
+                    aria-label={`Use ${src.label}`}
+                    onChange={(enabled) =>
+                      onUpdateSettings({
+                        calendarSources: calendarSources.map((s) =>
+                          s.id === src.id ? { ...s, enabled } : s,
+                        ),
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="khairn-icon-btn"
+                    aria-label={`Remove ${src.label}`}
+                    onClick={() => handleRemoveCalendarSource(src.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <div className="khairn-settings-row" style={{ flexWrap: "wrap", gap: "8px" }}>
+              {onPickCalendarIcs && (
+                <button
+                  type="button"
+                  className="khairn-btn khairn-btn-quiet"
+                  style={{ paddingInlineStart: 0 }}
+                  onClick={() => void handleAddCalendarIcs()}
+                >
+                  + Add .ics file
+                </button>
+              )}
+              <details style={{ width: "100%" }}>
+                <summary
+                  style={{
+                    cursor: "pointer",
+                    fontSize: "12px",
+                    color: "var(--ink-muted)",
+                    paddingBlock: "2px",
+                  }}
+                >
+                  Local loopback URL (Radicale, DavMail)
+                </summary>
+                <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
+                  <input
+                    className="khairn-input"
+                    aria-label="Local calendar loopback URL"
+                    placeholder="http://127.0.0.1:5232/user/cal.ics"
+                    value={calendarLoopbackDraft}
+                    style={{ flex: "1 1 12rem", minWidth: 0 }}
+                    onChange={(e) => {
+                      setCalendarLoopbackDraft(e.target.value);
+                      if (calendarError) setCalendarError(null);
+                    }}
+                  />
+                  <Button variant="default" onClick={() => void handleAddCalendarLoopback()}>
+                    Add
+                  </Button>
+                </div>
+              </details>
+              {calendarError && (
+                <div role="alert" style={{ fontSize: "12px", color: "var(--coral)", width: "100%" }}>
+                  {calendarError}
+                </div>
+              )}
+              {calendarStatusMsg && !calendarError && (
+                <div role="status" style={{ fontSize: "12px", color: "var(--sage-text)", width: "100%" }}>
+                  {calendarStatusMsg}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 5. Local AI mode */}
       <div id="local-models-section" className="khairn-settings-section" style={{ gap: "14px" }}>
         <div className="khairn-settings-heading">
           <span>Local AI mode</span>

@@ -1,6 +1,7 @@
 import { callIpc, subscribeIpc } from "./client";
 import type {
   AutoRecordMode,
+  CalendarSourceConfig,
   HardwareProfile,
   HardwareProfileProbe,
   ImportedModelResponse,
@@ -35,6 +36,10 @@ let fallbackSettings: UserSettings = {
   ],
   suppressedApps: [],
   followDeviceSwitches: true,
+  calendarEnabled: false,
+  calendarAutoTitle: true,
+  calendarSources: [],
+  diarizationEnabled: true,
 };
 
 function buildFallbackStatus(): RuntimeStatus {
@@ -67,6 +72,10 @@ export async function updateSettings(input: {
   watchedApps?: WatchedAppRule[];
   suppressedApps?: string[];
   followDeviceSwitches?: boolean;
+  calendarEnabled?: boolean;
+  calendarAutoTitle?: boolean;
+  calendarSources?: CalendarSourceConfig[];
+  diarizationEnabled?: boolean;
 }): Promise<UserSettings> {
   return callIpc<UserSettings>(
     "settings_update",

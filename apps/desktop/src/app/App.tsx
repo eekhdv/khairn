@@ -42,6 +42,7 @@ import {
   listKbSources,
   listMeetings,
   listTranscript,
+  listUpcomingCalendarEvents,
   onAudioLevels,
   onAutoRecordPrompt,
   onAutoRecordState,
@@ -64,11 +65,13 @@ import {
   openModelsFolder,
   parseIpcError,
   pauseMeeting,
+  pickCalendarIcsPath,
   pickKbPath,
   pinContextCard,
   reindexKbSource,
   removeKbSource,
   renameMeeting,
+  requestMacosCalendarAccess,
   resumeMeeting,
   revealSavedMarkdownFile,
   saveNotesMarkdownFile,
@@ -84,12 +87,15 @@ import {
   unsuppressAutoRecordApp,
   updateSettings,
   upsertShorthandBlock,
+  validateCalendarSource,
 } from "@/shared/api";
 import type {
   AudioLevels,
   AutoRecordMode,
   AutoRecordPromptPayload,
   AutoRecordStatus,
+  CalendarEvent,
+  CalendarSourceConfig,
   CaptureMode,
   ContextCard,
   EnhancedBlock,
@@ -218,6 +224,10 @@ export function App() {
   const [profilePacks, setProfilePacks] = useState<ProfilePackStatus[]>([]);
   const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null);
   const [isInstallingModel, setIsInstallingModel] = useState(false);
+  const [nextCalendarEvent, setNextCalendarEvent] = useState<CalendarEvent | null>(null);
+  const [macosCalendarPerm, setMacosCalendarPerm] = useState<
+    "authorized" | "notDetermined" | "denied" | "unsupported"
+  >("unsupported");
   const enhanceTimerRef = useRef<number | null>(null);
   const themeInitializedRef = useRef(false);
 
@@ -383,6 +393,29 @@ export function App() {
   const isRecording = activeMeeting?.state === "recording";
   const isPaused = activeMeeting?.state === "paused";
   const isActiveSession = isRecording || isPaused;
+
+  useEffect(() => {
+    if (!settings.calendarEnabled) {
+      setNextCalendarEvent(null);
+      return;
+    }
+    let mounted = true;
+    const pollCalendar = () => {
+      void listUpcomingCalendarEvents(24)
+        .then((res) => {
+          if (!mounted) return;
+          setNextCalendarEvent(res.nextEvent);
+          setMacosCalendarPerm(res.macosPermission);
+        })
+        .catch(() => {});
+    };
+    pollCalendar();
+    const timer = window.setInterval(pollCalendar, 60_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+    };
+  }, [settings.calendarEnabled, settings.calendarSources]);
   useEffect(() => {
     if (section !== "settings" || isActiveSession) {
       setMicMeterRms(0);
@@ -730,7 +763,7 @@ export function App() {
     };
   }, []);
 
-  const handleStart = async () => {
+  const handleStart = async (titleOverride?: string) => {
     setCaptureError(null);
     const current = activeMeetingRef.current;
     const isUnrecordedDraft = Boolean(
@@ -739,10 +772,14 @@ export function App() {
         current.segmentCount === 0 &&
         segments.length === 0,
     );
+    const startTitle = titleOverride?.trim() || title;
+    if (titleOverride?.trim()) {
+      setTitle(titleOverride.trim());
+    }
     preCallDraftLinesRef.current = shorthandRef.current.map((b) => b.text);
     try {
       const started = await startMeeting({
-        title,
+        title: startTitle,
         captureMode,
         resumeDraftMeetingId: isUnrecordedDraft && current ? current.id : undefined,
         triggerSource: "manual",
@@ -1145,8 +1182,19 @@ export function App() {
     watchedApps?: WatchedAppRule[];
     suppressedApps?: string[];
     followDeviceSwitches?: boolean;
+    calendarEnabled?: boolean;
+    calendarAutoTitle?: boolean;
+    calendarSources?: CalendarSourceConfig[];
+    diarizationEnabled?: boolean;
   }) => {
     setSettings(await updateSettings(patch));
+  };
+
+  const handleConnectMacosCalendar = async () => {
+    const res = await requestMacosCalendarAccess();
+    setMacosCalendarPerm(res.macosPermission);
+    setNextCalendarEvent(res.nextEvent);
+    setSettings(await getSettings());
   };
 
   const handleUnsuppressApp = async (appId: string) => {
@@ -1344,10 +1392,12 @@ export function App() {
           elapsedMs={elapsedMs}
           showModelWarning={showModelWarning}
           lastMeeting={lastMeeting}
+          nextEvent={nextCalendarEvent}
           onStop={() => void handleStop()}
           onToggleSidebar={() => setSidebarExpanded((v) => !v)}
           onOpenModelsSettings={() => selectSection("settings")}
           onOpenLastMeeting={(id) => void handleOpenLastMeeting(id)}
+          onStartCalendarEvent={(ev) => void handleStart(ev.title)}
           onToggleQa={() => setQaOpen((v) => !v)}
         />
       }
@@ -1476,7 +1526,11 @@ export function App() {
           installProgress={installProgress}
           isInstallingModel={isInstallingModel}
           micMeterRms={isRecording ? levels.micRms : micMeterRms}
+          macosCalendarPermission={macosCalendarPerm}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
+          onConnectMacosCalendar={() => void handleConnectMacosCalendar()}
+          onPickCalendarIcs={async () => (await pickCalendarIcsPath()).path}
+          onValidateCalendarSource={(kind, pathOrUrl) => validateCalendarSource(kind, pathOrUrl)}
           onUnsuppressApp={(appId) => void handleUnsuppressApp(appId)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
           onInstallProfile={(p) => void handleInstallProfile(p)}

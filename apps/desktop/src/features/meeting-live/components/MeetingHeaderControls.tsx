@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { MeetingSummary } from "@/shared/api/types";
+import type { CalendarEvent, MeetingSummary } from "@/shared/api/types";
 import {
   formatDuration,
   formatElapsed,
@@ -21,10 +21,12 @@ interface MeetingHeaderControlsProps {
   elapsedMs: number;
   showModelWarning?: boolean;
   lastMeeting?: MeetingSummary | null;
+  nextEvent?: CalendarEvent | null;
   onStop: () => void;
   onToggleSidebar: () => void;
   onOpenModelsSettings?: () => void;
   onOpenLastMeeting?: (meetingId: string) => void;
+  onStartCalendarEvent?: (event: CalendarEvent) => void;
   onToggleQa?: () => void;
 }
 
@@ -93,6 +95,14 @@ function shortDate(timestampMs: number): string {
   );
 }
 
+function shortTime(timestampMs: number): string {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(timestampMs));
+}
+
 export function MeetingHeaderControls({
   activeSection = "live",
   sidebarOpen = false,
@@ -102,28 +112,33 @@ export function MeetingHeaderControls({
   elapsedMs,
   showModelWarning = false,
   lastMeeting = null,
+  nextEvent = null,
   onStop,
   onToggleSidebar,
   onOpenModelsSettings,
   onOpenLastMeeting,
+  onStartCalendarEvent,
   onToggleQa,
 }: MeetingHeaderControlsProps) {
   const [lastOpen, setLastOpen] = useState(false);
+  const [nextOpen, setNextOpen] = useState(false);
   const actionsRef = useRef<HTMLDivElement | null>(null);
 
   const sidebarShortcut = isMac ? "⌘\\" : "Ctrl+\\";
   const askShortcut = isMac ? "⌘K" : "Ctrl+K";
 
   useEffect(() => {
-    if (!lastOpen) return;
+    if (!lastOpen && !nextOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       if (actionsRef.current && !actionsRef.current.contains(event.target as Node)) {
         setLastOpen(false);
+        setNextOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setLastOpen(false);
+        setNextOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -132,7 +147,7 @@ export function MeetingHeaderControls({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [lastOpen]);
+  }, [lastOpen, nextOpen]);
 
   const lastDuration = lastMeeting
     ? formatDuration(
@@ -186,6 +201,77 @@ export function MeetingHeaderControls({
       </div>
 
       <div className="khairn-topbar-actions" ref={actionsRef}>
+        {nextEvent && !isRecording && !isPaused && (
+          <>
+            <button
+              type="button"
+              className="khairn-last-strip khairn-next-strip"
+              aria-expanded={nextOpen}
+              aria-label={`Next meeting: ${nextEvent.title} at ${shortTime(nextEvent.startMs)}`}
+              onClick={() => {
+                setLastOpen(false);
+                setNextOpen((v) => !v);
+              }}
+            >
+              <span className="khairn-led-dot" aria-hidden="true" />
+              <span className="khairn-last-strip-label">Next:</span>
+              <span className="khairn-next-title">{nextEvent.title}</span>
+              <span className="mono">{shortTime(nextEvent.startMs)}</span>
+            </button>
+
+            {nextOpen && (
+              <div
+                className="khairn-popover khairn-popover-down-right"
+                role="dialog"
+                aria-label="Upcoming calendar event"
+              >
+                <div className="khairn-popover-header">
+                  <span>{nextEvent.sourceLabel}</span>
+                  <span className="mono">
+                    {shortTime(nextEvent.startMs)}–{shortTime(nextEvent.endMs)}
+                  </span>
+                </div>
+                <div style={{ padding: "8px 10px 10px", display: "grid", gap: "6px" }}>
+                  <div style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--ink-primary)" }}>
+                    {nextEvent.title}
+                  </div>
+                  {nextEvent.attendees.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                      {nextEvent.attendees.slice(0, 6).map((person) => (
+                        <span
+                          key={person}
+                          style={{
+                            fontSize: "11px",
+                            padding: "2px 7px",
+                            borderRadius: "var(--radius-pill)",
+                            background: "var(--hover-tint)",
+                            color: "var(--ink-secondary)",
+                          }}
+                        >
+                          {person}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {onStartCalendarEvent && (
+                  <button
+                    type="button"
+                    className="khairn-source-option"
+                    onClick={() => {
+                      setNextOpen(false);
+                      onStartCalendarEvent(nextEvent);
+                    }}
+                  >
+                    <span>Start recording</span>
+                    <span style={{ color: "var(--sage-text)" }} aria-hidden="true">→</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
         {lastMeeting && lastStripMeta && onOpenLastMeeting && (
           <>
             <button
@@ -193,7 +279,10 @@ export function MeetingHeaderControls({
               className="khairn-last-strip"
               aria-expanded={lastOpen}
               aria-label={`Last meeting: ${lastStripMeta}`}
-              onClick={() => setLastOpen((v) => !v)}
+              onClick={() => {
+                setNextOpen(false);
+                setLastOpen((v) => !v);
+              }}
             >
               <span className="khairn-last-strip-label">Last:</span>
               <span className="mono">{lastStripMeta}</span>

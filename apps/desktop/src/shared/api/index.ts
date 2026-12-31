@@ -1,6 +1,7 @@
 export { formatIpcError, parseIpcError } from "./client";
 export * from "./types";
 export * from "./auto-record";
+export * from "./calendar";
 export * from "./meeting";
 export * from "./history";
 export * from "./transcript";
