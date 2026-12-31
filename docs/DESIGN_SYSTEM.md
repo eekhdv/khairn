@@ -24,10 +24,12 @@ The interface follows a tactile desktop instrument direction inspired by Apple H
 - **Floating Frosted Pebble Dock**: Anchored bottom-center on `Meeting`, morphing cleanly between states:
   - **Idle**: `[ Record ] [ Mic + System ] [ Auto ]` (shortcut keycap shown above `560px`).
   - **Armed**: Subtle lavender-sage under-dock wash, `Watching` sage chip, manual `Record` stays clickable.
-  - **Recording**: `[ Stop ]  04:23  [3-stone cairn meter]  [ N seg ]  [ Discard ]`, with clickable segment pill toggling inline live transcript.
+  - **Recording**: `[ Stop ]  [ Pause ]  04:23  [3-stone cairn meter]  [ N seg ]  [ Discard ]`, with clickable segment pill toggling inline live transcript.
+  - **Paused**: `[ Resume ]  [ Stop ]  04:23  Paused  [resting cairn meter]  [ N seg ]  [ Discard ]`, with periwinkle under-dock wash and rail LED.
   - **Saving**: Inline spinner (`Saving`) then checkmark (`Saved`) inside the primary button before returning calmly to the fresh `Meeting` sheet.
 - **Ending grace banner**: When an auto-recorded call disconnects, float a quiet pill above the dock: `Call ended · Wrapping up in 20s` with `Keep recording` and `Stop now`.
-- **Quiet `Last` header strip**: Show `Last: Dec 29 · 0:09 ->` in the top bar with a frosted popover (`Open in History ->`), using short-clip and refusal guards so verbose LLM refusal prose never leaks into the preview.
+- **Quiet `Last` and `Next` header strips**: Show `Last: Dec 29 · 0:09 ->` in the top bar with a frosted popover (`Open in History ->`), using short-clip and refusal guards so verbose LLM refusal prose never leaks into the preview. When local calendar sync is enabled and a timed event is active or starts within 30 minutes, show a quiet `Next: <Title> · 14:00` chip beside `Last:` with attendee pills and a `Start recording` action.
+- **Inline speaker rename popover**: Clicking a remote speaker label (`Speaker 1`, `Speaker 2`) in live captions or History opens a frosted rename popover with one-click attendee suggestions from the linked calendar event. `You` always stays fixed.
 
 ### Rule 2: Collapsible `56px` icon rail and split-screen layout
 ```text

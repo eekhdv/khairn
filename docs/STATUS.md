@@ -2,8 +2,8 @@
 
 > **Living Docs Role: STATUS** — Tracks current phase, roadmap milestones, active blockers, and intentionally removed paths (so AI agents do not recreate them).
 
-**Last Updated**: 2026-12-30
-**Current Phase**: **v0.6.0 Ready** (Auto-Record metadata call detection, 3-state tray, and tactile Warm Chalk / Matte Graphite redesign)
+**Last Updated**: 2026-12-31
+**Current Phase**: **v0.7.0 Ready** (Recording Pause/Resume, pure-Rust remote speaker diarization, and zero-cloud local calendar sync)
 
 ---
 
@@ -22,7 +22,8 @@
 | **v0.4.0** | Native local embeddings: `llama-embedding` with `EmbeddingGemma` (`Q8_0`), bundled packs, and auto-reindex on model change ([#1](https://github.com/eekhdv/khairn/issues/1), [#2](https://github.com/eekhdv/khairn/issues/2), [#3](https://github.com/eekhdv/khairn/issues/3)) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (124/124 passed, 0 warnings), `pnpm typecheck/test/build` (22/22, 51/51), `docs/releases/v0.4.0.tdd.md` |
 | **v0.5.0** | Fast EN/RU speech backend: benchmark `tinyasr`, `Parakeet TDT 0.6B v3`, and `whisper.cpp` (`ADR-0009`), wire `tinyasr` streaming into Lite and Balanced packs ([#4](https://github.com/eekhdv/khairn/issues/4), [#5](https://github.com/eekhdv/khairn/issues/5)) | **Complete** | `check-boundaries.sh` (7/7), `cargo fmt/clippy/test` (148/148 passed, 0 warnings in Khairn crates), `pnpm typecheck/test/build` (22/22, 52/52), `docs/releases/v0.5.0.tdd.md` |
 | **v0.6.0** | Metadata-only call detection, Auto-Record state machine, 3-state system tray, floating call toast, staged WAV discard, and tactile Warm Chalk / Matte Graphite UI redesign (`ADR-0010`, `ADR-0011`, [#6](https://github.com/eekhdv/khairn/issues/6)) | **Complete** | `check-boundaries.sh`, `verify-*-packaging.sh`, `cargo fmt/clippy/test`, `pnpm typecheck/test/build`, `docs/releases/v0.6.0.tdd.md` |
-| **v0.7.0** | Multi-speaker remote diarization ("Remote A/B"), optional local calendar (`.ics` / CalDAV) sync, and recording Pause/Resume fast-follow ([#7](https://github.com/eekhdv/khairn/issues/7), [#8](https://github.com/eekhdv/khairn/issues/8)) | Planned | Separate ADRs before implementation |
+| **v0.7.0** | Recording Pause/Resume with stream release, pure-Rust `tract-onnx` remote speaker diarization + rename, and zero-cloud local calendar sync (`ADR-0012`, `ADR-0013`, [#7](https://github.com/eekhdv/khairn/issues/7), [#8](https://github.com/eekhdv/khairn/issues/8)) | **Complete** | `check-boundaries.sh`, `verify-*-packaging.sh`, `cargo fmt/clippy/test`, `pnpm typecheck/test/build`, `docs/releases/v0.7.0.tdd.md` |
+| **v0.8.0** | Custom summary templates, faster long-meeting review, and monthly/yearly calendar recurrence | Planned | Separate ADR if new dependency introduced |
 
 ---
 

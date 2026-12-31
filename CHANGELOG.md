@@ -2,6 +2,24 @@
 
 Release notes for Khairn. Every version is also published under GitHub Releases.
 
+## [0.7.0] - 2026-12-31
+
+Khairn can now pause and resume recordings without keeping your microphone open, label different people on the other side of a call, and read upcoming meetings from your local calendar.
+
+### Added
+
+- Recording Pause and Resume (`Cmd+Shift+R` on Mac, `Ctrl+Shift+R` on Linux, inside the Pebble Dock, Quick Notes, and the menu bar or system tray). Pausing closes the OS audio stream so the Mac orange mic indicator turns off, freezes the timer, keeps Auto-Record from ending the call while paused, and excludes paused time from saved WAV files and meeting durations.
+- Remote speaker separation (`ADR-0012`, `#7`). Channel 0 stays pinned to `You`. When the optional 25 MB `wespeaker_en_voxceleb_resnet34_LM.onnx` model is installed, Khairn clusters remote call audio on your device in pure Rust (`tract-onnx`) into `Speaker 1`, `Speaker 2`, and up. Click any remote speaker label in live captions or History to rename it. Custom names carry into summaries, enhanced notes, and Markdown exports.
+- Local calendar sync (`ADR-0013`, `#8`). Opt in under Settings to read local `.ics` files or folders (including daily and weekly recurring meetings, `EXDATE`, `VTIMEZONE`, and attendee names), a local loopback calendar URL (`127.0.0.1`, `::1`, or `unix:///`), or macOS Calendar's local cache via EventKit (permission is only requested when you click Connect macOS Calendar). Cloud calendar URLs are rejected.
+- Quiet `Next:` header chip showing a meeting that is running or starts within 30 minutes, with a popover to start recording pre-titled for that event. Matching events also fill in untitled or auto-recorded meeting titles, help spell attendee names during transcription, and suggest attendees when renaming speakers.
+- SQLite migration `0007_pause_speakers_calendar.sql` adding `is_paused`, `active_duration_ms`, `calendar_event_uid`, `calendar_attendees_json`, `transcript_segments.speaker_id`, `meeting_speakers`, and calendar/diarization settings columns.
+- Cross-crate offline integration suite `tests/integration/v070_workflow_test.rs`.
+
+### Changed
+
+- Lite, Balanced, and Pro model packs now include the shared 25 MB speaker separation model (`wespeaker_en_voxceleb_resnet34_LM.onnx`). If you skip it, remote lines continue to show as `Remote`.
+- System tray adds a periwinkle dot while paused and a `Pause` / `Resume` action above `Stop & Save`.
+
 ## [0.6.0] - 2026-12-30
 
 Auto-Record detects calls from OS audio stream metadata with zero idle mic capture, pairs with a 3-state system tray and non-focus-stealing call toast, and introduces a tactile Warm Chalk and Matte Graphite redesign built for split-screen use.

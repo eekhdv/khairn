@@ -195,9 +195,10 @@ erDiagram
 
 | Table | Purpose | Key Invariants |
 |---|---|---|
-| `app_settings` | User preferences (`retain_audio_by_default`, `theme`, `active_profile`, `loopback_endpoint`, `stt_language`, `open_quick_notes_on_record`, `auto_record_enabled`, `auto_record_mode`, `auto_record_grace_secs`, `watched_apps_json`, `suppressed_apps_json`, `follow_device_switches`) | Auto-Record defaults to off and `ask` mode; grace period normalizes to `0/15/20/30` s; loopback enforced |
-| `meetings` | Meeting metadata, start/end epoch ms, profile used, `audio_retained`, `audio_path`, `trigger_source`, `detected_app` | Active WAVs stage in `$XDG_CACHE_HOME/khairn/staging/` and promote to `recordings/` on Stop or delete with zero trace on Discard |
-| `transcript_segments` | Ordered transcript chunks with `speaker` (`self_user` / `remote_participants`), `start_ms`, `end_ms`, `is_final` | Monotonic session clock; `Partial` replaced cleanly by `Final`; remote diarization deferred post-v1 |
+| `app_settings` | User preferences (`retain_audio_by_default`, `theme`, `active_profile`, `loopback_endpoint`, `stt_language`, `open_quick_notes_on_record`, `auto_record_enabled`, `auto_record_mode`, `auto_record_grace_secs`, `watched_apps_json`, `suppressed_apps_json`, `follow_device_switches`, `calendar_enabled`, `calendar_auto_title`, `calendar_sources_json`, `diarization_enabled`) | Auto-Record and Calendar default off; grace period normalizes to `0/15/20/30` s; loopback enforced on inference and calendar URLs |
+| `meetings` | Meeting metadata, start/end epoch ms, `is_paused`, `active_duration_ms`, profile used, `audio_retained`, `audio_path`, `trigger_source`, `detected_app`, `calendar_event_uid`, `calendar_attendees_json` | Active WAVs stage in `$XDG_CACHE_HOME/khairn/staging/` and release OS streams on Pause |
+| `transcript_segments` | Ordered transcript chunks with `speaker` (`self_user` / `remote_participants`), nullable `speaker_id`, `start_ms`, `end_ms`, `is_final` | Monotonic active clock; channel 0 stays pinned to `You` while `speaker_id` maps remote clusters |
+| `meeting_speakers` | Per-meeting custom display labels (`meeting_id`, `speaker_id`, `label`) | Default labels `Speaker 1`, `Speaker 2`; `INSERT OR IGNORE` preserves user renames across live diarization |
 | `note_documents` | Root note container per meeting | 1:1 with `meetings` |
 | `shorthand_blocks` | Layer 0: exact user-typed shorthand text & ordering | **Immutable to AI** — only user IPC commands mutate rows |
 | `enhanced_blocks` | Layer 1: AI expansion linked to `shorthand_block_id`, revision, `model_id`, serialized diff ops | Regeneratable without ever touching Layer 0 |
@@ -227,7 +228,7 @@ Because contributors and CI runners may operate on **macOS** or **headless Linux
 |---|---|---|
 | Add or change a domain entity, ID, or trait | `crates/khairn-domain/src/` | `cargo test -p khairn-domain` |
 | PipeWire, PulseAudio, VAD framing, echo-cancel, WAV replay | `crates/khairn-audio/src/` | `cargo test -p khairn-audio` |
-| Streaming ASR, `whisper.cpp`, partial/final transcript logic | `crates/khairn-stt/src/` | `cargo test -p khairn-stt` |
+| Streaming ASR, `whisper.cpp`, `tract-onnx` speaker diarizer, partial/final logic | `crates/khairn-stt/src/` | `cargo test -p khairn-stt` |
 | Priority scheduler, loopback Ollama, `llama.cpp`, LiteRT-LM | `crates/khairn-inference/src/` | `cargo test -p khairn-inference` |
 | `inotify` watcher, PDF/DOCX/MD parsers, chunking, RRF RAG | `crates/khairn-rag/src/` | `cargo test -p khairn-rag` |
 | Hybrid note AST, diff algorithm, prompt templates, citations | `crates/khairn-notes/src/` | `cargo test -p khairn-notes` |

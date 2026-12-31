@@ -28,7 +28,7 @@
 | Domain error enum | `crates/khairn-domain/src/` | `errors.rs` | One typed `thiserror` enum per capability |
 | Audio backend adapter / detector / mic meter | `crates/khairn-audio/src/` | `<backend>_adapter.rs`, `call_detector.rs`, `mic_meter.rs` | Gate OS deps with `#[cfg(target_os = ...)]` |
 | macOS CoreAudio Tap sidecar | `crates/khairn-audio/macos/` | `khairn_audio_tap.swift` | Built via `scripts/build-macos-audio-tap.sh` |
-| STT engine adapter / VAD / metrics | `crates/khairn-stt/src/` | `<engine>_adapter.rs` / `vad_gate.rs` / `metrics.rs` | Implement `SttEngine` (and optional `StreamingSttSession`) from `khairn-domain` |
+| STT engine adapter / VAD / fbank / diarizer / metrics | `crates/khairn-stt/src/` | `<engine>_adapter.rs` / `vad_gate.rs` / `fbank.rs` / `diarizer.rs` / `metrics.rs` | Implement `SttEngine` (and optional `StreamingSttSession`) from `khairn-domain` |
 | LLM / embedding runtime adapter | `crates/khairn-inference/src/` | `<runtime>_adapter.rs` (e.g. `ollama_loopback_adapter.rs`, `llama_cpp_adapter.rs`, `litert_adapter.rs`) | Implement `LlmEngine` / `EmbeddingEngine` |
 | Inference scheduler / loopback guard | `crates/khairn-inference/src/` | `scheduler.rs`, `loopback_guard.rs` | Unit-test pre-emption & non-loopback rejection |
 | Document / image / slide parser | `crates/khairn-rag/src/parsers/` | `<format>_parser.rs` (e.g. `pdf_parser.rs`, `markdown_parser.rs`) | Register in `parsers/mod.rs`; emit `modality` tag |
@@ -40,7 +40,7 @@
 | XDG / Secret Service path resolver | `crates/khairn-storage/src/` | `paths.rs`, `secrets.rs` | Respect `$XDG_*_HOME/khairn` |
 | Tauri IPC command handler | `apps/desktop/src-tauri/src/commands/` | `<domain>.rs` (e.g. `meeting.rs`, `history.rs`, `settings.rs`) | Register in `main.rs` / `lib.rs` + update `docs/IPC_CONTRACTS.md` |
 | Tauri event emitter | `apps/desktop/src-tauri/src/` | `events.rs` | Channel string must match `khairn://<domain>/<event>` |
-| Tauri composition root / tray / windows | `apps/desktop/src-tauri/src/` | `app_state.rs`, `auto_record.rs`, `tray.rs`, `quick_notes_window.rs`, `call_toast_window.rs`, `lib.rs` | Wire concrete adapters to domain traits |
+| Tauri composition root / tray / windows | `apps/desktop/src-tauri/src/` | `app_state.rs`, `auto_record.rs`, `calendar.rs`, `tray.rs`, `quick_notes_window.rs`, `call_toast_window.rs`, `lib.rs` | Wire concrete adapters to domain traits |
 | Frontend root shell / router / providers | `apps/desktop/src/app/` | `App.tsx`, `providers.tsx`, `routes.tsx` | Named exports only |
 | Feature UI component | `apps/desktop/src/features/<feature>/components/` | `PascalCase.tsx` (`meeting-live`, `meeting-history`, `hybrid-notes`, `context-cards`, `live-qa`, `knowledge-base`, `models-settings`) | Re-export public API from feature `index.ts`; obey `DESIGN_SYSTEM.md` |
 | Feature hook | `apps/desktop/src/features/<feature>/hooks/` | `useCamelCase.ts` (e.g. `useLiveTranscript.ts`) | Only used inside feature or via `index.ts` |
