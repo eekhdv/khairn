@@ -69,9 +69,16 @@ pub fn synthesize_meeting_summary(
         for seg in segments {
             let mins = seg.start_ms.max(0) / 60_000;
             let secs = (seg.start_ms.max(0) / 1_000) % 60;
+            let label = if seg.speaker == khairn_domain::Speaker::SelfUser {
+                "You"
+            } else {
+                seg.speaker_label
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| seg.speaker.display_label())
+            };
             prompt.push_str(&format!(
-                "[{mins:02}:{secs:02}] {}: {}\n",
-                seg.speaker.display_label(),
+                "[{mins:02}:{secs:02}] {label}: {}\n",
                 seg.text.trim()
             ));
         }
@@ -153,7 +160,15 @@ pub fn synthesize_enhanced_block(
     let mut prompt_lines = Vec::with_capacity(segments.len());
     let mut source_segment_ids = Vec::with_capacity(segments.len());
     for seg in segments {
-        prompt_lines.push(format!("- [{}] {}", seg.speaker.display_label(), seg.text));
+        let label = if seg.speaker == khairn_domain::Speaker::SelfUser {
+            "You"
+        } else {
+            seg.speaker_label
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| seg.speaker.display_label())
+        };
+        prompt_lines.push(format!("- [{label}] {}", seg.text));
         source_segment_ids.push(seg.id.clone());
     }
 

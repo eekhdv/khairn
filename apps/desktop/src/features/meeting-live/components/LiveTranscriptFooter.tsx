@@ -1,4 +1,5 @@
 import type { AudioLevels, TranscriptSegment } from "@/entities/meeting";
+import { SpeakerLabelChip } from "@/entities/meeting";
 import { formatElapsed, pluralize } from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
 
@@ -7,6 +8,9 @@ interface LiveTranscriptFooterProps {
   levels: AudioLevels;
   isOpen: boolean;
   sttReady?: boolean;
+  calendarAttendees?: string[];
+  existingSpeakerLabels?: string[];
+  onRenameSpeaker?: (speakerId: string, label: string) => void;
   onToggle: () => void;
   onOpenSettings?: () => void;
 }
@@ -31,6 +35,9 @@ export function LiveTranscriptFooter({
   levels,
   isOpen,
   sttReady = true,
+  calendarAttendees = [],
+  existingSpeakerLabels = [],
+  onRenameSpeaker,
   onToggle,
   onOpenSettings,
 }: LiveTranscriptFooterProps) {
@@ -107,9 +114,15 @@ export function LiveTranscriptFooter({
                   >
                     {formatElapsed(seg.startMs)}
                   </span>
-                  <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "54px", flexShrink: 0 }}>
-                    {seg.speaker === "selfUser" ? "You" : "Remote"}
-                  </span>
+                  <SpeakerLabelChip
+                    speaker={seg.speaker}
+                    speakerId={seg.speakerId}
+                    speakerLabel={seg.speakerLabel}
+                    calendarAttendees={calendarAttendees}
+                    existingLabels={existingSpeakerLabels}
+                    minWidth="62px"
+                    onRename={onRenameSpeaker}
+                  />
                   <span
                     data-partial={seg.isFinal ? undefined : "true"}
                     style={{

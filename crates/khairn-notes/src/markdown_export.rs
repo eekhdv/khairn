@@ -114,10 +114,17 @@ pub fn export_meeting_markdown(
         let mut ordered_segs: Vec<&TranscriptSegment> = segments.iter().collect();
         ordered_segs.sort_by_key(|s| s.start_ms);
         for seg in ordered_segs {
+            let label = if seg.speaker == khairn_domain::Speaker::SelfUser {
+                "You"
+            } else {
+                seg.speaker_label
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| seg.speaker.display_label())
+            };
             out.push_str(&format!(
-                "- **[{}] {}**: {}\n",
+                "- **[{}] {label}**: {}\n",
                 format_mm_ss(seg.start_ms),
-                seg.speaker.display_label(),
                 seg.text.trim()
             ));
         }

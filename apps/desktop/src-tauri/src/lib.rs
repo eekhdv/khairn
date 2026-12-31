@@ -221,6 +221,7 @@ pub fn run() {
             commands::meeting::meeting_focus_main,
             commands::meeting::meeting_create_draft,
             commands::meeting::meeting_rename,
+            commands::meeting::meeting_rename_speaker,
             commands::meeting::meeting_list,
             commands::meeting::meeting_get,
             commands::meeting::meeting_delete,

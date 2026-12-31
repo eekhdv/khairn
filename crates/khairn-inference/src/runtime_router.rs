@@ -21,6 +21,8 @@ pub struct RuntimeStatus {
     pub stt_ready: bool,
     pub llm_ready: bool,
     pub embedder_ready: bool,
+    #[serde(default)]
+    pub diarizer_ready: bool,
     pub scheduler_depth: usize,
     pub scheduler: SchedulerSnapshot,
 }

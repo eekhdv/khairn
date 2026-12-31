@@ -370,6 +370,9 @@ export function SettingsView({
     if (llmInstalled && embeddingInstalled && !sttInstalled) {
       return `~${size} remaining · speech model needed (notes & embedding installed)`;
     }
+    if (sttInstalled && llmInstalled && embeddingInstalled && activePack.diarizerInstalled === false) {
+      return `~${size} remaining · speaker separation model needed`;
+    }
     if (sttInstalled) return `~${size} remaining · speech model already installed`;
     if (llmInstalled) return `~${size} remaining · notes model already installed`;
     if (embeddingInstalled) return `~${size} remaining · embedding model already installed`;

@@ -17,9 +17,10 @@ use khairn_inference::{
     find_llama_embedding_binary, probe_hardware, validate_loopback_endpoint, RuntimeStatus,
 };
 use khairn_stt::{
-    default_whisper_filename, discover_parakeet_runtime, discover_tinyasr_runtime,
-    discover_whisper_runtime_for_profile, TINYASR_LID_FILENAME, TINYASR_MODEL_FILENAME,
-    TINYASR_VAD_FILENAME,
+    default_whisper_filename, discover_parakeet_runtime, discover_speaker_model,
+    discover_tinyasr_runtime, discover_whisper_runtime_for_profile,
+    MIN_VALID_SPEAKER_MODEL_BYTES, SPEAKER_MODEL_FILENAME, TINYASR_LID_FILENAME,
+    TINYASR_MODEL_FILENAME, TINYASR_VAD_FILENAME,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -58,6 +59,11 @@ const EMBEDDING_GGUF_URL: &str =
     "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf";
 const EMBEDDING_GGUF_BYTES: u64 = 333_590_944;
 const EMBEDDING_GGUF_SIZE_MB: u64 = 318;
+
+const SPEAKER_MODEL_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx";
+const SPEAKER_MODEL_BYTES: u64 = 26_530_589;
+const SPEAKER_MODEL_SIZE_MB: u64 = 25;
 
 const TINYASR_MODEL_URL: &str =
     "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz";
@@ -285,6 +291,7 @@ pub struct ProfilePackStatus {
     pub stt_installed: bool,
     pub llm_installed: bool,
     pub embedding_installed: bool,
+    pub diarizer_installed: bool,
     pub fully_installed: bool,
     pub total_size_mb: u64,
     pub missing_size_mb: u64,
@@ -338,6 +345,7 @@ fn build_status_from_parts(
         || models_dir
             .join(default_litert_embedding_filename())
             .is_file();
+    let diarizer_ready = discover_speaker_model(models_dir).is_some();
     let snap = scheduler.snapshot();
     RuntimeStatus {
         active_profile: settings.active_profile,
@@ -345,6 +353,7 @@ fn build_status_from_parts(
         stt_ready,
         llm_ready,
         embedder_ready,
+        diarizer_ready,
         scheduler_depth: snap.total,
         scheduler: snap,
     }
@@ -1169,7 +1178,12 @@ pub(crate) fn compute_profile_packs(
                 MIN_VALID_GGUF_BYTES,
             ) || find_embedding_gguf_model(models_dir)
                 .is_some_and(|p| is_valid_local_file(&p, MIN_VALID_GGUF_BYTES)));
-        let total_size_mb = stt_total_mb + spec.llm_size_mb + spec.embedding_size_mb;
+        let diarizer_installed = is_valid_local_file(
+            &models_dir.join(SPEAKER_MODEL_FILENAME),
+            MIN_VALID_SPEAKER_MODEL_BYTES,
+        );
+        let total_size_mb =
+            stt_total_mb + spec.llm_size_mb + spec.embedding_size_mb + SPEAKER_MODEL_SIZE_MB;
         let llm_missing_mb = if llm_installed {
             0
         } else {
@@ -1184,14 +1198,27 @@ pub(crate) fn compute_profile_packs(
             spec.embedding_size_mb
                 .saturating_sub(partial / (1024 * 1024))
         };
+        let diarizer_missing_mb = if diarizer_installed {
+            0
+        } else {
+            let partial = part_file_bytes(models_dir, SPEAKER_MODEL_FILENAME, SPEAKER_MODEL_BYTES);
+            SPEAKER_MODEL_SIZE_MB.saturating_sub(partial / (1024 * 1024))
+        };
         ProfilePackStatus {
             profile: spec.profile,
             stt_installed,
             llm_installed,
             embedding_installed,
-            fully_installed: stt_installed && llm_installed && embedding_installed,
+            diarizer_installed,
+            fully_installed: stt_installed
+                && llm_installed
+                && embedding_installed
+                && diarizer_installed,
             total_size_mb,
-            missing_size_mb: stt_missing_mb + llm_missing_mb + embedding_missing_mb,
+            missing_size_mb: stt_missing_mb
+                + llm_missing_mb
+                + embedding_missing_mb
+                + diarizer_missing_mb,
         }
     })
     .collect()
@@ -1481,6 +1508,27 @@ pub async fn models_install_profile(
                 &worker_cancel,
             )?;
 
+            if worker_cancel.load(Ordering::Acquire) {
+                return Err(cancelled_error());
+            }
+
+            if !is_valid_local_file(
+                &models_dir.join(SPEAKER_MODEL_FILENAME),
+                MIN_VALID_SPEAKER_MODEL_BYTES,
+            ) {
+                download_model_file(
+                    &worker_app,
+                    &worker_target,
+                    &models_dir,
+                    SPEAKER_MODEL_FILENAME,
+                    "speaker separation model",
+                    SPEAKER_MODEL_URL,
+                    SPEAKER_MODEL_BYTES,
+                    MIN_VALID_SPEAKER_MODEL_BYTES,
+                    &worker_cancel,
+                )?;
+            }
+
             let latest_settings = db.get_settings()?;
             emit_models_status(
                 &worker_app,
@@ -1489,7 +1537,8 @@ pub async fn models_install_profile(
             Ok(ModelInstallResponse {
                 installed: true,
                 target: worker_target,
-                message: "Local speech, notes, and embedding models are ready.".to_owned(),
+                message: "Local speech, notes, embedding, and speaker models are ready."
+                    .to_owned(),
                 installed_path: Some(models_dir.to_string_lossy().into_owned()),
             })
         })
@@ -1672,9 +1721,10 @@ mod tests {
         for (name, len) in [
             (lite_spec.llm_filename, MIN_VALID_GGUF_BYTES),
             (lite_spec.embedding_filename, MIN_VALID_GGUF_BYTES),
+            (SPEAKER_MODEL_FILENAME, MIN_VALID_SPEAKER_MODEL_BYTES),
         ] {
             let Ok(file) = std::fs::File::create(dir.path().join(name)) else {
-                panic!("create gguf failed");
+                panic!("create model file failed");
             };
             assert!(file.set_len(len).is_ok());
         }
@@ -1683,12 +1733,13 @@ mod tests {
         assert!(packs[0].stt_installed);
         assert!(packs[0].llm_installed);
         assert!(packs[0].embedding_installed);
+        assert!(packs[0].diarizer_installed);
         assert!(packs[0].fully_installed);
-        assert_eq!(packs[0].total_size_mb, 1579);
+        assert_eq!(packs[0].total_size_mb, 1604);
         assert_eq!(packs[0].missing_size_mb, 0);
         assert!(packs[1].stt_installed);
-        assert_eq!(packs[1].total_size_mb, 2970);
-        assert_eq!(packs[2].total_size_mb, 5947);
+        assert_eq!(packs[1].total_size_mb, 2995);
+        assert_eq!(packs[2].total_size_mb, 5972);
         assert!(!packs[2].stt_installed);
 
         // Pro still requires whisper-cli + ggml-large-v3-turbo-q8_0.bin.
@@ -1715,7 +1766,10 @@ mod tests {
         assert!(!up_packs[1].stt_installed);
         assert!(up_packs[1].llm_installed);
         assert!(up_packs[1].embedding_installed);
-        assert_eq!(up_packs[1].missing_size_mb, TINYASR_TOTAL_SIZE_MB);
+        assert_eq!(
+            up_packs[1].missing_size_mb,
+            TINYASR_TOTAL_SIZE_MB + SPEAKER_MODEL_SIZE_MB
+        );
 
         // Partial .en-ru-uk.tzf.gz.part reduces missing_size_mb.
         let part_path = upgrade_dir
@@ -1723,7 +1777,10 @@ mod tests {
             .join(format!(".{TINYASR_MODEL_FILENAME}.gz.part"));
         write_sized_file(&part_path, 10 * 1024 * 1024);
         let up_with_part = compute_profile_packs(upgrade_dir.path(), true, true, true);
-        assert_eq!(up_with_part[1].missing_size_mb, TINYASR_TOTAL_SIZE_MB - 10);
+        assert_eq!(
+            up_with_part[1].missing_size_mb,
+            TINYASR_TOTAL_SIZE_MB + SPEAKER_MODEL_SIZE_MB - 10
+        );
     }
 
     #[test]

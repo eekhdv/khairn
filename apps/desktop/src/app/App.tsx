@@ -59,6 +59,7 @@ import {
   onQaError,
   onQaToken,
   onShorthandChanged,
+  onSpeakersChanged,
   onTranscriptSegment,
   onTrayNavigate,
   openMeetingAudioFolder,
@@ -71,6 +72,7 @@ import {
   reindexKbSource,
   removeKbSource,
   renameMeeting,
+  renameMeetingSpeaker,
   requestMacosCalendarAccess,
   resumeMeeting,
   revealSavedMarkdownFile,
@@ -106,6 +108,7 @@ import type {
   KnowledgeSource,
   MeetingDetailPayload,
   MeetingSearchHit,
+  MeetingSpeaker,
   MeetingSummary,
   ModelInstallProgress,
   ProfilePackStatus,
@@ -166,6 +169,8 @@ export function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [activeSpeakers, setActiveSpeakers] = useState<MeetingSpeaker[]>([]);
+  const [activeCalendarAttendees, setActiveCalendarAttendees] = useState<string[]>([]);
   const [levels, setLevels] = useState<AudioLevels>({
     micRms: 0,
     systemRms: 0,
@@ -285,6 +290,8 @@ export function App() {
     setActiveMeeting(summary);
     setTitle(summary.title);
     setSegments(detail.segments);
+    setActiveSpeakers(detail.speakers ?? []);
+    setActiveCalendarAttendees(detail.meeting.calendarAttendees ?? []);
     shorthandRef.current = detail.shorthand;
     setShorthand(detail.shorthand);
     setEnhanced(detail.enhanced);
@@ -306,6 +313,8 @@ export function App() {
     setShorthand([]);
     setEnhanced([]);
     setSegments([]);
+    setActiveSpeakers([]);
+    setActiveCalendarAttendees([]);
     setCards([]);
     clockRef.current = { baseElapsedMs: 0, startedWallMs: Date.now() };
     setElapsedMs(0);
@@ -615,6 +624,35 @@ export function App() {
             return { ...prev, segments: nextSegments };
           });
         }
+      }),
+    );
+
+    track(
+      onSpeakersChanged((payload) => {
+        if (!active) return;
+        const labelMap = new Map(payload.speakers.map((s) => [s.speakerId, s.label]));
+        if (activeMeetingRef.current?.id === payload.meetingId) {
+          setActiveSpeakers(payload.speakers);
+          setSegments((prev) =>
+            prev.map((seg) =>
+              seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+                ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+                : seg,
+            ),
+          );
+        }
+        setSelectedDetail((prev) => {
+          if (!prev || prev.meeting.id !== payload.meetingId) return prev;
+          return {
+            ...prev,
+            speakers: payload.speakers,
+            segments: prev.segments.map((seg) =>
+              seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+                ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+                : seg,
+            ),
+          };
+        });
       }),
     );
 
@@ -1040,6 +1078,33 @@ export function App() {
 
   const handleSelectMeeting = async (meetingId: string) => {
     setSelectedDetail(await getMeetingDetail(meetingId));
+  };
+
+  const handleRenameSpeaker = async (meetingId: string, speakerId: string, label: string) => {
+    const updated = await renameMeetingSpeaker(meetingId, speakerId, label);
+    const labelMap = new Map(updated.map((s) => [s.speakerId, s.label]));
+    if (activeMeetingRef.current?.id === meetingId) {
+      setActiveSpeakers(updated);
+      setSegments((prev) =>
+        prev.map((seg) =>
+          seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+            ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+            : seg,
+        ),
+      );
+    }
+    setSelectedDetail((prev) => {
+      if (!prev || prev.meeting.id !== meetingId) return prev;
+      return {
+        ...prev,
+        speakers: updated,
+        segments: prev.segments.map((seg) =>
+          seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+            ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+            : seg,
+        ),
+      };
+    });
   };
 
   const handleRenameMeeting = async (meetingId: string, newTitle: string) => {
@@ -1476,6 +1541,14 @@ export function App() {
                 levels={levels}
                 isOpen={true}
                 sttReady={runtimeStatus?.sttReady ?? true}
+                calendarAttendees={activeCalendarAttendees}
+                existingSpeakerLabels={activeSpeakers.map((s) => s.label)}
+                onRenameSpeaker={
+                  activeMeeting
+                    ? (speakerId, nextLabel) =>
+                        void handleRenameSpeaker(activeMeeting.id, speakerId, nextLabel)
+                    : undefined
+                }
                 onToggle={() => setTranscriptOpen((v) => !v)}
                 onOpenSettings={() => selectSection("settings")}
               />
@@ -1495,6 +1568,9 @@ export function App() {
           onSelectMeeting={(id) => void handleSelectMeeting(id)}
           onCloseDetail={() => setSelectedDetail(null)}
           onRenameMeeting={(id, nextTitle) => void handleRenameMeeting(id, nextTitle)}
+          onRenameSpeaker={(id, speakerId, nextLabel) =>
+            void handleRenameSpeaker(id, speakerId, nextLabel)
+          }
           onDeleteMeeting={(id) => void handleDeleteMeeting(id)}
           onDeleteAudio={(id) => void handleDeleteAudio(id)}
           onOpenAudioFolder={(id) => void handleOpenAudioFolder(id)}

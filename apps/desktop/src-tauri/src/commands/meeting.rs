@@ -10,14 +10,16 @@ use khairn_audio::{
 };
 use khairn_domain::{
     AudioCapturePort, AudioFrame, CaptureMode, ContextCardRepository, DetectedCall, EnhancedBlock,
-    Meeting, MeetingId, MeetingRepository, MeetingState, MeetingSummary, RecordingTrigger,
-    SettingsRepository, ShorthandBlock, Speaker, SttEngine, TranscriptSegment,
+    Meeting, MeetingId, MeetingRepository, MeetingSpeaker, MeetingState, MeetingSummary,
+    RecordingTrigger, SettingsRepository, ShorthandBlock, Speaker, SttEngine, TranscriptSegment,
 };
 use khairn_inference::resolve_embedding_engine_with_models_dir;
 use khairn_rag::ContextCardGate;
 use khairn_stt::{
-    discover_parakeet_runtime, discover_tinyasr_runtime, discover_whisper_runtime_for_profile,
-    ParakeetSttEngine, TinyAsrSttEngine, TranscriptStabilizer, VadGate, WhisperCppEngine,
+    discover_parakeet_runtime, discover_speaker_model, discover_tinyasr_runtime,
+    discover_whisper_runtime_for_profile, OnlineSpeakerClusterer, ParakeetSttEngine,
+    SpeakerEmbeddingExtractor, TinyAsrSttEngine, TractSpeakerEmbeddingExtractor,
+    TranscriptStabilizer, VadGate, WhisperCppEngine,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -26,8 +28,8 @@ use crate::app_state::{ActiveRecordingSession, AppState, RecordingControl};
 use crate::call_toast_window::hide_call_toast_window;
 use crate::commands::notes::run_summary_and_queued_export;
 use crate::events::{
-    emit_audio_levels, emit_auto_record_state, emit_context_card, emit_meeting_state,
-    emit_meeting_summary, emit_transcript_segment,
+    emit_audio_levels, emit_auto_record_state, emit_context_card, emit_meeting_speakers_changed,
+    emit_meeting_state, emit_meeting_summary, emit_transcript_segment,
 };
 use crate::ipc_error::IpcError;
 use crate::quick_notes_window::{
@@ -111,6 +113,14 @@ pub struct RenameMeetingInput {
     pub detected_app: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameSpeakerInput {
+    pub meeting_id: String,
+    pub speaker_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingDetailPayload {
@@ -118,6 +128,7 @@ pub struct MeetingDetailPayload {
     pub segments: Vec<TranscriptSegment>,
     pub shorthand: Vec<ShorthandBlock>,
     pub enhanced: Vec<EnhancedBlock>,
+    pub speakers: Vec<MeetingSpeaker>,
 }
 
 #[derive(Debug, Serialize)]
@@ -427,6 +438,8 @@ fn append_rolling_prompt(rolling: &mut String, segment_text: &str) {
     }
 }
 
+const MAX_REMOTE_DIARIZE_BUFFER_SAMPLES: usize = 16_000 * 30; // ~30s @ 16 kHz
+
 struct LiveCommitContext<'a> {
     meeting_id: &'a MeetingId,
     db: &'a khairn_storage::StorageDb,
@@ -434,15 +447,103 @@ struct LiveCommitContext<'a> {
     gate: &'a mut ContextCardGate,
     embedder: Option<&'a dyn khairn_domain::EmbeddingEngine>,
     rolling_prompt: &'a mut String,
+    diarizer_extractor: Option<&'a dyn SpeakerEmbeddingExtractor>,
+    speaker_clusterer: &'a mut OnlineSpeakerClusterer,
+    remote_pcm_ring: &'a mut VecDeque<(i64, Vec<f32>)>,
 }
 
-fn handle_emitted_segment(seg: TranscriptSegment, ctx: &mut LiveCommitContext<'_>) -> bool {
+fn slice_remote_pcm(
+    ring: &VecDeque<(i64, Vec<f32>)>,
+    start_ms: i64,
+    end_ms: i64,
+) -> Vec<f32> {
+    let pad_start = start_ms.saturating_sub(250);
+    let pad_end = end_ms.saturating_add(250);
+    let mut pcm = Vec::new();
+    for (frame_ms, samples) in ring {
+        if *frame_ms >= pad_start && *frame_ms <= pad_end {
+            pcm.extend_from_slice(samples);
+        }
+    }
+    if pcm.len() < 3_200 {
+        // Fallback to the most recent remote tail (~3s) when timestamps lag or span is brief.
+        let mut tail = Vec::new();
+        for (_, samples) in ring.iter().rev() {
+            if tail.len() >= 48_000 {
+                break;
+            }
+            tail.push(samples);
+        }
+        tail.reverse();
+        pcm.clear();
+        for s in tail {
+            pcm.extend_from_slice(s);
+        }
+    }
+    pcm
+}
+
+fn push_remote_pcm_ring(ring: &mut VecDeque<(i64, Vec<f32>)>, frame: &AudioFrame) {
+    if frame.speaker != Speaker::RemoteParticipants || frame.samples.is_empty() {
+        return;
+    }
+    ring.push_back((frame.start_ms, frame.samples.clone()));
+    let mut total: usize = ring.iter().map(|(_, s)| s.len()).sum();
+    while total > MAX_REMOTE_DIARIZE_BUFFER_SAMPLES {
+        if let Some((_, dropped)) = ring.pop_front() {
+            total = total.saturating_sub(dropped.len());
+        } else {
+            break;
+        }
+    }
+}
+
+fn handle_emitted_segment(mut seg: TranscriptSegment, ctx: &mut LiveCommitContext<'_>) -> bool {
+    if seg.speaker == Speaker::SelfUser {
+        seg.speaker_id = None;
+        seg.speaker_label = Some("You".to_owned());
+    }
     if !seg.is_final {
         emit_transcript_segment(ctx.app, ctx.meeting_id.clone(), seg);
         return false;
     }
     if seg.text.trim().is_empty() {
         return false;
+    }
+    if seg.speaker == Speaker::RemoteParticipants {
+        if let Some(extractor) = ctx.diarizer_extractor {
+            let pcm = slice_remote_pcm(ctx.remote_pcm_ring, seg.start_ms, seg.end_ms);
+            if let Some(assigned) =
+                ctx.speaker_clusterer
+                    .assign_utterance(&pcm, seg.start_ms, seg.end_ms, extractor)
+            {
+                let before_count = ctx
+                    .db
+                    .list_meeting_speakers(ctx.meeting_id)
+                    .map(|l| l.len())
+                    .unwrap_or(0);
+                let persisted_label = ctx
+                    .db
+                    .upsert_meeting_speaker(
+                        ctx.meeting_id,
+                        &assigned.speaker_id,
+                        &assigned.label,
+                    )
+                    .map(|s| s.label)
+                    .unwrap_or(assigned.label);
+                seg.speaker_id = Some(assigned.speaker_id);
+                seg.speaker_label = Some(persisted_label);
+                if let Ok(all_speakers) = ctx.db.list_meeting_speakers(ctx.meeting_id) {
+                    if all_speakers.len() > before_count {
+                        emit_meeting_speakers_changed(
+                            ctx.app,
+                            ctx.meeting_id.clone(),
+                            all_speakers,
+                        );
+                    }
+                }
+            }
+        }
     }
     if let Err(err) = ctx.db.append_segment(&seg) {
         tracing::warn!("failed persisting live segment: {err}");
@@ -693,6 +794,23 @@ pub fn start_meeting_internal(
                         None,
                     )
                     .ok();
+                    let diarizer_extractor = if stt_settings.diarization_enabled {
+                        discover_speaker_model(&stt_models_dir).and_then(|path| {
+                            match TractSpeakerEmbeddingExtractor::load(&path) {
+                                Ok(ex) => Some(ex),
+                                Err(err) => {
+                                    tracing::warn!(
+                                        "speaker model could not be loaded; falling back to Remote label: {err}"
+                                    );
+                                    None
+                                }
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let mut speaker_clusterer = OnlineSpeakerClusterer::default();
+                    let mut remote_pcm_ring: VecDeque<(i64, Vec<f32>)> = VecDeque::new();
                     let mut rolling_prompt = String::new();
 
                     let mut commit_ctx = LiveCommitContext {
@@ -702,6 +820,11 @@ pub fn start_meeting_internal(
                         gate: &mut gate,
                         embedder: embedder.as_deref(),
                         rolling_prompt: &mut rolling_prompt,
+                        diarizer_extractor: diarizer_extractor
+                            .as_ref()
+                            .map(|ex| ex as &dyn SpeakerEmbeddingExtractor),
+                        speaker_clusterer: &mut speaker_clusterer,
+                        remote_pcm_ring: &mut remote_pcm_ring,
                     };
 
                     while let Ok(msg) = rx.recv() {
@@ -745,6 +868,7 @@ pub fn start_meeting_internal(
                                 }
                             }
                             SttWorkerMsg::Frame(frame) => {
+                                push_remote_pcm_ring(commit_ctx.remote_pcm_ring, &frame);
                                 let stream_opt = match frame.speaker {
                                     Speaker::SelfUser => self_stream.as_mut(),
                                     Speaker::RemoteParticipants => remote_stream.as_mut(),
@@ -1463,11 +1587,13 @@ pub fn meeting_get_active(
     let segments = state.db.list_segments(&id)?;
     let shorthand = state.db.list_shorthand(&id)?;
     let enhanced = state.db.list_enhanced_blocks(&id)?;
+    let speakers = state.db.list_meeting_speakers(&id)?;
     Ok(Some(MeetingDetailPayload {
         meeting,
         segments,
         shorthand,
         enhanced,
+        speakers,
     }))
 }
 
@@ -1528,12 +1654,28 @@ pub fn meeting_get(
     let segments = state.db.list_segments(&id)?;
     let shorthand = state.db.list_shorthand(&id)?;
     let enhanced = state.db.list_enhanced_blocks(&id)?;
+    let speakers = state.db.list_meeting_speakers(&id)?;
     Ok(MeetingDetailPayload {
         meeting,
         segments,
         shorthand,
         enhanced,
+        speakers,
     })
+}
+
+#[tauri::command]
+pub fn meeting_rename_speaker(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: RenameSpeakerInput,
+) -> Result<Vec<MeetingSpeaker>, IpcError> {
+    let id = parse_meeting_id(&input.meeting_id)?;
+    let updated = state
+        .db
+        .rename_meeting_speaker(&id, &input.speaker_id, &input.label)?;
+    emit_meeting_speakers_changed(&app, id, updated.clone());
+    Ok(updated)
 }
 
 #[tauri::command]
