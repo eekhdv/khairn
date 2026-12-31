@@ -21,7 +21,7 @@
   <releases>
     <release version="0.7.0" date="2026-12-31">
       <description>
-        <p>Recording Pause and Resume with OS microphone release, pure-Rust remote speaker separation (Speaker 1, Speaker 2, click to rename), and zero-cloud local calendar sync with a Next meeting header chip.</p>
+        <p>Pause and resume recordings while releasing your microphone, separate other people's voices (Speaker 1, Speaker 2, click to rename), and view your next meeting from local calendars already on your computer.</p>
       </description>
     </release>
     <release version="0.6.0" date="2026-12-30">
