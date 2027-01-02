@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,9 +19,17 @@ pub struct ActiveEmbeddingReindex {
     pub cancel: Arc<AtomicBool>,
 }
 
+pub enum RecordingControl {
+    Pause(Sender<Result<i64, String>>),
+    Resume(Sender<Result<i64, String>>),
+}
+
 pub struct ActiveRecordingSession {
     pub meeting_id: MeetingId,
     pub stop_flag: Arc<AtomicBool>,
+    pub is_paused: Arc<AtomicBool>,
+    pub active_elapsed_ms: Arc<AtomicI64>,
+    pub pause_cmd_tx: Sender<RecordingControl>,
     pub summarize_on_finish: Arc<AtomicBool>,
     pub audio_stopped_rx: Option<Receiver<()>>,
     pub staged_audio_path: Option<PathBuf>,
@@ -34,6 +42,7 @@ pub struct StoppedSessionInfo {
     pub staged_audio_path: Option<PathBuf>,
     pub trigger_source: RecordingTrigger,
     pub detected_app: Option<String>,
+    pub active_elapsed_ms: i64,
 }
 
 pub struct AppState {
@@ -53,6 +62,7 @@ pub struct AppState {
     pub model_install_lock: Arc<Mutex<()>>,
     pub embedding_reindex_active: Mutex<Option<ActiveEmbeddingReindex>>,
     pub embedding_reindex_lock: Arc<Mutex<()>>,
+    pub macos_calendar_permission: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -83,6 +93,7 @@ impl AppState {
             model_install_lock: Arc::new(Mutex::new(())),
             embedding_reindex_active: Mutex::new(None),
             embedding_reindex_lock: Arc::new(Mutex::new(())),
+            macos_calendar_permission: Mutex::new(None),
         })
     }
 
@@ -150,6 +161,7 @@ impl AppState {
                 staged_audio_path: sess.staged_audio_path,
                 trigger_source: sess.trigger_source,
                 detected_app: sess.detected_app,
+                active_elapsed_ms: sess.active_elapsed_ms.load(Ordering::Acquire),
             });
         }
         None

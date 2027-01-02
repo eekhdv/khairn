@@ -18,6 +18,7 @@ mkdir -p "$(dirname "$OUT")"
   -framework CoreAudio \
   -framework AVFoundation \
   -framework AudioToolbox \
+  -framework EventKit \
   -framework Foundation \
   "$SRC" \
   -o "$OUT"

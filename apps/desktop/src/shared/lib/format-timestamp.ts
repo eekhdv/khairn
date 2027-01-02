@@ -18,9 +18,19 @@ export function formatMeetingDateTime(timestampMs: number, locale?: string): str
   }).format(d);
 }
 
-export function formatDuration(startedAtMs: number, endedAtMs: number | null): string | null {
-  if (endedAtMs === null || endedAtMs <= startedAtMs) return null;
-  const totalSeconds = Math.round((endedAtMs - startedAtMs) / 1000);
+export function formatDuration(
+  startedAtMs: number,
+  endedAtMs: number | null,
+  activeDurationMs?: number | null,
+): string | null {
+  const spanMs =
+    typeof activeDurationMs === "number" && activeDurationMs > 0
+      ? activeDurationMs
+      : endedAtMs !== null && endedAtMs > startedAtMs
+        ? endedAtMs - startedAtMs
+        : null;
+  if (spanMs === null) return null;
+  const totalSeconds = Math.round(spanMs / 1000);
   if (totalSeconds < 60) return `${totalSeconds}s`;
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);

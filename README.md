@@ -72,7 +72,10 @@ If you already have local model files on disk, you can import them offline under
 Khairn records both your microphone and the other people on a call straight from your computer. Nothing joins your Zoom, Teams, Slack, or browser call as a bot.
 
 - Watches for calls in Zoom, Teams, Slack, or your browser when Auto-record is turned on (Discord is optional and starts off). It asks before recording by default. If you set it to start on its own, a small floating notice lets you jump to your notes or discard the recording right away, deleting the temporary audio and leaving nothing in History.
-- Turns speech into live captions as you talk, then writes a summary in the background as soon as the call ends.
+- Turns speech into live captions as you talk, separates other people on the call into Speaker 1, Speaker 2, and so on when the speaker model is installed, and lets you click any remote name to rename it. Your own microphone always stays labeled You.
+- Lets you pause and resume a recording (`Cmd+Shift+R` on Mac, `Ctrl+Shift+R` on Linux, or from the menu bar/tray). Pausing releases your microphone so the Mac orange mic dot turns off and leaves paused silence out of the saved audio and duration.
+- Reads upcoming events from a local `.ics` file, a local loopback calendar server, or macOS Calendar when you turn on Calendar sync in Settings. It shows a small `Next:` chip in the top bar right before a meeting, pre-fills titles, improves attendee name spelling, and suggests attendee names when renaming speakers.
+- Writes a summary in the background as soon as the call ends, with renamed speakers carried into both the summary and exported Markdown.
 - Keeps the rough bullets you type untouched in their own layer while AI writes expanded notes beside them.
 - Searches past meetings alongside your own folders of Markdown, TXT, PDF, Word docs, slides, HTML, calendar files, and images, linking each answer back to the exact file or transcript line.
 - Fits beside a video call when you collapse the slim sidebar (`Cmd+\` or `Ctrl+\`), and tucks into the Mac menu bar or Linux system tray when you close the window during a call or while watching.
@@ -86,7 +89,7 @@ Khairn records both your microphone and the other people on a call straight from
 
 Khairn works offline. Your recordings, transcripts, notes, and linked files stay on your computer, and no account is required.
 
-The internet is only used when you click **Install** in Settings to download local models. While Auto-record is waiting for a call, Khairn checks which apps are using audio and never records your microphone (on Mac, the orange microphone light stays off until recording starts).
+The internet is only used when you click **Install** in Settings to download local models. While Auto-record is waiting for a call, Khairn checks which apps are using audio and never records your microphone (on Mac, the orange microphone light stays off until recording starts, and turns off again while paused). Calendar sync stays on your computer too: Khairn never signs into cloud calendar accounts or sends requests to remote calendar servers.
 
 ## Choosing a mode
 
@@ -111,6 +114,7 @@ Pick a mode in **Settings** based on your computer's memory and the languages yo
 
 - Lite and Balanced run `tinyasr` in-process (no separate speech CLI needed) alongside `llama-completion` (thinking disabled, `q4_0` KV cache) and `llama-embedding` (`embeddinggemma-300M-Q8_0.gguf`, 318 MiB).
 - Pro uses `whisper.cpp` with `Qwen3-8B` and the same shared embedding file.
+- All three modes also include `wespeaker_en_voxceleb_resnet34_LM.onnx` (25 MB, Apache-2.0) run in pure Rust via `tract-onnx` for remote speaker separation. If you skip downloading it, remote lines stay labeled `Remote`.
 - Local knowledge search uses a single SQLite WAL database combining FTS5 keyword search with dense `EmbeddingGemma` cosine similarity.
 - `Parakeet TDT 0.6B v3` (`sherpa-onnx-offline`) is also supported when installed manually (see [`ADR-0009`](docs/adr/0009-fast-multilingual-local-stt-backends.md)).
 - Custom local Ollama endpoints are available under **Settings > Advanced**. Custom URLs are checked at the socket layer and allow only `127.0.0.1`, `::1`, or `unix:///` addresses.
@@ -131,9 +135,9 @@ Pick a mode in **Settings** based on your computer's memory and the languages yo
     <th align="left">Goal</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.7.0</strong></td>
-    <td><strong>Speakers, calendar, and Pause</strong> (<a href="https://github.com/eekhdv/khairn/issues/7">#7</a>, <a href="https://github.com/eekhdv/khairn/issues/8">#8</a>)</td>
-    <td>Tell different speakers apart on a call, connect a local calendar (<code>.ics</code> / CalDAV), and pause or resume a recording.</td>
+    <td><img src="docs/assets/badges/next.svg" alt="Next" /> <strong>v0.8.0</strong></td>
+    <td><strong>Post-call polish and exports</strong></td>
+    <td>Custom summary templates, faster long-meeting review, and expanded recurring calendar support.</td>
   </tr>
 </table>
 
@@ -159,7 +163,7 @@ make check       # Run boundary checks, packaging verification, clippy, tests, a
 Build release packages locally:
 
 ```bash
-make dmg         # macOS .dmg, .app.tar.gz, khairn-cli (or ./scripts/build-macos-packages.sh 0.6.0)
+make dmg         # macOS .dmg, .app.tar.gz, khairn-cli (or ./scripts/build-macos-packages.sh 0.7.0)
 make linux-pkg   # Linux .deb, .AppImage (or ./scripts/build-linux-packages.sh)
 ```
 
@@ -180,7 +184,7 @@ Docs:
 - [`docs/FILE_PLACEMENT.md`](docs/FILE_PLACEMENT.md): where new files belong
 - [`docs/CODING_STYLE.md`](docs/CODING_STYLE.md): Rust, TypeScript, and SQL conventions
 - [`docs/STATUS.md`](docs/STATUS.md): roadmap and removed concepts
-- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0011`)
+- [`docs/adr/README.md`](docs/adr/README.md): architecture decisions (`0001` to `0013`)
 
 </details>
 

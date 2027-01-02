@@ -1,6 +1,6 @@
 use khairn_domain::{
     AudioLevels, AutoRecordStatus, Citation, ContextCard, DiffOp, EnhancedBlock, MeetingId,
-    MeetingState, ShorthandBlock, TranscriptSegment,
+    MeetingSpeaker, MeetingState, ShorthandBlock, TranscriptSegment,
 };
 use khairn_inference::RuntimeStatus;
 use khairn_rag::IndexProgress;
@@ -11,6 +11,7 @@ use crate::ipc_error::IpcError;
 
 pub const EVENT_MEETING_STATE_CHANGED: &str = "khairn://meeting/state-changed";
 pub const EVENT_MEETING_SUMMARY: &str = "khairn://meeting/summary";
+pub const EVENT_MEETING_SPEAKERS_CHANGED: &str = "khairn://meeting/speakers-changed";
 pub const EVENT_AUDIO_LEVELS: &str = "khairn://meeting/audio-levels";
 pub const EVENT_TRANSCRIPT_SEGMENT: &str = "khairn://transcript/segment";
 pub const EVENT_NOTES_ENHANCED: &str = "khairn://notes/enhanced";
@@ -83,6 +84,29 @@ pub fn emit_meeting_state(
         },
     ) {
         tracing::warn!("failed to emit meeting state event: {err}");
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingSpeakersChangedPayload {
+    pub meeting_id: MeetingId,
+    pub speakers: Vec<MeetingSpeaker>,
+}
+
+pub fn emit_meeting_speakers_changed(
+    app: &AppHandle,
+    meeting_id: MeetingId,
+    speakers: Vec<MeetingSpeaker>,
+) {
+    if let Err(err) = app.emit(
+        EVENT_MEETING_SPEAKERS_CHANGED,
+        MeetingSpeakersChangedPayload {
+            meeting_id,
+            speakers,
+        },
+    ) {
+        tracing::warn!("failed to emit meeting speakers changed event: {err}");
     }
 }
 
@@ -301,7 +325,11 @@ pub fn emit_auto_record_state(app: &AppHandle, status: AutoRecordStatus) {
 }
 
 pub fn emit_auto_record_prompt(app: &AppHandle, payload: AutoRecordPromptPayload) {
-    if let Err(err) = app.emit(EVENT_AUTO_RECORD_PROMPT, payload) {
+    if let Err(err) = app.emit_to(
+        crate::call_toast_window::CALL_TOAST_WINDOW_LABEL,
+        EVENT_AUTO_RECORD_PROMPT,
+        payload,
+    ) {
         tracing::warn!("failed to emit auto-record prompt event: {err}");
     }
 }

@@ -52,25 +52,36 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 
 ## 3. Command & Event Catalog (v1 Surface)
 
-### Domain: `meeting` (manual Start/Stop and Auto-Record)
+### Domain: `meeting` (manual Start/Pause/Resume/Stop and Auto-Record)
 - Commands:
-  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string, resumeDraftMeetingId?: string, triggerSource?: "manual" | "auto", detectedApp?: string }) -> MeetingSummary` *(stages live WAV inside `cache_dir/staging/<id>.wav.part`; promotes stopped zero-segment draft meeting when `resumeDraftMeetingId` is supplied; opens floating `"quick-notes"` window if `openQuickNotesOnRecord` is `true`)*
-  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary` *(promotes staged WAV into `recordings_dir`; closes `"quick-notes"` and `"call-toast"` windows if open)*
+  - `meeting_start(input: { title?: string, captureMode: "dual" | "micOnly" | "replay", replayFixture?: string, resumeDraftMeetingId?: string, triggerSource?: "manual" | "auto", detectedApp?: string }) -> MeetingSummary` *(stages live WAV inside `cache_dir/staging/<id>.wav.part`; matches local calendar event when enabled for auto-title and STT hotword attendees; promotes stopped zero-segment draft meeting when `resumeDraftMeetingId` is supplied; opens floating `"quick-notes"` window if `openQuickNotesOnRecord` is `true`)*
+  - `meeting_pause(input: { meetingId: string }) -> MeetingSummary` *(flushes open STT partials and WAV pause boundary, releases OS audio stream so macOS orange mic dot turns off, freezes active timer, suppresses Auto-Record ending grace)*
+  - `meeting_resume(input: { meetingId: string }) -> MeetingSummary` *(re-opens OS audio capture, resumes monotonic active clock and WAV writing)*
+  - `meeting_stop(input: { meetingId: string }) -> MeetingSummary` *(promotes staged WAV into `recordings_dir`; persists `activeDurationMs`; closes `"quick-notes"` and `"call-toast"` windows if open)*
   - `meeting_discard(input: { meetingId: string }) -> { discarded: boolean, suppressedApp: string | null, suppressionNotice: string | null }` *(stops capture without summary, deletes staged `.wav.part`, removes meeting/segments/FTS rows with zero trace, enters 5m cooldown, and suppresses app after 3 discards)*
-  - `meeting_get_active() -> MeetingDetailPayload | null` *(returns currently recording meeting with segments, shorthand, and enhanced blocks for `"quick-notes"` hydration)*
+  - `meeting_get_active() -> MeetingDetailPayload | null` *(returns currently recording or paused meeting with segments, shorthand, enhanced blocks, and `speakers`)*
+  - `meeting_rename_speaker(input: { meetingId: string, speakerId: string, label: string }) -> MeetingSpeaker[]` *(updates custom display label in `meeting_speakers` and emits `khairn://meeting/speakers-changed`)*
   - `meeting_set_quick_notes_pin(input: { pinned: boolean }) -> { pinned: boolean }` *(toggles `alwaysOnTop` on `"quick-notes"` where supported by the OS/window manager)*
   - `meeting_focus_main() -> { focused: boolean }` *(shows and focuses `"main"` window)*
   - `meeting_create_draft(input: { title?: string }) -> MeetingSummary` *(creates a stopped notes-only meeting without starting demo replay)*
   - `meeting_rename(input: { meetingId: string, title: string, detectedApp?: string }) -> Meeting`
   - `meeting_list(input: { limit?: number, cursor?: string }) -> MeetingListPage`
-  - `meeting_get(input: { meetingId: string }) -> { meeting: MeetingDetail, segments: TranscriptSegment[], shorthand: ShorthandBlock[], enhanced: EnhancedBlock[] }`
+  - `meeting_get(input: { meetingId: string }) -> { meeting: MeetingDetail, segments: TranscriptSegment[], shorthand: ShorthandBlock[], enhanced: EnhancedBlock[], speakers: MeetingSpeaker[] }`
   - `meeting_delete(input: { meetingId: string, deleteAudio: boolean }) -> { deleted: true }`
   - `meeting_delete_audio(input: { meetingId: string }) -> MeetingSummary` *(deletes saved local recording while keeping transcript & notes)*
   - `meeting_open_audio_folder(input: { meetingId: string }) -> { opened: true }` *(reveals recording in Finder or file manager)*
 - Events:
-  - `khairn://meeting/state-changed` — `{ meetingId, state, elapsedMs }`
+  - `khairn://meeting/state-changed` — `{ meetingId, state: "recording" | "paused" | "stopped", elapsedMs }`
   - `khairn://meeting/summary` — `{ meetingId, summary, status: "generating" | "ready" | "error" }`
+  - `khairn://meeting/speakers-changed` — `{ meetingId, speakers: MeetingSpeaker[] }`
   - `khairn://meeting/audio-levels` — `{ meetingId, micRms, systemRms, echoRisk }`
+
+### Domain: `calendar` (zero-cloud local `.ics`, loopback, macOS EventKit)
+- Commands:
+  - `calendar_list_upcoming(input?: { windowHours?: number }) -> CalendarUpcomingResponse` *(never triggers macOS permission prompt)*
+  - `calendar_request_macos_access() -> CalendarUpcomingResponse` *(explicit user-clicked EventKit full-access request)*
+  - `calendar_validate_source(input: { kind: "icsPath" | "macosEventKit" | "loopbackUrl", pathOrUrl: string }) -> { valid: boolean, eventCount: number, message: string }` *(hard-rejects non-loopback URLs)*
+  - `calendar_pick_ics_path() -> { path: string | null }`
 
 ### Domain: `history` (meeting archive & cross-meeting search)
 - Commands:
@@ -129,7 +140,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
   - `models_get_hardware_probe() -> HardwareProfileProbe`
   - `models_get_status() -> RuntimeStatus`
   - `models_list() -> InstalledModel[]`
-  - `models_get_packs() -> ProfilePackStatus[]` *(includes `sttInstalled`, `llmInstalled`, `embeddingInstalled`, `fullyInstalled`, `totalSizeMb`, and `missingSizeMb`)*
+  - `models_get_packs() -> ProfilePackStatus[]` *(includes `sttInstalled`, `llmInstalled`, `embeddingInstalled`, `diarizerInstalled`, `fullyInstalled`, `totalSizeMb`, and `missingSizeMb`)*
   - `models_select_profile(input: { profile: "lite" | "balanced" | "pro" }) -> UserSettings`
   - `models_set_loopback_endpoint(input: { url: string | null }) -> UserSettings` *(validates loopback only)*
   - `models_open_folder() -> { opened: true }`
@@ -159,7 +170,7 @@ Every Tauri command returns `Result<T, IpcError>` serialized identically to:
 
 ### Domain: `settings`
 - Commands:
-  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault`, `theme`, `sttLanguage`, `openQuickNotesOnRecord`, `autoRecordEnabled` defaulting to `false`, `autoRecordMode: "ask" | "auto"` defaulting to `"ask"`, `autoRecordGraceSecs: 0 | 15 | 20 | 30` defaulting to `20`, `watchedApps`, `suppressedApps`, `followDeviceSwitches` defaulting to `true`)*
+  - `settings_get() -> UserSettings` *(includes `retainAudioByDefault`, `theme`, `sttLanguage`, `openQuickNotesOnRecord`, `autoRecordEnabled` defaulting to `false`, `autoRecordMode: "ask" | "auto"` defaulting to `"ask"`, `autoRecordGraceSecs: 0 | 15 | 20 | 30` defaulting to `20`, `watchedApps`, `suppressedApps`, `followDeviceSwitches` defaulting to `true`, `calendarEnabled` defaulting to `false`, `calendarAutoTitle` defaulting to `true`, `calendarSources`, `diarizationEnabled` defaulting to `true`)*
   - `settings_update(input: Partial<UserSettings>) -> UserSettings` *(syncs Auto-Record state machine, tray icon/menu, and `"quick-notes"` window immediately)*
 
 ---

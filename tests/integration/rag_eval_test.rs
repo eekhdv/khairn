@@ -393,6 +393,8 @@ fn given_mock_to_llama_embedding_switch_when_rebuilt_then_preserves_fts5_and_gro
         start_ms: 0,
         end_ms: 4_000,
         is_final: true,
+        speaker_id: None,
+        speaker_label: None,
     }];
     let mut gate = ContextCardGate::new(60_000, 30_000, 0.45);
     let card = gate.evaluate_window(&meeting.id, &segs, 4_000, &db, &llama_embedder);
@@ -442,6 +444,8 @@ fn given_transcript_topic_shift_when_gate_evaluates_then_emits_grounded_card_onc
         start_ms: 0,
         end_ms: 2_000,
         is_final: true,
+        speaker_id: None,
+        speaker_label: None,
     }];
     assert!(matches!(
         gate.evaluate_window(&meeting.id, &greeting, 2_000, &db, &embedder),
@@ -458,6 +462,8 @@ fn given_transcript_topic_shift_when_gate_evaluates_then_emits_grounded_card_onc
         start_ms: 3_000,
         end_ms: 8_000,
         is_final: true,
+        speaker_id: None,
+        speaker_label: None,
     }];
     let card_res = gate.evaluate_window(&meeting.id, &sla_turn, 8_000, &db, &embedder);
     let Ok(Some(card)) = card_res else {

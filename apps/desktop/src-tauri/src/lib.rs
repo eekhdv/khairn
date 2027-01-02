@@ -1,5 +1,6 @@
 pub mod app_state;
 pub mod auto_record;
+pub mod calendar;
 pub mod call_toast_window;
 pub mod commands;
 pub mod events;
@@ -211,6 +212,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::meeting::meeting_start,
+            commands::meeting::meeting_pause,
+            commands::meeting::meeting_resume,
             commands::meeting::meeting_stop,
             commands::meeting::meeting_discard,
             commands::meeting::meeting_get_active,
@@ -218,6 +221,7 @@ pub fn run() {
             commands::meeting::meeting_focus_main,
             commands::meeting::meeting_create_draft,
             commands::meeting::meeting_rename,
+            commands::meeting::meeting_rename_speaker,
             commands::meeting::meeting_list,
             commands::meeting::meeting_get,
             commands::meeting::meeting_delete,
@@ -231,6 +235,10 @@ pub fn run() {
             commands::auto_record::auto_record_unsuppress_app,
             commands::auto_record::audio_start_mic_meter,
             commands::auto_record::audio_stop_mic_meter,
+            commands::calendar::calendar_list_upcoming,
+            commands::calendar::calendar_request_macos_access,
+            commands::calendar::calendar_validate_source,
+            commands::calendar::calendar_pick_ics_path,
             commands::history::history_search,
             commands::transcript::transcript_list,
             commands::notes::notes_upsert_shorthand,

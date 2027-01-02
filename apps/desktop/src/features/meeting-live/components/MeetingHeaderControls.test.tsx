@@ -68,4 +68,50 @@ describe("MeetingHeaderControls", () => {
     fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
     expect(onStop).toHaveBeenCalledTimes(1);
   });
+
+  it("shows Next calendar chip only when idle with an upcoming event and starts pre-titled recording", () => {
+    const onStartCalendarEvent = vi.fn();
+    const upcoming = {
+      uid: "ev-1",
+      title: "Product Sync",
+      startMs: new Date(2026, 11, 31, 14, 0).getTime(),
+      endMs: new Date(2026, 11, 31, 14, 30).getTime(),
+      attendees: ["Alex Mercer"],
+      sourceLabel: "Work",
+    };
+
+    const { rerender } = render(
+      <MeetingHeaderControls
+        title="Untitled Meeting"
+        activeSection="live"
+        sidebarOpen={false}
+        isRecording={false}
+        elapsedMs={0}
+        nextEvent={upcoming}
+        onStop={vi.fn()}
+        onToggleSidebar={vi.fn()}
+        onStartCalendarEvent={onStartCalendarEvent}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Next meeting: Product Sync/i }));
+    expect(screen.getByText("Alex Mercer")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    expect(onStartCalendarEvent).toHaveBeenCalledWith(upcoming);
+
+    rerender(
+      <MeetingHeaderControls
+        title="Product Sync"
+        activeSection="live"
+        sidebarOpen={false}
+        isRecording={true}
+        elapsedMs={5_000}
+        nextEvent={upcoming}
+        onStop={vi.fn()}
+        onToggleSidebar={vi.fn()}
+        onStartCalendarEvent={onStartCalendarEvent}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Next meeting:/i })).not.toBeInTheDocument();
+  });
 });

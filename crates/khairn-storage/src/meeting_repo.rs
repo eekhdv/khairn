@@ -1,11 +1,23 @@
 use khairn_domain::{
     CaptureMode, DiffOp, EnhancedBlock, EnhancedBlockId, Meeting, MeetingId, MeetingRepository,
-    MeetingSearchHit, MeetingState, MeetingSummary, RecordingTrigger, SegmentId, ShorthandBlock,
-    ShorthandBlockId, Speaker, StorageError, TranscriptSegment,
+    MeetingSearchHit, MeetingSpeaker, MeetingState, MeetingSummary, RecordingTrigger, SegmentId,
+    ShorthandBlock, ShorthandBlockId, Speaker, StorageError, TranscriptSegment,
 };
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::StorageDb;
+
+fn parse_attendees_json(raw: &str) -> Vec<String> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+fn meeting_state_from_db(state_raw: &str, is_paused: i64) -> MeetingState {
+    if state_raw == "recording" && is_paused != 0 {
+        MeetingState::Paused
+    } else {
+        MeetingState::from_db(state_raw)
+    }
+}
 
 impl StorageDb {
     /// Updates the local recording path for a meeting without exposing SQL to callers.
@@ -127,6 +139,9 @@ impl MeetingRepository for StorageDb {
             summary: None,
             trigger_source: RecordingTrigger::Manual,
             detected_app: None,
+            active_duration_ms: None,
+            calendar_event_uid: None,
+            calendar_attendees: Vec::new(),
         })
     }
 
@@ -138,7 +153,7 @@ impl MeetingRepository for StorageDb {
         self.with_conn(|conn| {
             let affected = conn
                 .execute(
-                    "UPDATE meetings SET state = ?1, ended_at_ms = ?2 WHERE id = ?3",
+                    "UPDATE meetings SET state = ?1, is_paused = 0, ended_at_ms = ?2 WHERE id = ?3",
                     params![
                         MeetingState::Stopped.as_str(),
                         ended_at_ms,
@@ -152,6 +167,161 @@ impl MeetingRepository for StorageDb {
             Ok(())
         })?;
         self.get_meeting(meeting_id)
+    }
+
+    fn set_meeting_paused(
+        &self,
+        meeting_id: &MeetingId,
+        paused: bool,
+        active_duration_ms: i64,
+    ) -> Result<Meeting, StorageError> {
+        let clamped_ms = active_duration_ms.max(0);
+        self.with_conn(|conn| {
+            let affected = conn
+                .execute(
+                    "UPDATE meetings
+                     SET is_paused = ?1, active_duration_ms = ?2
+                     WHERE id = ?3 AND state = 'recording'",
+                    params![i64::from(paused), clamped_ms, meeting_id.as_str()],
+                )
+                .map_err(|err| StorageError::Database(format!("set meeting paused: {err}")))?;
+            if affected == 0 {
+                return Err(StorageError::NotFound(meeting_id.to_string()));
+            }
+            Ok(())
+        })?;
+        self.get_meeting(meeting_id)
+    }
+
+    fn set_meeting_active_duration(
+        &self,
+        meeting_id: &MeetingId,
+        active_duration_ms: i64,
+    ) -> Result<(), StorageError> {
+        let clamped_ms = active_duration_ms.max(0);
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE meetings SET active_duration_ms = ?1 WHERE id = ?2",
+                params![clamped_ms, meeting_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("set meeting active duration: {err}")))?;
+            Ok(())
+        })
+    }
+
+    fn set_meeting_calendar_context(
+        &self,
+        meeting_id: &MeetingId,
+        event_uid: Option<&str>,
+        attendees: &[String],
+    ) -> Result<(), StorageError> {
+        let clean_uid = event_uid.map(str::trim).filter(|s| !s.is_empty());
+        let attendees_json = serde_json::to_string(attendees)
+            .map_err(|err| StorageError::Database(format!("serialize attendees: {err}")))?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE meetings
+                 SET calendar_event_uid = ?1, calendar_attendees_json = ?2
+                 WHERE id = ?3",
+                params![clean_uid, attendees_json, meeting_id.as_str()],
+            )
+            .map_err(|err| {
+                StorageError::Database(format!("set meeting calendar context: {err}"))
+            })?;
+            Ok(())
+        })
+    }
+
+    fn upsert_meeting_speaker(
+        &self,
+        meeting_id: &MeetingId,
+        speaker_id: &str,
+        label: &str,
+    ) -> Result<MeetingSpeaker, StorageError> {
+        let clean_id = speaker_id.trim();
+        let clean_label = label.trim();
+        if clean_id.is_empty() || clean_label.is_empty() {
+            return Err(StorageError::Database(
+                "Speaker ID and label must not be empty.".to_owned(),
+            ));
+        }
+        let persisted_label = self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO meeting_speakers (meeting_id, speaker_id, label)
+                 VALUES (?1, ?2, ?3)",
+                params![meeting_id.as_str(), clean_id, clean_label],
+            )
+            .map_err(|err| StorageError::Database(format!("upsert meeting speaker: {err}")))?;
+            let existing: String = conn
+                .query_row(
+                    "SELECT label FROM meeting_speakers WHERE meeting_id = ?1 AND speaker_id = ?2",
+                    params![meeting_id.as_str(), clean_id],
+                    |row| row.get(0),
+                )
+                .map_err(|err| StorageError::Database(format!("read meeting speaker: {err}")))?;
+            Ok(existing)
+        })?;
+        Ok(MeetingSpeaker {
+            meeting_id: meeting_id.clone(),
+            speaker_id: clean_id.to_owned(),
+            label: persisted_label,
+        })
+    }
+
+    fn rename_meeting_speaker(
+        &self,
+        meeting_id: &MeetingId,
+        speaker_id: &str,
+        label: &str,
+    ) -> Result<Vec<MeetingSpeaker>, StorageError> {
+        let clean_id = speaker_id.trim();
+        let clean_label = label.trim();
+        if clean_id.is_empty() || clean_label.is_empty() {
+            return Err(StorageError::Database(
+                "Speaker ID and label must not be empty.".to_owned(),
+            ));
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO meeting_speakers (meeting_id, speaker_id, label)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(meeting_id, speaker_id) DO UPDATE SET label = excluded.label",
+                params![meeting_id.as_str(), clean_id, clean_label],
+            )
+            .map_err(|err| StorageError::Database(format!("rename meeting speaker: {err}")))?;
+            Ok(())
+        })?;
+        self.list_meeting_speakers(meeting_id)
+    }
+
+    fn list_meeting_speakers(
+        &self,
+        meeting_id: &MeetingId,
+    ) -> Result<Vec<MeetingSpeaker>, StorageError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT meeting_id, speaker_id, label
+                     FROM meeting_speakers
+                     WHERE meeting_id = ?1
+                     ORDER BY speaker_id ASC",
+                )
+                .map_err(|err| StorageError::Database(format!("prepare list speakers: {err}")))?;
+            let rows = stmt
+                .query_map(params![meeting_id.as_str()], |row| {
+                    let mid_raw: String = row.get(0)?;
+                    let speaker_id: String = row.get(1)?;
+                    let label: String = row.get(2)?;
+                    Ok(MeetingSpeaker {
+                        meeting_id: MeetingId::try_from_str(&mid_raw).unwrap_or_default(),
+                        speaker_id,
+                        label,
+                    })
+                })
+                .map_err(|err| StorageError::Database(format!("query list speakers: {err}")))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|err| StorageError::Database(format!("map meeting speaker: {err}")))
+        })
     }
 
     fn promote_draft_meeting_to_recording(
@@ -196,6 +366,8 @@ impl MeetingRepository for StorageDb {
                 "UPDATE meetings
                  SET title = ?1,
                      state = ?2,
+                     is_paused = 0,
+                     active_duration_ms = NULL,
                      capture_mode = ?3,
                      started_at_ms = ?4,
                      ended_at_ms = NULL,
@@ -272,7 +444,8 @@ impl MeetingRepository for StorageDb {
                 .query_row(
                     "SELECT id, title, state, capture_mode, started_at_ms, ended_at_ms,
                             audio_retained, audio_path, profile_used, summary,
-                            trigger_source, detected_app
+                            trigger_source, detected_app, is_paused, active_duration_ms,
+                            calendar_event_uid, calendar_attendees_json
                      FROM meetings WHERE id = ?1",
                     params![meeting_id.as_str()],
                     |row| {
@@ -288,10 +461,14 @@ impl MeetingRepository for StorageDb {
                         let summary: Option<String> = row.get(9)?;
                         let trigger_raw: String = row.get(10)?;
                         let detected_app: Option<String> = row.get(11)?;
+                        let is_paused: i64 = row.get(12)?;
+                        let active_duration_ms: Option<i64> = row.get(13)?;
+                        let calendar_event_uid: Option<String> = row.get(14)?;
+                        let attendees_raw: String = row.get(15)?;
                         Ok(Meeting {
                             id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
                             title,
-                            state: MeetingState::from_db(&state_raw),
+                            state: meeting_state_from_db(&state_raw, is_paused),
                             capture_mode: CaptureMode::from_db(&mode_raw),
                             started_at_ms,
                             ended_at_ms,
@@ -301,6 +478,9 @@ impl MeetingRepository for StorageDb {
                             summary,
                             trigger_source: RecordingTrigger::from_db(&trigger_raw),
                             detected_app,
+                            active_duration_ms,
+                            calendar_event_uid,
+                            calendar_attendees: parse_attendees_json(&attendees_raw),
                         })
                     },
                 )
@@ -318,7 +498,8 @@ impl MeetingRepository for StorageDb {
                             m.audio_retained,
                             (SELECT COUNT(*) FROM transcript_segments t WHERE t.meeting_id = m.id),
                             (SELECT COUNT(*) FROM shorthand_blocks s WHERE s.meeting_id = m.id),
-                            m.summary, m.trigger_source, m.detected_app
+                            m.summary, m.trigger_source, m.detected_app,
+                            m.is_paused, m.active_duration_ms
                      FROM meetings m
                      ORDER BY m.started_at_ms DESC
                      LIMIT ?1",
@@ -339,10 +520,12 @@ impl MeetingRepository for StorageDb {
                     let summary: Option<String> = row.get(9)?;
                     let trigger_raw: String = row.get(10)?;
                     let detected_app: Option<String> = row.get(11)?;
+                    let is_paused: i64 = row.get(12)?;
+                    let active_duration_ms: Option<i64> = row.get(13)?;
                     Ok(MeetingSummary {
                         id: MeetingId::try_from_str(&id_raw).unwrap_or_default(),
                         title,
-                        state: MeetingState::from_db(&state_raw),
+                        state: meeting_state_from_db(&state_raw, is_paused),
                         capture_mode: CaptureMode::from_db(&mode_raw),
                         started_at_ms,
                         ended_at_ms,
@@ -352,6 +535,7 @@ impl MeetingRepository for StorageDb {
                         summary,
                         trigger_source: RecordingTrigger::from_db(&trigger_raw),
                         detected_app,
+                        active_duration_ms,
                     })
                 })
                 .map_err(|err| StorageError::Database(format!("query list meetings: {err}")))?;
@@ -407,12 +591,13 @@ impl MeetingRepository for StorageDb {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT OR REPLACE INTO transcript_segments
-                 (id, meeting_id, speaker, text, start_ms, end_ms, is_final)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (id, meeting_id, speaker, speaker_id, text, start_ms, end_ms, is_final)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     segment.id.as_str(),
                     segment.meeting_id.as_str(),
                     segment.speaker.as_str(),
+                    segment.speaker_id.as_deref(),
                     segment.text,
                     segment.start_ms,
                     segment.end_ms,
@@ -441,6 +626,27 @@ impl MeetingRepository for StorageDb {
         })
     }
 
+    fn update_segment_speaker(
+        &self,
+        segment_id: &SegmentId,
+        speaker_id: &str,
+    ) -> Result<(), StorageError> {
+        let clean_id = speaker_id.trim();
+        if clean_id.is_empty() {
+            return Err(StorageError::Database(
+                "Speaker ID must not be empty.".to_owned(),
+            ));
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE transcript_segments SET speaker_id = ?1 WHERE id = ?2",
+                params![clean_id, segment_id.as_str()],
+            )
+            .map_err(|err| StorageError::Database(format!("update segment speaker: {err}")))?;
+            Ok(())
+        })
+    }
+
     fn list_segments(
         &self,
         meeting_id: &MeetingId,
@@ -448,10 +654,13 @@ impl MeetingRepository for StorageDb {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, meeting_id, speaker, text, start_ms, end_ms, is_final
-                     FROM transcript_segments
-                     WHERE meeting_id = ?1
-                     ORDER BY start_ms ASC",
+                    "SELECT ts.id, ts.meeting_id, ts.speaker, ts.text, ts.start_ms, ts.end_ms,
+                            ts.is_final, ts.speaker_id, ms.label
+                     FROM transcript_segments ts
+                     LEFT JOIN meeting_speakers ms
+                       ON ms.meeting_id = ts.meeting_id AND ms.speaker_id = ts.speaker_id
+                     WHERE ts.meeting_id = ?1
+                     ORDER BY ts.start_ms ASC",
                 )
                 .map_err(|err| StorageError::Database(format!("prepare list segments: {err}")))?;
 
@@ -464,14 +673,24 @@ impl MeetingRepository for StorageDb {
                     let start_ms: i64 = row.get(4)?;
                     let end_ms: i64 = row.get(5)?;
                     let is_final: i64 = row.get(6)?;
+                    let speaker_id: Option<String> = row.get(7)?;
+                    let speaker_label: Option<String> = row.get(8)?;
+                    let speaker = Speaker::from_db(&speaker_raw);
+                    let resolved_label = if speaker == Speaker::SelfUser {
+                        Some("You".to_owned())
+                    } else {
+                        speaker_label
+                    };
                     Ok(TranscriptSegment {
                         id: SegmentId::try_from_str(&id_raw).unwrap_or_default(),
                         meeting_id: MeetingId::try_from_str(&mid_raw).unwrap_or_default(),
-                        speaker: Speaker::from_db(&speaker_raw),
+                        speaker,
                         text,
                         start_ms,
                         end_ms,
                         is_final: is_final != 0,
+                        speaker_id,
+                        speaker_label: resolved_label,
                     })
                 })
                 .map_err(|err| StorageError::Database(format!("query list segments: {err}")))?;

@@ -1,4 +1,5 @@
 import type { AudioLevels, TranscriptSegment } from "@/entities/meeting";
+import { SpeakerLabelChip } from "@/entities/meeting";
 import { formatElapsed } from "@/shared/lib/format-timestamp";
 import { Button } from "@/shared/ui/Button";
 
@@ -8,6 +9,9 @@ interface TranscriptBarProps {
   isOpen: boolean;
   sttReady?: boolean;
   isRecording?: boolean;
+  calendarAttendees?: string[];
+  existingSpeakerLabels?: string[];
+  onRenameSpeaker?: (speakerId: string, label: string) => void;
   onToggle: () => void;
   onOpenSettings?: () => void;
 }
@@ -33,6 +37,9 @@ export function TranscriptBar({
   isOpen,
   sttReady = true,
   isRecording = false,
+  calendarAttendees = [],
+  existingSpeakerLabels = [],
+  onRenameSpeaker,
   onToggle,
   onOpenSettings,
 }: TranscriptBarProps) {
@@ -79,9 +86,15 @@ export function TranscriptBar({
                   >
                     {formatElapsed(seg.startMs)}
                   </span>
-                  <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px", flexShrink: 0 }}>
-                    {seg.speaker === "selfUser" ? "You" : "Remote"}
-                  </span>
+                  <SpeakerLabelChip
+                    speaker={seg.speaker}
+                    speakerId={seg.speakerId}
+                    speakerLabel={seg.speakerLabel}
+                    calendarAttendees={calendarAttendees}
+                    existingLabels={existingSpeakerLabels}
+                    minWidth="62px"
+                    onRename={onRenameSpeaker}
+                  />
                   <span
                     data-partial={seg.isFinal ? undefined : "true"}
                     style={{

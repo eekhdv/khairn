@@ -1,9 +1,11 @@
 use crate::errors::StorageError;
-use crate::ids::{CardId, ChunkId, MeetingId, ShorthandBlockId, SourceId};
+use crate::ids::{CardId, ChunkId, MeetingId, SegmentId, ShorthandBlockId, SourceId};
 use crate::knowledge::{
     ContextCard, DocumentChunk, EmbeddingIndexMeta, KnowledgeSource, RankedChunkHit,
 };
-use crate::meeting::{CaptureMode, Meeting, MeetingSearchHit, MeetingSummary, TranscriptSegment};
+use crate::meeting::{
+    CaptureMode, Meeting, MeetingSearchHit, MeetingSpeaker, MeetingSummary, TranscriptSegment,
+};
 use crate::notes::{EnhancedBlock, ShorthandBlock};
 use crate::settings::UserSettings;
 
@@ -22,6 +24,45 @@ pub trait MeetingRepository: Send + Sync {
         meeting_id: &MeetingId,
         ended_at_ms: i64,
     ) -> Result<Meeting, StorageError>;
+
+    fn set_meeting_paused(
+        &self,
+        meeting_id: &MeetingId,
+        paused: bool,
+        active_duration_ms: i64,
+    ) -> Result<Meeting, StorageError>;
+
+    fn set_meeting_active_duration(
+        &self,
+        meeting_id: &MeetingId,
+        active_duration_ms: i64,
+    ) -> Result<(), StorageError>;
+
+    fn set_meeting_calendar_context(
+        &self,
+        meeting_id: &MeetingId,
+        event_uid: Option<&str>,
+        attendees: &[String],
+    ) -> Result<(), StorageError>;
+
+    fn upsert_meeting_speaker(
+        &self,
+        meeting_id: &MeetingId,
+        speaker_id: &str,
+        label: &str,
+    ) -> Result<MeetingSpeaker, StorageError>;
+
+    fn rename_meeting_speaker(
+        &self,
+        meeting_id: &MeetingId,
+        speaker_id: &str,
+        label: &str,
+    ) -> Result<Vec<MeetingSpeaker>, StorageError>;
+
+    fn list_meeting_speakers(
+        &self,
+        meeting_id: &MeetingId,
+    ) -> Result<Vec<MeetingSpeaker>, StorageError>;
 
     fn promote_draft_meeting_to_recording(
         &self,
@@ -53,6 +94,12 @@ pub trait MeetingRepository: Send + Sync {
     ) -> Result<(), StorageError>;
 
     fn append_segment(&self, segment: &TranscriptSegment) -> Result<(), StorageError>;
+
+    fn update_segment_speaker(
+        &self,
+        segment_id: &SegmentId,
+        speaker_id: &str,
+    ) -> Result<(), StorageError>;
 
     fn list_segments(&self, meeting_id: &MeetingId)
         -> Result<Vec<TranscriptSegment>, StorageError>;

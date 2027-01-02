@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type {
-  MeetingDetailPayload,
-  MeetingSearchHit,
-  MeetingSummary,
+import {
+  SpeakerLabelChip,
+  type MeetingDetailPayload,
+  type MeetingSearchHit,
+  type MeetingSummary,
 } from "@/entities/meeting";
 import type { EnhancedBlock } from "@/shared/api/types";
 import {
@@ -25,6 +26,7 @@ interface MeetingHistoryViewProps {
   onSelectMeeting: (meetingId: string) => void;
   onCloseDetail: () => void;
   onRenameMeeting?: (meetingId: string, title: string) => void;
+  onRenameSpeaker?: (meetingId: string, speakerId: string, label: string) => void;
   onDeleteMeeting?: (meetingId: string) => void;
   onDeleteAudio: (meetingId: string) => void;
   onOpenAudioFolder?: (meetingId: string) => void;
@@ -70,6 +72,7 @@ export function MeetingHistoryView({
   onSelectMeeting,
   onCloseDetail,
   onRenameMeeting,
+  onRenameSpeaker,
   onDeleteMeeting,
   onDeleteAudio,
   onOpenAudioFolder,
@@ -162,6 +165,7 @@ export function MeetingHistoryView({
     const duration = formatDuration(
       selectedDetail.meeting.startedAtMs,
       selectedDetail.meeting.endedAtMs,
+      selectedDetail.meeting.activeDurationMs,
     );
     const hasMoreActions = Boolean(
       (selectedDetail.meeting.audioRetained && onOpenAudioFolder) ||
@@ -425,9 +429,19 @@ export function MeetingHistoryView({
                 >
                   {formatElapsed(seg.startMs)}
                 </span>
-                <span style={{ color: "var(--ink-secondary)", fontWeight: 500, minWidth: "56px", flexShrink: 0 }}>
-                  {seg.speaker === "selfUser" ? "You" : "Remote"}
-                </span>
+                <SpeakerLabelChip
+                  speaker={seg.speaker}
+                  speakerId={seg.speakerId}
+                  speakerLabel={seg.speakerLabel}
+                  calendarAttendees={selectedDetail.meeting.calendarAttendees ?? []}
+                  existingLabels={(selectedDetail.speakers ?? []).map((s) => s.label)}
+                  minWidth="62px"
+                  onRename={
+                    onRenameSpeaker
+                      ? (speakerId, label) => onRenameSpeaker(selectedDetail.meeting.id, speakerId, label)
+                      : undefined
+                  }
+                />
                 <span style={{ minWidth: 0, overflowWrap: "break-word" }}>{seg.text}</span>
               </li>
             ))}
@@ -505,7 +519,11 @@ export function MeetingHistoryView({
           </li>
         ) : (
           meetings.map((meeting) => {
-            const duration = formatDuration(meeting.startedAtMs, meeting.endedAtMs);
+            const duration = formatDuration(
+              meeting.startedAtMs,
+              meeting.endedAtMs,
+              meeting.activeDurationMs,
+            );
             const isEditing = editingRowId === meeting.id;
             return (
               <li

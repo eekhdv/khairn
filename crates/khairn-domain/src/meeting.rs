@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{MeetingId, SegmentId};
@@ -35,6 +37,7 @@ pub enum AutoRecordPhase {
     Armed,
     Prompting,
     Recording,
+    Paused,
     EndingGrace,
     Cooldown,
 }
@@ -93,6 +96,7 @@ impl CaptureMode {
 #[serde(rename_all = "camelCase")]
 pub enum MeetingState {
     Recording,
+    Paused,
     Stopped,
 }
 
@@ -100,6 +104,7 @@ impl MeetingState {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Recording => "recording",
+            Self::Paused => "paused",
             Self::Stopped => "stopped",
         }
     }
@@ -107,9 +112,18 @@ impl MeetingState {
     pub fn from_db(value: &str) -> Self {
         match value {
             "recording" => Self::Recording,
+            "paused" => Self::Paused,
             _ => Self::Stopped,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingSpeaker {
+    pub meeting_id: MeetingId,
+    pub speaker_id: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +182,12 @@ pub struct Meeting {
     pub trigger_source: RecordingTrigger,
     #[serde(default)]
     pub detected_app: Option<String>,
+    #[serde(default)]
+    pub active_duration_ms: Option<i64>,
+    #[serde(default)]
+    pub calendar_event_uid: Option<String>,
+    #[serde(default)]
+    pub calendar_attendees: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +208,8 @@ pub struct MeetingSummary {
     pub trigger_source: RecordingTrigger,
     #[serde(default)]
     pub detected_app: Option<String>,
+    #[serde(default)]
+    pub active_duration_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,4 +232,32 @@ pub struct TranscriptSegment {
     pub start_ms: i64,
     pub end_ms: i64,
     pub is_final: bool,
+    #[serde(default)]
+    pub speaker_id: Option<String>,
+    #[serde(default)]
+    pub speaker_label: Option<String>,
+}
+
+impl TranscriptSegment {
+    /// Resolves display speaker label while keeping channel 0 (`SelfUser`) pinned to `"You"`.
+    pub fn resolved_speaker_label<'a>(&'a self, overrides: &'a HashMap<String, String>) -> &'a str {
+        if self.speaker == Speaker::SelfUser {
+            return "You";
+        }
+        if let Some(id) = self.speaker_id.as_deref() {
+            if let Some(label) = overrides.get(id) {
+                let trimmed = label.trim();
+                if !trimmed.is_empty() {
+                    return trimmed;
+                }
+            }
+        }
+        if let Some(label) = self.speaker_label.as_deref() {
+            let trimmed = label.trim();
+            if !trimmed.is_empty() {
+                return trimmed;
+            }
+        }
+        self.speaker.display_label()
+    }
 }

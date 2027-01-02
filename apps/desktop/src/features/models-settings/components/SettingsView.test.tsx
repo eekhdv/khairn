@@ -428,4 +428,42 @@ describe("SettingsView", () => {
     expect(meter).toHaveAttribute("aria-valuenow", "25");
     expect(meter.querySelectorAll('[data-lit="true"]').length).toBeGreaterThan(0);
   });
+
+  it("renders Calendar settings, rejects non-loopback URLs, and toggles speaker separation", () => {
+    const onUpdateSettings = vi.fn();
+    render(
+      <SettingsView
+        settings={{
+          retainAudioByDefault: true,
+          theme: "system",
+          activeProfile: "balanced",
+          loopbackEndpoint: null,
+          calendarEnabled: true,
+          calendarAutoTitle: true,
+          calendarSources: [],
+          diarizationEnabled: true,
+        }}
+        probe={{
+          os: "macos",
+          arch: "aarch64",
+          logicalCpus: 8,
+          recommendedProfile: "balanced",
+        }}
+        macosCalendarPermission="notDetermined"
+        onConnectMacosCalendar={vi.fn()}
+        onUpdateSettings={onUpdateSettings}
+        onSaveEndpoint={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Connect macOS Calendar" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Local calendar loopback URL"), {
+      target: { value: "https://caldav.icloud.com/personal.ics" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("127.0.0.1");
+
+    fireEvent.click(screen.getByRole("switch", { name: "Separate remote speakers" }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ diarizationEnabled: false });
+  });
 });

@@ -34,6 +34,7 @@ describe("formatMeetingDateTime and helpers", () => {
     expect(formatDuration(0, 42_000)).toBe("42s");
     expect(formatDuration(0, 27 * 60_000)).toBe("27m");
     expect(formatDuration(0, 75 * 60_000)).toBe("1h 15m");
+    expect(formatDuration(0, 75 * 60_000, 12 * 60_000)).toBe("12m");
   });
 
   it("pluralizes counts properly using Intl.PluralRules", () => {

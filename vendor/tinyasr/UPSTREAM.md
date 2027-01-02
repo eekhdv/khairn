@@ -3,7 +3,7 @@
 Khairn vendors the pure-Rust source of [`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr) from a single pinned commit so local builds and CI stay offline and MIT-compatible.
 
 - Upstream repository: `https://github.com/dkaraush/tinyasr`
-- Pinned commit: `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` (2026-12-29)
+- Pinned commit: `82df8aaa266baacd80f54f80459028dd24e55b31` (2027-01-01)
 - License: `Apache-2.0` (see `LICENSE` in this directory)
 - Dependencies: none (`[dependencies]` is empty)
 
@@ -14,7 +14,11 @@ Khairn vendors the pure-Rust source of [`dkaraush/tinyasr`](https://github.com/d
 
 ## Local changes
 
-All files under `src/` match upstream commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` byte for byte. `Cargo.toml` carries two packaging trims:
+All files under `src/` match upstream commit `82df8aaa266baacd80f54f80459028dd24e55b31` with one local warning fix backported from open upstream PR [`dkaraush/tinyasr#150`](https://github.com/dkaraush/tinyasr/pull/150) (fixes `#141`):
+
+- Added `#[cfg_attr(not(feature = "c-api"), allow(dead_code))]` on `LangInfo::code0` in `src/model.rs` so builds without `c-api` are warning-free.
+
+`Cargo.toml` carries two packaging trims:
 
 - Removed `[profile.release]` to avoid Cargo warnings when included as a path dependency.
 - Changed `crate-type` from `["rlib", "staticlib"]` to `["rlib"]` to skip building an unused C static library.

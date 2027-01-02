@@ -85,6 +85,8 @@ fn given_mock_call_detector_and_staging_when_saved_and_discarded_then_matches_pr
         start_ms: 0,
         end_ms: 500,
         is_final: true,
+        speaker_id: None,
+        speaker_label: None,
     };
     assert!(db.append_segment(&seg).is_ok());
 

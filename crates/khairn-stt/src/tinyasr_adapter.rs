@@ -268,6 +268,8 @@ impl TinyAsrSttEngine {
                 start_ms: frame.start_ms,
                 end_ms: frame.start_ms.saturating_add(duration_ms),
                 is_final: true,
+                speaker_id: None,
+                speaker_label: None,
             }),
             lang,
         ))
@@ -369,6 +371,8 @@ impl StreamingSegmentTracker {
                         start_ms,
                         end_ms,
                         is_final: true,
+                        speaker_id: None,
+                        speaker_label: None,
                     });
                 }
                 tinyasr::Event::Partial { open, tail } => {
@@ -395,6 +399,8 @@ impl StreamingSegmentTracker {
                         start_ms,
                         end_ms,
                         is_final: false,
+                        speaker_id: None,
+                        speaker_label: None,
                     });
                 }
                 tinyasr::Event::Eou { .. } | tinyasr::Event::Replace(_) => {}
@@ -418,6 +424,8 @@ impl StreamingSegmentTracker {
             start_ms: self.last_partial_start_ms,
             end_ms: self.last_partial_end_ms.max(self.last_partial_start_ms),
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         })
     }
 }

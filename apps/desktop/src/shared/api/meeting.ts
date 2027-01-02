@@ -5,6 +5,7 @@ import type {
   DiscardMeetingResponse,
   MeetingDetail,
   MeetingDetailPayload,
+  MeetingSpeaker,
   MeetingState,
   MeetingSummary,
   MeetingSummaryEvent,
@@ -58,7 +59,7 @@ export async function getActiveMeeting(): Promise<MeetingDetailPayload | null> {
     "meeting_get_active",
     undefined,
     () => {
-      const recording = mockMeetings.find((m) => m.state === "recording");
+      const recording = mockMeetings.find((m) => m.state === "recording" || m.state === "paused");
       if (!recording) return null;
       return {
         meeting: {
@@ -93,6 +94,71 @@ export async function focusMainWindow(): Promise<{ focused: boolean }> {
     "meeting_focus_main",
     undefined,
     () => ({ focused: true }),
+  );
+}
+
+export async function pauseMeeting(meetingId: string): Promise<MeetingSummary> {
+  return callIpc<MeetingSummary>(
+    "meeting_pause",
+    { input: { meetingId } },
+    () => {
+      const found = mockMeetings.find((m) => m.id === meetingId);
+      if (found) {
+        found.state = "paused";
+        found.activeDurationMs = Math.max(0, Date.now() - found.startedAtMs);
+        return { ...found };
+      }
+      return {
+        id: meetingId,
+        title: "Untitled Meeting",
+        state: "paused",
+        captureMode: "replay",
+        startedAtMs: Date.now(),
+        endedAtMs: null,
+        audioRetained: true,
+        segmentCount: 0,
+        shorthandCount: 0,
+        activeDurationMs: 0,
+      };
+    },
+  );
+}
+
+export async function resumeMeeting(meetingId: string): Promise<MeetingSummary> {
+  return callIpc<MeetingSummary>(
+    "meeting_resume",
+    { input: { meetingId } },
+    () => {
+      const found = mockMeetings.find((m) => m.id === meetingId);
+      if (found) {
+        found.state = "recording";
+        return { ...found };
+      }
+      return {
+        id: meetingId,
+        title: "Untitled Meeting",
+        state: "recording",
+        captureMode: "replay",
+        startedAtMs: Date.now(),
+        endedAtMs: null,
+        audioRetained: true,
+        segmentCount: 0,
+        shorthandCount: 0,
+        activeDurationMs: 0,
+      };
+    },
+  );
+}
+
+export async function renameMeetingSpeaker(
+  meetingId: string,
+  speakerId: string,
+  label: string,
+): Promise<MeetingSpeaker[]> {
+  return callIpc<MeetingSpeaker[]>(
+    "meeting_rename_speaker",
+    { input: { meetingId, speakerId, label } },
+    () => [{ meetingId, speakerId, label: label.trim() }],
   );
 }
 
@@ -285,4 +351,10 @@ export function onMeetingStateChanged(
 
 export function onMeetingSummary(handler: (payload: MeetingSummaryEvent) => void) {
   return subscribeIpc("khairn://meeting/summary", handler);
+}
+
+export function onSpeakersChanged(
+  handler: (payload: { meetingId: string; speakers: MeetingSpeaker[] }) => void,
+) {
+  return subscribeIpc("khairn://meeting/speakers-changed", handler);
 }

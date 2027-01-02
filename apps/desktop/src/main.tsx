@@ -11,6 +11,10 @@ const windowParam =
     ? new URLSearchParams(window.location.search).get("window")
     : null;
 
+if (typeof document !== "undefined" && windowParam) {
+  document.documentElement.dataset.window = windowParam;
+}
+
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(

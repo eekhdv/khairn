@@ -295,6 +295,9 @@ pub fn classify_model(file_name: &str, ext: &str) -> Option<(&'static str, &'sta
         }
         "tzf" => Some(("tinyasr", "stt")),
         "onnx" if lower.contains("silero") || lower.contains("vad") => Some(("tinyasr", "vad")),
+        "onnx" if lower.contains("wespeaker") || lower.contains("speaker") => {
+            Some(("tract-onnx", "diarization"))
+        }
         "bin" if lower.contains("tinylid") => Some(("tinyasr", "lid")),
         "gguf" => {
             if is_embedding {
@@ -526,6 +529,10 @@ mod tests {
         assert_eq!(
             classify_model("Qwen3-1.7B-Q4_K_M.gguf", "gguf"),
             Some(("llama-cpp", "llm"))
+        );
+        assert_eq!(
+            classify_model("wespeaker_en_voxceleb_resnet34_LM.onnx", "onnx"),
+            Some(("tract-onnx", "diarization"))
         );
     }
 

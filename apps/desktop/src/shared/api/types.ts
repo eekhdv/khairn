@@ -1,5 +1,5 @@
 export type CaptureMode = "dual" | "micOnly" | "replay";
-export type MeetingState = "recording" | "stopped";
+export type MeetingState = "recording" | "paused" | "stopped";
 export type RecordingTrigger = "manual" | "auto";
 export type AutoRecordMode = "ask" | "auto";
 export type AutoRecordPhase =
@@ -7,6 +7,7 @@ export type AutoRecordPhase =
   | "armed"
   | "prompting"
   | "recording"
+  | "paused"
   | "endingGrace"
   | "cooldown";
 export type Speaker = "selfUser" | "remoteParticipants";
@@ -87,6 +88,7 @@ export interface MeetingSummary {
   summary?: string | null;
   triggerSource?: RecordingTrigger;
   detectedApp?: string | null;
+  activeDurationMs?: number | null;
 }
 
 export interface MeetingDetail {
@@ -102,6 +104,42 @@ export interface MeetingDetail {
   summary?: string | null;
   triggerSource?: RecordingTrigger;
   detectedApp?: string | null;
+  activeDurationMs?: number | null;
+  calendarEventUid?: string | null;
+  calendarAttendees?: string[];
+}
+
+export interface MeetingSpeaker {
+  meetingId: string;
+  speakerId: string;
+  label: string;
+}
+
+export type CalendarSourceKind = "icsPath" | "macosEventKit" | "loopbackUrl";
+
+export interface CalendarSourceConfig {
+  id: string;
+  kind: CalendarSourceKind;
+  label: string;
+  pathOrUrl: string;
+  enabled: boolean;
+}
+
+export interface CalendarEvent {
+  uid: string;
+  title: string;
+  startMs: number;
+  endMs: number;
+  attendees: string[];
+  location?: string | null;
+  sourceLabel: string;
+}
+
+export interface CalendarUpcomingResponse {
+  events: CalendarEvent[];
+  nextEvent: CalendarEvent | null;
+  macosPermission: "authorized" | "notDetermined" | "denied" | "unsupported";
+  warnings: string[];
 }
 
 export interface MeetingSummaryEvent {
@@ -115,6 +153,7 @@ export interface MeetingDetailPayload {
   segments: TranscriptSegment[];
   shorthand: ShorthandBlock[];
   enhanced: EnhancedBlock[];
+  speakers?: MeetingSpeaker[];
 }
 
 export interface MeetingSearchHit {
@@ -139,6 +178,8 @@ export interface TranscriptSegment {
   startMs: number;
   endMs: number;
   isFinal: boolean;
+  speakerId?: string | null;
+  speakerLabel?: string | null;
 }
 
 export interface ShorthandBlock {
@@ -242,6 +283,10 @@ export interface UserSettings {
   watchedApps?: WatchedAppRule[];
   suppressedApps?: string[];
   followDeviceSwitches?: boolean;
+  calendarEnabled?: boolean;
+  calendarAutoTitle?: boolean;
+  calendarSources?: CalendarSourceConfig[];
+  diarizationEnabled?: boolean;
 }
 
 export interface ProfilePackStatus {
@@ -249,6 +294,7 @@ export interface ProfilePackStatus {
   sttInstalled: boolean;
   llmInstalled: boolean;
   embeddingInstalled: boolean;
+  diarizerInstalled?: boolean;
   fullyInstalled: boolean;
   totalSizeMb: number;
   missingSizeMb: number;
@@ -287,6 +333,7 @@ export interface RuntimeStatus {
   sttReady: boolean;
   llmReady: boolean;
   embedderReady: boolean;
+  diarizerReady?: boolean;
   schedulerDepth: number;
   scheduler: SchedulerSnapshot;
 }

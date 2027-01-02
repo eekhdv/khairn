@@ -148,4 +148,67 @@ describe("PebbleDock", () => {
 
     expect(screen.getByRole("button", { name: "Saved" })).toBeDisabled();
   });
+
+  it("supports Pause while recording and morphs to Resume + Stop when paused", () => {
+    const onPause = vi.fn();
+    const onResume = vi.fn();
+    const onStop = vi.fn();
+    const { rerender } = render(
+      <PebbleDock
+        isRecording={true}
+        isPaused={false}
+        isArmed={false}
+        saveFeedback="idle"
+        elapsedMs={64_000}
+        segmentCount={2}
+        transcriptOpen={false}
+        levels={{ micRms: 0.3, systemRms: 0.1, echoRisk: false }}
+        captureMode="dual"
+        shortcutLabel="⌘R"
+        pauseShortcutLabel="⌘⇧R"
+        onStart={vi.fn()}
+        onPause={onPause}
+        onResume={onResume}
+        onStop={onStop}
+        onDiscard={vi.fn()}
+        onToggleAuto={vi.fn()}
+        onToggleTranscript={vi.fn()}
+        onCaptureModeChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Pause recording" }));
+    expect(onPause).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PebbleDock
+        isRecording={false}
+        isPaused={true}
+        isArmed={false}
+        saveFeedback="idle"
+        elapsedMs={64_000}
+        segmentCount={2}
+        transcriptOpen={false}
+        levels={{ micRms: 0.5, systemRms: 0.5, echoRisk: false }}
+        captureMode="dual"
+        shortcutLabel="⌘R"
+        pauseShortcutLabel="⌘⇧R"
+        onStart={vi.fn()}
+        onPause={onPause}
+        onResume={onResume}
+        onStop={onStop}
+        onDiscard={vi.fn()}
+        onToggleAuto={vi.fn()}
+        onToggleTranscript={vi.fn()}
+        onCaptureModeChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(screen.getByTestId("dock-timer")).toHaveTextContent("01:04");
+    fireEvent.click(screen.getByRole("button", { name: "Resume recording" }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
 });

@@ -12,7 +12,6 @@ import {
 } from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
-  acceptAutoRecordPrompt,
   addKbSource,
   askQa,
   cancelModelInstall,
@@ -33,7 +32,6 @@ import {
   getModelsStatus,
   getProfilePacks,
   getSettings,
-  ignoreAutoRecordPrompt,
   importLocalModelFile,
   installProfileModels,
   keepAutoRecording,
@@ -42,8 +40,8 @@ import {
   listKbSources,
   listMeetings,
   listTranscript,
+  listUpcomingCalendarEvents,
   onAudioLevels,
-  onAutoRecordPrompt,
   onAutoRecordState,
   onContextCard,
   onKbIndexProgress,
@@ -58,16 +56,22 @@ import {
   onQaError,
   onQaToken,
   onShorthandChanged,
+  onSpeakersChanged,
   onTranscriptSegment,
   onTrayNavigate,
   openMeetingAudioFolder,
   openModelsFolder,
   parseIpcError,
+  pauseMeeting,
+  pickCalendarIcsPath,
   pickKbPath,
   pinContextCard,
   reindexKbSource,
   removeKbSource,
   renameMeeting,
+  renameMeetingSpeaker,
+  requestMacosCalendarAccess,
+  resumeMeeting,
   revealSavedMarkdownFile,
   saveNotesMarkdownFile,
   searchHistory,
@@ -82,12 +86,14 @@ import {
   unsuppressAutoRecordApp,
   updateSettings,
   upsertShorthandBlock,
+  validateCalendarSource,
 } from "@/shared/api";
 import type {
   AudioLevels,
   AutoRecordMode,
-  AutoRecordPromptPayload,
   AutoRecordStatus,
+  CalendarEvent,
+  CalendarSourceConfig,
   CaptureMode,
   ContextCard,
   EnhancedBlock,
@@ -98,6 +104,7 @@ import type {
   KnowledgeSource,
   MeetingDetailPayload,
   MeetingSearchHit,
+  MeetingSpeaker,
   MeetingSummary,
   ModelInstallProgress,
   ProfilePackStatus,
@@ -121,7 +128,6 @@ type ToastState =
   | { kind: "saved"; filename: string; path: string }
   | { kind: "exportQueued"; meetingId: string; filename: string }
   | { kind: "undoBullet"; block: ShorthandBlock }
-  | { kind: "autoPrompt"; prompt: AutoRecordPromptPayload }
   | { kind: "notice"; title: string; message: string; tone?: "sage" | "coral" };
 
 function applyThemeWithoutTransition(theme: ThemePreference) {
@@ -158,6 +164,8 @@ export function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [activeSpeakers, setActiveSpeakers] = useState<MeetingSpeaker[]>([]);
+  const [activeCalendarAttendees, setActiveCalendarAttendees] = useState<string[]>([]);
   const [levels, setLevels] = useState<AudioLevels>({
     micRms: 0,
     systemRms: 0,
@@ -174,6 +182,11 @@ export function App() {
   const stopRef = useRef<() => void>(() => {});
   const saveTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const pauseToggleRef = useRef<() => void>(() => {});
+  const clockRef = useRef<{ baseElapsedMs: number; startedWallMs: number }>({
+    baseElapsedMs: 0,
+    startedWallMs: Date.now(),
+  });
   const [enhanced, setEnhanced] = useState<EnhancedBlock[]>([]);
   const [summarizingMeetingId, setSummarizingMeetingId] = useState<string | null>(null);
   const [queuedExportMeetingId, setQueuedExportMeetingId] = useState<string | null>(null);
@@ -211,6 +224,10 @@ export function App() {
   const [profilePacks, setProfilePacks] = useState<ProfilePackStatus[]>([]);
   const [installProgress, setInstallProgress] = useState<ModelInstallProgress | null>(null);
   const [isInstallingModel, setIsInstallingModel] = useState(false);
+  const [nextCalendarEvent, setNextCalendarEvent] = useState<CalendarEvent | null>(null);
+  const [macosCalendarPerm, setMacosCalendarPerm] = useState<
+    "authorized" | "notDetermined" | "denied" | "unsupported"
+  >("unsupported");
   const enhanceTimerRef = useRef<number | null>(null);
   const themeInitializedRef = useRef(false);
 
@@ -262,15 +279,23 @@ export function App() {
       summary: detail.meeting.summary,
       triggerSource: detail.meeting.triggerSource,
       detectedApp: detail.meeting.detectedApp,
+      activeDurationMs: detail.meeting.activeDurationMs,
     };
     activeMeetingRef.current = summary;
     setActiveMeeting(summary);
     setTitle(summary.title);
     setSegments(detail.segments);
+    setActiveSpeakers(detail.speakers ?? []);
+    setActiveCalendarAttendees(detail.meeting.calendarAttendees ?? []);
     shorthandRef.current = detail.shorthand;
     setShorthand(detail.shorthand);
     setEnhanced(detail.enhanced);
-    setElapsedMs(Math.max(0, Date.now() - summary.startedAtMs));
+    const base =
+      typeof summary.activeDurationMs === "number"
+        ? summary.activeDurationMs
+        : Math.max(0, Date.now() - summary.startedAtMs);
+    clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+    setElapsedMs(base);
     setMeetings(await listMeetings());
   };
 
@@ -283,7 +308,10 @@ export function App() {
     setShorthand([]);
     setEnhanced([]);
     setSegments([]);
+    setActiveSpeakers([]);
+    setActiveCalendarAttendees([]);
     setCards([]);
+    clockRef.current = { baseElapsedMs: 0, startedWallMs: Date.now() };
     setElapsedMs(0);
     setTranscriptOpen(false);
   };
@@ -367,8 +395,33 @@ export function App() {
 
   // Live microphone check runs strictly while Settings is open and no recording is active.
   const isRecording = activeMeeting?.state === "recording";
+  const isPaused = activeMeeting?.state === "paused";
+  const isActiveSession = isRecording || isPaused;
+
   useEffect(() => {
-    if (section !== "settings" || isRecording) {
+    if (!settings.calendarEnabled) {
+      setNextCalendarEvent(null);
+      return;
+    }
+    let mounted = true;
+    const pollCalendar = () => {
+      void listUpcomingCalendarEvents(24)
+        .then((res) => {
+          if (!mounted) return;
+          setNextCalendarEvent(res.nextEvent);
+          setMacosCalendarPerm(res.macosPermission);
+        })
+        .catch(() => {});
+    };
+    pollCalendar();
+    const timer = window.setInterval(pollCalendar, 60_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+    };
+  }, [settings.calendarEnabled, settings.calendarSources]);
+  useEffect(() => {
+    if (section !== "settings" || isActiveSession) {
       setMicMeterRms(0);
       return;
     }
@@ -381,15 +434,13 @@ export function App() {
       setMicMeterRms(0);
       void stopMicMeter();
     };
-  }, [section, isRecording]);
+  }, [section, isActiveSession]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setToast((prev) =>
-          prev?.kind === "notice" || prev?.kind === "saved" || prev?.kind === "autoPrompt"
-            ? null
-            : prev,
+          prev?.kind === "notice" || prev?.kind === "saved" ? null : prev,
         );
         return;
       }
@@ -407,10 +458,18 @@ export function App() {
       } else if (key === "k") {
         event.preventDefault();
         setQaOpen((v) => !v);
+      } else if (key === "r" && event.shiftKey && !event.altKey) {
+        if (section === "settings") return;
+        const st = activeMeetingRef.current?.state;
+        if (st === "recording" || st === "paused") {
+          event.preventDefault();
+          pauseToggleRef.current();
+        }
       } else if (key === "r" && !event.shiftKey && !event.altKey) {
         if (section === "settings") return;
         event.preventDefault();
-        if (activeMeetingRef.current?.state === "recording") {
+        const st = activeMeetingRef.current?.state;
+        if (st === "recording" || st === "paused") {
           stopRef.current();
         } else {
           startRef.current();
@@ -424,7 +483,9 @@ export function App() {
   useEffect(() => {
     if (!activeMeeting || activeMeeting.state !== "recording") return;
     const timer = window.setInterval(() => {
-      setElapsedMs(Math.max(0, Date.now() - activeMeeting.startedAtMs));
+      setElapsedMs(
+        Math.max(0, clockRef.current.baseElapsedMs + (Date.now() - clockRef.current.startedWallMs)),
+      );
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeMeeting]);
@@ -443,7 +504,33 @@ export function App() {
       onMeetingStateChanged((payload) => {
         if (!active) return;
         if (payload.state === "recording") {
-          if (activeMeetingRef.current?.id !== payload.meetingId) {
+          clockRef.current = {
+            baseElapsedMs: Math.max(0, payload.elapsedMs),
+            startedWallMs: Date.now(),
+          };
+          setElapsedMs(Math.max(0, payload.elapsedMs));
+          if (activeMeetingRef.current?.id === payload.meetingId) {
+            setActiveMeeting((prev) =>
+              prev && prev.id === payload.meetingId
+                ? { ...prev, state: "recording", activeDurationMs: payload.elapsedMs }
+                : prev,
+            );
+          } else {
+            void hydrateActiveMeeting();
+          }
+        } else if (payload.state === "paused") {
+          clockRef.current = {
+            baseElapsedMs: Math.max(0, payload.elapsedMs),
+            startedWallMs: Date.now(),
+          };
+          setElapsedMs(Math.max(0, payload.elapsedMs));
+          if (activeMeetingRef.current?.id === payload.meetingId) {
+            setActiveMeeting((prev) =>
+              prev && prev.id === payload.meetingId
+                ? { ...prev, state: "paused", activeDurationMs: payload.elapsedMs }
+                : prev,
+            );
+          } else {
             void hydrateActiveMeeting();
           }
         } else if (activeMeetingRef.current?.id === payload.meetingId) {
@@ -465,27 +552,6 @@ export function App() {
           autoRecordMode: status.mode,
           suppressedApps: status.suppressedApps,
         }));
-      }),
-    );
-
-    track(
-      onAutoRecordPrompt((prompt) => {
-        if (!active) return;
-        if (prompt.kind === "hidden") {
-          setToast((prev) => (prev?.kind === "autoPrompt" ? null : prev));
-          return;
-        }
-        if (toastTimerRef.current !== null) {
-          window.clearTimeout(toastTimerRef.current);
-          toastTimerRef.current = null;
-        }
-        setToast({ kind: "autoPrompt", prompt });
-        if (prompt.autoHideMs > 0) {
-          toastTimerRef.current = window.setTimeout(() => {
-            toastTimerRef.current = null;
-            setToast((prev) => (prev?.kind === "autoPrompt" ? null : prev));
-          }, prompt.autoHideMs);
-        }
       }),
     );
 
@@ -530,6 +596,35 @@ export function App() {
             return { ...prev, segments: nextSegments };
           });
         }
+      }),
+    );
+
+    track(
+      onSpeakersChanged((payload) => {
+        if (!active) return;
+        const labelMap = new Map(payload.speakers.map((s) => [s.speakerId, s.label]));
+        if (activeMeetingRef.current?.id === payload.meetingId) {
+          setActiveSpeakers(payload.speakers);
+          setSegments((prev) =>
+            prev.map((seg) =>
+              seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+                ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+                : seg,
+            ),
+          );
+        }
+        setSelectedDetail((prev) => {
+          if (!prev || prev.meeting.id !== payload.meetingId) return prev;
+          return {
+            ...prev,
+            speakers: payload.speakers,
+            segments: prev.segments.map((seg) =>
+              seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+                ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+                : seg,
+            ),
+          };
+        });
       }),
     );
 
@@ -678,7 +773,7 @@ export function App() {
     };
   }, []);
 
-  const handleStart = async () => {
+  const handleStart = async (titleOverride?: string) => {
     setCaptureError(null);
     const current = activeMeetingRef.current;
     const isUnrecordedDraft = Boolean(
@@ -687,10 +782,14 @@ export function App() {
         current.segmentCount === 0 &&
         segments.length === 0,
     );
+    const startTitle = titleOverride?.trim() || title;
+    if (titleOverride?.trim()) {
+      setTitle(titleOverride.trim());
+    }
     preCallDraftLinesRef.current = shorthandRef.current.map((b) => b.text);
     try {
       const started = await startMeeting({
-        title,
+        title: startTitle,
         captureMode,
         resumeDraftMeetingId: isUnrecordedDraft && current ? current.id : undefined,
         triggerSource: "manual",
@@ -698,6 +797,7 @@ export function App() {
       activeMeetingRef.current = started;
       setActiveMeeting(started);
       selectSection("live");
+      clockRef.current = { baseElapsedMs: 0, startedWallMs: Date.now() };
       setElapsedMs(0);
       if (!isUnrecordedDraft) {
         shorthandRef.current = [];
@@ -731,6 +831,36 @@ export function App() {
       saveTimerRef.current = null;
       setSaveFeedback("idle");
     }, 650);
+  };
+
+  const handlePause = async () => {
+    const current = activeMeetingRef.current;
+    if (!current || current.state !== "recording") return;
+    try {
+      const updated = await pauseMeeting(current.id);
+      const base = updated.activeDurationMs ?? elapsedMs;
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
+      activeMeetingRef.current = updated;
+      setActiveMeeting(updated);
+    } catch (err) {
+      setCaptureError(parseIpcError(err, "Unable to pause recording."));
+    }
+  };
+
+  const handleResume = async () => {
+    const current = activeMeetingRef.current;
+    if (!current || current.state !== "paused") return;
+    try {
+      const updated = await resumeMeeting(current.id);
+      const base = updated.activeDurationMs ?? elapsedMs;
+      clockRef.current = { baseElapsedMs: base, startedWallMs: Date.now() };
+      setElapsedMs(base);
+      activeMeetingRef.current = updated;
+      setActiveMeeting(updated);
+    } catch (err) {
+      setCaptureError(parseIpcError(err, "Unable to resume recording."));
+    }
   };
 
   const handleStop = async () => {
@@ -922,6 +1052,33 @@ export function App() {
     setSelectedDetail(await getMeetingDetail(meetingId));
   };
 
+  const handleRenameSpeaker = async (meetingId: string, speakerId: string, label: string) => {
+    const updated = await renameMeetingSpeaker(meetingId, speakerId, label);
+    const labelMap = new Map(updated.map((s) => [s.speakerId, s.label]));
+    if (activeMeetingRef.current?.id === meetingId) {
+      setActiveSpeakers(updated);
+      setSegments((prev) =>
+        prev.map((seg) =>
+          seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+            ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+            : seg,
+        ),
+      );
+    }
+    setSelectedDetail((prev) => {
+      if (!prev || prev.meeting.id !== meetingId) return prev;
+      return {
+        ...prev,
+        speakers: updated,
+        segments: prev.segments.map((seg) =>
+          seg.speaker === "remoteParticipants" && seg.speakerId && labelMap.has(seg.speakerId)
+            ? { ...seg, speakerLabel: labelMap.get(seg.speakerId) ?? seg.speakerLabel }
+            : seg,
+        ),
+      };
+    });
+  };
+
   const handleRenameMeeting = async (meetingId: string, newTitle: string) => {
     const updated = await renameMeeting(meetingId, newTitle);
     setMeetings(await listMeetings());
@@ -1062,8 +1219,19 @@ export function App() {
     watchedApps?: WatchedAppRule[];
     suppressedApps?: string[];
     followDeviceSwitches?: boolean;
+    calendarEnabled?: boolean;
+    calendarAutoTitle?: boolean;
+    calendarSources?: CalendarSourceConfig[];
+    diarizationEnabled?: boolean;
   }) => {
     setSettings(await updateSettings(patch));
+  };
+
+  const handleConnectMacosCalendar = async () => {
+    const res = await requestMacosCalendarAccess();
+    setMacosCalendarPerm(res.macosPermission);
+    setNextCalendarEvent(res.nextEvent);
+    setSettings(await getSettings());
   };
 
   const handleUnsuppressApp = async (appId: string) => {
@@ -1183,9 +1351,17 @@ export function App() {
   stopRef.current = () => {
     void handleStop();
   };
+  pauseToggleRef.current = () => {
+    if (activeMeetingRef.current?.state === "paused") {
+      void handleResume();
+    } else if (activeMeetingRef.current?.state === "recording") {
+      void handlePause();
+    }
+  };
 
   const isMac = isMacPlatform(probe?.os);
   const recordShortcutLabel = formatShortcutBadge("R", isMac);
+  const pauseShortcutLabel = isMac ? "⌘⇧R" : "Ctrl+Shift+R";
   const settingsShortcutLabel = formatShortcutBadge(",", isMac);
   const isArmed = Boolean(settings.autoRecordEnabled || autoRecordStatus?.enabled);
   const lastMeeting =
@@ -1197,11 +1373,13 @@ export function App() {
   const showModelWarning = Boolean(
     runtimeStatus && (!runtimeStatus.sttReady || !runtimeStatus.llmReady),
   );
-  const sheetStatusLabel = isRecording
-    ? "Recording live"
-    : isArmed
-      ? "Watching for meetings"
-      : "Ready";
+  const sheetStatusLabel = isPaused
+    ? "Paused"
+    : isRecording
+      ? "Recording live"
+      : isArmed
+        ? "Watching for meetings"
+        : "Ready";
   const graceRemainingSecs =
     autoRecordStatus?.phase === "endingGrace"
       ? autoRecordStatus.graceRemainingSecs
@@ -1235,6 +1413,7 @@ export function App() {
       activeSection={section}
       sidebarExpanded={sidebarExpanded}
       isRecording={isRecording}
+      isPaused={isPaused}
       isArmed={isArmed}
       settingsShortcutLabel={settingsShortcutLabel}
       rightRailContent={rightRailContent}
@@ -1245,14 +1424,17 @@ export function App() {
           activeSection={section}
           sidebarOpen={sidebarExpanded}
           isRecording={isRecording}
+          isPaused={isPaused}
           isMac={isMac}
           elapsedMs={elapsedMs}
           showModelWarning={showModelWarning}
           lastMeeting={lastMeeting}
+          nextEvent={nextCalendarEvent}
           onStop={() => void handleStop()}
           onToggleSidebar={() => setSidebarExpanded((v) => !v)}
           onOpenModelsSettings={() => selectSection("settings")}
           onOpenLastMeeting={(id) => void handleOpenLastMeeting(id)}
+          onStartCalendarEvent={(ev) => void handleStart(ev.title)}
           onToggleQa={() => setQaOpen((v) => !v)}
         />
       }
@@ -1260,6 +1442,7 @@ export function App() {
         section === "live" ? (
           <PebbleDock
             isRecording={isRecording}
+            isPaused={isPaused}
             isArmed={isArmed}
             saveFeedback={saveFeedback}
             elapsedMs={elapsedMs}
@@ -1268,8 +1451,11 @@ export function App() {
             levels={levels}
             captureMode={captureMode}
             shortcutLabel={recordShortcutLabel}
+            pauseShortcutLabel={pauseShortcutLabel}
             graceRemainingSecs={graceRemainingSecs}
             onStart={() => void handleStart()}
+            onPause={() => void handlePause()}
+            onResume={() => void handleResume()}
             onStop={() => void handleStop()}
             onDiscard={() => void handleDiscard()}
             onToggleAuto={handleToggleAuto}
@@ -1321,12 +1507,20 @@ export function App() {
           onTitleBlur={() => void handleTitleBlur()}
           onSyncLines={(lines) => void handleSyncShorthandLines(lines)}
           footer={
-            isRecording && transcriptOpen ? (
+            isActiveSession && transcriptOpen ? (
               <LiveTranscriptFooter
                 segments={segments}
                 levels={levels}
                 isOpen={true}
                 sttReady={runtimeStatus?.sttReady ?? true}
+                calendarAttendees={activeCalendarAttendees}
+                existingSpeakerLabels={activeSpeakers.map((s) => s.label)}
+                onRenameSpeaker={
+                  activeMeeting
+                    ? (speakerId, nextLabel) =>
+                        void handleRenameSpeaker(activeMeeting.id, speakerId, nextLabel)
+                    : undefined
+                }
                 onToggle={() => setTranscriptOpen((v) => !v)}
                 onOpenSettings={() => selectSection("settings")}
               />
@@ -1346,6 +1540,9 @@ export function App() {
           onSelectMeeting={(id) => void handleSelectMeeting(id)}
           onCloseDetail={() => setSelectedDetail(null)}
           onRenameMeeting={(id, nextTitle) => void handleRenameMeeting(id, nextTitle)}
+          onRenameSpeaker={(id, speakerId, nextLabel) =>
+            void handleRenameSpeaker(id, speakerId, nextLabel)
+          }
           onDeleteMeeting={(id) => void handleDeleteMeeting(id)}
           onDeleteAudio={(id) => void handleDeleteAudio(id)}
           onOpenAudioFolder={(id) => void handleOpenAudioFolder(id)}
@@ -1377,7 +1574,11 @@ export function App() {
           installProgress={installProgress}
           isInstallingModel={isInstallingModel}
           micMeterRms={isRecording ? levels.micRms : micMeterRms}
+          macosCalendarPermission={macosCalendarPerm}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
+          onConnectMacosCalendar={() => void handleConnectMacosCalendar()}
+          onPickCalendarIcs={async () => (await pickCalendarIcsPath()).path}
+          onValidateCalendarSource={(kind, pathOrUrl) => validateCalendarSource(kind, pathOrUrl)}
           onUnsuppressApp={(appId) => void handleUnsuppressApp(appId)}
           onSelectProfile={(p) => void handleSelectProfile(p)}
           onInstallProfile={(p) => void handleInstallProfile(p)}
@@ -1389,85 +1590,6 @@ export function App() {
       )}
 
       <div className="khairn-toast-region" role="status" aria-live="polite">
-        {toast?.kind === "autoPrompt" && (
-          <div className="khairn-os-toast" role="alert">
-            <div className="khairn-toast-top">
-              <div className="khairn-toast-title">
-                <span
-                  className={`khairn-led-dot${toast.prompt.kind === "autoStarted" ? " coral" : ""}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {toast.prompt.kind === "autoStarted"
-                    ? `Recording · ${toast.prompt.appLabel}`
-                    : `${toast.prompt.appLabel} detected`}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="khairn-icon-btn"
-                aria-label="Dismiss notification"
-                onClick={() => setToast(null)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="khairn-toast-sub">{toast.prompt.message}</div>
-            <div className="khairn-toast-actions">
-              {toast.prompt.kind === "ask" ? (
-                <>
-                  <button
-                    type="button"
-                    className="khairn-toast-btn primary"
-                    onClick={() => {
-                      setToast(null);
-                      void acceptAutoRecordPrompt().then(() => void hydrateActiveMeeting());
-                    }}
-                  >
-                    Record
-                  </button>
-                  <button
-                    type="button"
-                    className="khairn-toast-btn"
-                    onClick={() => {
-                      setToast(null);
-                      void ignoreAutoRecordPrompt().then(setAutoRecordStatus);
-                    }}
-                  >
-                    Ignore
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="khairn-toast-btn"
-                    onClick={() => {
-                      setToast(null);
-                      selectSection("live");
-                    }}
-                  >
-                    Open notes
-                  </button>
-                  {toast.prompt.meetingId && (
-                    <button
-                      type="button"
-                      className="khairn-toast-btn danger"
-                      onClick={() => {
-                        const targetId = toast.prompt.meetingId;
-                        setToast(null);
-                        if (targetId) void handleDiscard(targetId);
-                      }}
-                    >
-                      Discard
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
         {toast?.kind === "notice" && (
           <div className="khairn-os-toast">
             <div className="khairn-toast-top">

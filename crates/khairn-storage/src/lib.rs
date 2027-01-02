@@ -64,6 +64,8 @@ mod tests {
                     start_ms: 0,
                     end_ms: 2_000,
                     is_final: true,
+                    speaker_id: None,
+                    speaker_label: None,
                 };
                 assert!(store.append_segment(&seg).is_ok());
 
@@ -179,6 +181,8 @@ mod tests {
                     start_ms: 0,
                     end_ms: 1_000,
                     is_final: true,
+                    speaker_id: None,
+                    speaker_label: None,
                 };
                 assert!(db.append_segment(&seg).is_ok());
                 assert!(
@@ -674,6 +678,8 @@ mod tests {
             start_ms: 0,
             end_ms: 1_000,
             is_final: true,
+            speaker_id: None,
+            speaker_label: None,
         };
         assert!(db.append_segment(&seg).is_ok());
         assert!(db.discard_meeting_completely(&meeting.id).is_ok());
@@ -683,6 +689,83 @@ mod tests {
         ));
         assert!(matches!(db.search_history("accidental discard", 5), Ok(ref h) if h.is_empty()));
         assert!(db.discard_meeting_completely(&meeting.id).is_ok());
+    }
+
+    #[test]
+    fn given_v070_migration_when_using_pause_speakers_and_calendar_then_persists_cleanly() {
+        use khairn_domain::MeetingState;
+        let Ok(db) = StorageDb::open_in_memory() else {
+            panic!("open db failed");
+        };
+        let Ok(meeting) = db.create_meeting("Sync", CaptureMode::Dual, 1_000, "balanced", None)
+        else {
+            panic!("create meeting failed");
+        };
+
+        let paused = db.set_meeting_paused(&meeting.id, true, 42_500);
+        assert!(matches!(
+            paused,
+            Ok(ref m) if m.state == MeetingState::Paused && m.active_duration_ms == Some(42_500)
+        ));
+        let resumed = db.set_meeting_paused(&meeting.id, false, 42_500);
+        assert!(matches!(
+            resumed,
+            Ok(ref m) if m.state == MeetingState::Recording && m.active_duration_ms == Some(42_500)
+        ));
+
+        let attendees = vec!["Alex".to_owned(), "Sam".to_owned()];
+        assert!(db
+            .set_meeting_calendar_context(&meeting.id, Some("uid-123"), &attendees)
+            .is_ok());
+        let fetched = db.get_meeting(&meeting.id);
+        assert!(matches!(
+            fetched,
+            Ok(ref m) if m.calendar_event_uid.as_deref() == Some("uid-123")
+                && m.calendar_attendees == attendees
+        ));
+
+        let seg = TranscriptSegment {
+            id: SegmentId::new(),
+            meeting_id: meeting.id.clone(),
+            speaker: Speaker::RemoteParticipants,
+            text: "Hello from the remote speaker.".to_owned(),
+            start_ms: 1_000,
+            end_ms: 2_500,
+            is_final: true,
+            speaker_id: Some("remote_1".to_owned()),
+            speaker_label: None,
+        };
+        assert!(db.append_segment(&seg).is_ok());
+        let inserted = db.upsert_meeting_speaker(&meeting.id, "remote_1", "Speaker 1");
+        assert!(matches!(inserted, Ok(ref s) if s.label == "Speaker 1"));
+
+        let renamed = db.rename_meeting_speaker(&meeting.id, "remote_1", "Alex");
+        assert!(matches!(renamed, Ok(ref list) if list.len() == 1 && list[0].label == "Alex"));
+
+        // upsert_meeting_speaker must NOT overwrite a manual rename.
+        let kept = db.upsert_meeting_speaker(&meeting.id, "remote_1", "Speaker 1");
+        assert!(matches!(kept, Ok(ref s) if s.label == "Alex"));
+
+        let segments = db.list_segments(&meeting.id);
+        assert!(matches!(
+            segments,
+            Ok(ref list) if list.len() == 1 && list[0].speaker_label.as_deref() == Some("Alex")
+        ));
+
+        let stopped = db.stop_meeting(&meeting.id, 90_000);
+        assert!(matches!(stopped, Ok(ref m) if m.state == MeetingState::Stopped));
+
+        let mut settings = db.get_settings().unwrap_or_default();
+        assert!(!settings.calendar_enabled);
+        assert!(settings.calendar_auto_title);
+        assert!(settings.diarization_enabled);
+        settings.calendar_enabled = true;
+        settings.diarization_enabled = false;
+        let saved = db.update_settings(&settings);
+        assert!(matches!(
+            saved,
+            Ok(ref s) if s.calendar_enabled && !s.diarization_enabled
+        ));
     }
 
     #[test]

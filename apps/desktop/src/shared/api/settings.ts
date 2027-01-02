@@ -1,6 +1,7 @@
 import { callIpc, subscribeIpc } from "./client";
 import type {
   AutoRecordMode,
+  CalendarSourceConfig,
   HardwareProfile,
   HardwareProfileProbe,
   ImportedModelResponse,
@@ -35,6 +36,10 @@ let fallbackSettings: UserSettings = {
   ],
   suppressedApps: [],
   followDeviceSwitches: true,
+  calendarEnabled: false,
+  calendarAutoTitle: true,
+  calendarSources: [],
+  diarizationEnabled: true,
 };
 
 function buildFallbackStatus(): RuntimeStatus {
@@ -67,6 +72,10 @@ export async function updateSettings(input: {
   watchedApps?: WatchedAppRule[];
   suppressedApps?: string[];
   followDeviceSwitches?: boolean;
+  calendarEnabled?: boolean;
+  calendarAutoTitle?: boolean;
+  calendarSources?: CalendarSourceConfig[];
+  diarizationEnabled?: boolean;
 }): Promise<UserSettings> {
   return callIpc<UserSettings>(
     "settings_update",
@@ -105,27 +114,30 @@ export async function getProfilePacks(): Promise<ProfilePackStatus[]> {
       sttInstalled: false,
       llmInstalled: false,
       embeddingInstalled: false,
+      diarizerInstalled: false,
       fullyInstalled: false,
-      totalSizeMb: 1682,
-      missingSizeMb: 1682,
+      totalSizeMb: 1707,
+      missingSizeMb: 1707,
     },
     {
       profile: "balanced",
       sttInstalled: false,
       llmInstalled: false,
       embeddingInstalled: false,
+      diarizerInstalled: false,
       fullyInstalled: false,
-      totalSizeMb: 3479,
-      missingSizeMb: 3479,
+      totalSizeMb: 3504,
+      missingSizeMb: 3504,
     },
     {
       profile: "pro",
       sttInstalled: false,
       llmInstalled: false,
       embeddingInstalled: false,
+      diarizerInstalled: false,
       fullyInstalled: false,
-      totalSizeMb: 5947,
-      missingSizeMb: 5947,
+      totalSizeMb: 5972,
+      missingSizeMb: 5972,
     },
   ]);
 }

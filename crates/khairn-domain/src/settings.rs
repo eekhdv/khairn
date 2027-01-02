@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::calendar::CalendarSourceConfig;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutoRecordMode {
@@ -77,6 +79,14 @@ pub fn default_grace_secs() -> u16 {
 }
 
 pub fn default_follow_device_switches() -> bool {
+    true
+}
+
+pub fn default_calendar_auto_title() -> bool {
+    true
+}
+
+pub fn default_diarization_enabled() -> bool {
     true
 }
 
@@ -181,6 +191,14 @@ pub struct UserSettings {
     pub suppressed_apps: Vec<String>,
     #[serde(default = "default_follow_device_switches")]
     pub follow_device_switches: bool,
+    #[serde(default)]
+    pub calendar_enabled: bool,
+    #[serde(default = "default_calendar_auto_title")]
+    pub calendar_auto_title: bool,
+    #[serde(default)]
+    pub calendar_sources: Vec<CalendarSourceConfig>,
+    #[serde(default = "default_diarization_enabled")]
+    pub diarization_enabled: bool,
 }
 
 impl Default for UserSettings {
@@ -198,6 +216,10 @@ impl Default for UserSettings {
             watched_apps: default_watched_apps(),
             suppressed_apps: Vec::new(),
             follow_device_switches: default_follow_device_switches(),
+            calendar_enabled: false,
+            calendar_auto_title: default_calendar_auto_title(),
+            calendar_sources: Vec::new(),
+            diarization_enabled: default_diarization_enabled(),
         }
     }
 }
