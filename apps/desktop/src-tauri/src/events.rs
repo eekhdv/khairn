@@ -325,7 +325,11 @@ pub fn emit_auto_record_state(app: &AppHandle, status: AutoRecordStatus) {
 }
 
 pub fn emit_auto_record_prompt(app: &AppHandle, payload: AutoRecordPromptPayload) {
-    if let Err(err) = app.emit(EVENT_AUTO_RECORD_PROMPT, payload) {
+    if let Err(err) = app.emit_to(
+        crate::call_toast_window::CALL_TOAST_WINDOW_LABEL,
+        EVENT_AUTO_RECORD_PROMPT,
+        payload,
+    ) {
         tracing::warn!("failed to emit auto-record prompt event: {err}");
     }
 }

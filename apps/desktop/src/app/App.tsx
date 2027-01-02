@@ -12,7 +12,6 @@ import {
 } from "@/features/meeting-live";
 import { SettingsView } from "@/features/models-settings";
 import {
-  acceptAutoRecordPrompt,
   addKbSource,
   askQa,
   cancelModelInstall,
@@ -33,7 +32,6 @@ import {
   getModelsStatus,
   getProfilePacks,
   getSettings,
-  ignoreAutoRecordPrompt,
   importLocalModelFile,
   installProfileModels,
   keepAutoRecording,
@@ -44,7 +42,6 @@ import {
   listTranscript,
   listUpcomingCalendarEvents,
   onAudioLevels,
-  onAutoRecordPrompt,
   onAutoRecordState,
   onContextCard,
   onKbIndexProgress,
@@ -94,7 +91,6 @@ import {
 import type {
   AudioLevels,
   AutoRecordMode,
-  AutoRecordPromptPayload,
   AutoRecordStatus,
   CalendarEvent,
   CalendarSourceConfig,
@@ -132,7 +128,6 @@ type ToastState =
   | { kind: "saved"; filename: string; path: string }
   | { kind: "exportQueued"; meetingId: string; filename: string }
   | { kind: "undoBullet"; block: ShorthandBlock }
-  | { kind: "autoPrompt"; prompt: AutoRecordPromptPayload }
   | { kind: "notice"; title: string; message: string; tone?: "sage" | "coral" };
 
 function applyThemeWithoutTransition(theme: ThemePreference) {
@@ -445,9 +440,7 @@ export function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setToast((prev) =>
-          prev?.kind === "notice" || prev?.kind === "saved" || prev?.kind === "autoPrompt"
-            ? null
-            : prev,
+          prev?.kind === "notice" || prev?.kind === "saved" ? null : prev,
         );
         return;
       }
@@ -559,27 +552,6 @@ export function App() {
           autoRecordMode: status.mode,
           suppressedApps: status.suppressedApps,
         }));
-      }),
-    );
-
-    track(
-      onAutoRecordPrompt((prompt) => {
-        if (!active) return;
-        if (prompt.kind === "hidden") {
-          setToast((prev) => (prev?.kind === "autoPrompt" ? null : prev));
-          return;
-        }
-        if (toastTimerRef.current !== null) {
-          window.clearTimeout(toastTimerRef.current);
-          toastTimerRef.current = null;
-        }
-        setToast({ kind: "autoPrompt", prompt });
-        if (prompt.autoHideMs > 0) {
-          toastTimerRef.current = window.setTimeout(() => {
-            toastTimerRef.current = null;
-            setToast((prev) => (prev?.kind === "autoPrompt" ? null : prev));
-          }, prompt.autoHideMs);
-        }
       }),
     );
 
@@ -1618,85 +1590,6 @@ export function App() {
       )}
 
       <div className="khairn-toast-region" role="status" aria-live="polite">
-        {toast?.kind === "autoPrompt" && (
-          <div className="khairn-os-toast" role="alert">
-            <div className="khairn-toast-top">
-              <div className="khairn-toast-title">
-                <span
-                  className={`khairn-led-dot${toast.prompt.kind === "autoStarted" ? " coral" : ""}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  {toast.prompt.kind === "autoStarted"
-                    ? `Recording · ${toast.prompt.appLabel}`
-                    : `${toast.prompt.appLabel} detected`}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="khairn-icon-btn"
-                aria-label="Dismiss notification"
-                onClick={() => setToast(null)}
-              >
-                ×
-              </button>
-            </div>
-            <div className="khairn-toast-sub">{toast.prompt.message}</div>
-            <div className="khairn-toast-actions">
-              {toast.prompt.kind === "ask" ? (
-                <>
-                  <button
-                    type="button"
-                    className="khairn-toast-btn primary"
-                    onClick={() => {
-                      setToast(null);
-                      void acceptAutoRecordPrompt().then(() => void hydrateActiveMeeting());
-                    }}
-                  >
-                    Record
-                  </button>
-                  <button
-                    type="button"
-                    className="khairn-toast-btn"
-                    onClick={() => {
-                      setToast(null);
-                      void ignoreAutoRecordPrompt().then(setAutoRecordStatus);
-                    }}
-                  >
-                    Ignore
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="khairn-toast-btn"
-                    onClick={() => {
-                      setToast(null);
-                      selectSection("live");
-                    }}
-                  >
-                    Open notes
-                  </button>
-                  {toast.prompt.meetingId && (
-                    <button
-                      type="button"
-                      className="khairn-toast-btn danger"
-                      onClick={() => {
-                        const targetId = toast.prompt.meetingId;
-                        setToast(null);
-                        if (targetId) void handleDiscard(targetId);
-                      }}
-                    >
-                      Discard
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
         {toast?.kind === "notice" && (
           <div className="khairn-os-toast">
             <div className="khairn-toast-top">

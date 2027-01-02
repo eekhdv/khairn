@@ -1482,6 +1482,12 @@ dialog.khairn-dialog[open] {
   color: var(--coral);
 }
 
+html[data-window="call-toast"],
+html[data-window="call-toast"] body,
+html[data-window="call-toast"] #root {
+  background: transparent;
+}
+
 .khairn-call-toast-window {
   height: 100dvh;
   padding: 8px;
