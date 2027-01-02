@@ -64,6 +64,17 @@ ln -s /Applications "$DMG_STAGE/Applications"
 DMG_PATH="$OUT_DIR/Khairn_${VERSION}_macos_arm64.dmg"
 rm -f "$DMG_PATH" "$DMG_RW"
 
+# Detach any stale Khairn DMG mounts so Khairn_rw.dmg always mounts at /Volumes/Khairn.
+shopt -s nullglob
+for existing_vol in /Volumes/Khairn /Volumes/Khairn\ [0-9]*; do
+  if [[ -d "$existing_vol" ]]; then
+    /usr/bin/hdiutil detach "$existing_vol" -quiet \
+      || /usr/bin/hdiutil detach "$existing_vol" -force -quiet \
+      || true
+  fi
+done
+shopt -u nullglob
+
 /usr/bin/hdiutil create -volname "Khairn" -srcfolder "$DMG_STAGE" -ov -format UDRW "$DMG_RW"
 
 ATTACH_OUT="$(/usr/bin/hdiutil attach -readwrite -noverify -noautoopen "$DMG_RW")"
@@ -71,8 +82,9 @@ MOUNT_DIR="$(echo "$ATTACH_OUT" | awk -F'\t' '/\/Volumes\//{print $NF; exit}')"
 
 if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
   VOL_NAME="$(basename "$MOUNT_DIR")"
+  BG_POSIX="$MOUNT_DIR/.background/installer-bg.png"
   # Apply Finder icon layout with a bounded wait so headless CI runners never stall.
-  /usr/bin/osascript <<OSA || true
+  if ! OSA_ERR="$(/usr/bin/osascript <<OSA 2>&1
 with timeout of 20 seconds
   tell application "Finder"
     tell disk "$VOL_NAME"
@@ -84,16 +96,20 @@ with timeout of 20 seconds
       set viewOptions to icon view options of container window
       set arrangement of viewOptions to not arranged
       set icon size of viewOptions to 128
-      set background picture of viewOptions to file ".background:installer-bg.png"
+      set background picture of viewOptions to (POSIX file "$BG_POSIX" as alias)
       set position of item "Khairn.app" of container window to {175, 200}
       set position of item "Applications" of container window to {485, 200}
       update without registering applications
-      delay 1
+      delay 1.5
       close
+      delay 0.5
     end tell
   end tell
 end timeout
 OSA
+  )"; then
+    echo "Warning: Finder DMG layout styling failed: $OSA_ERR" >&2
+  fi
   sync
   /usr/bin/hdiutil detach "$MOUNT_DIR" -quiet || /usr/bin/hdiutil detach "$MOUNT_DIR" -force -quiet || true
 fi
