@@ -422,6 +422,24 @@ private func runActiveClients() {
     }
 }
 
+private func installAudioInputTap(
+    _ input: AVAudioInputNode,
+    bus: AVAudioNodeBus,
+    bufferSize: AVAudioFrameCount,
+    format: AVAudioFormat?,
+    block: @escaping AVAudioNodeTapBlock
+) throws {
+#if compiler(>=6.3)
+    if #available(macOS 27.0, *) {
+        try input.__installTap(onBus: bus, bufferSize: bufferSize, format: format, error: (), block: block)
+    } else {
+        input.installTap(onBus: bus, bufferSize: bufferSize, format: format, block: block)
+    }
+#else
+    input.installTap(onBus: bus, bufferSize: bufferSize, format: format, block: block)
+#endif
+}
+
 private func runMicMeter() {
     let meterEngine = AVAudioEngine()
     let input = meterEngine.inputNode
@@ -432,27 +450,32 @@ private func runMicMeter() {
     }
 
     var lastEmit = DispatchTime.now().uptimeNanoseconds
-    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-        let frames = Int(buffer.frameLength)
-        guard frames > 0, let channels = buffer.floatChannelData else { return }
-        let chCount = Int(buffer.format.channelCount)
-        var sumSq: Float = 0.0
-        let total = frames * chCount
-        for ch in 0..<chCount {
-            let ptr = channels[ch]
-            for i in 0..<frames {
-                let s = ptr[i]
-                sumSq += s * s
+    do {
+        try installAudioInputTap(input, bus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            let frames = Int(buffer.frameLength)
+            guard frames > 0, let channels = buffer.floatChannelData else { return }
+            let chCount = Int(buffer.format.channelCount)
+            var sumSq: Float = 0.0
+            let total = frames * chCount
+            for ch in 0..<chCount {
+                let ptr = channels[ch]
+                for i in 0..<frames {
+                    let s = ptr[i]
+                    sumSq += s * s
+                }
+            }
+            let rms = sqrt(sumSq / Float(max(1, total)))
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now - lastEmit >= 80_000_000 {
+                lastEmit = now
+                let line = String(format: "{\"micRms\":%.4f}\n", min(1.0, max(0.0, rms)))
+                fputs(line, stdout)
+                fflush(stdout)
             }
         }
-        let rms = sqrt(sumSq / Float(max(1, total)))
-        let now = DispatchTime.now().uptimeNanoseconds
-        if now - lastEmit >= 80_000_000 {
-            lastEmit = now
-            let line = String(format: "{\"micRms\":%.4f}\n", min(1.0, max(0.0, rms)))
-            fputs(line, stdout)
-            fflush(stdout)
-        }
+    } catch {
+        fputs("\(error.localizedDescription)\n", stderr)
+        exit(1)
     }
 
     signal(SIGINT, SIG_IGN)
@@ -496,7 +519,7 @@ private func startMicCapture(engine: AVAudioEngine) throws {
     }
 
     let micResampler = MonoResampler(sourceRate: format.sampleRate, targetRate: TARGET_SAMPLE_RATE)
-    input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+    try installAudioInputTap(input, bus: 0, bufferSize: 2048, format: format) { buffer, _ in
         let frames = Int(buffer.frameLength)
         guard frames > 0, let channels = buffer.floatChannelData else { return }
         let chCount = Int(buffer.format.channelCount)
